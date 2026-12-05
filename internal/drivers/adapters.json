@@ -1,0 +1,54 @@
+{
+  "adapters": [
+    {
+      "id": "gemini",
+      "name": "Gemini CLI",
+      "binary": "gemini",
+      "acpArgs": ["--acp"],
+      "authProbeArgs": ["--version"],
+      "adapterPkg": "",
+      "pinnedVersion": "",
+      "phase": 1
+    },
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "binary": "claude",
+      "acpArgs": ["--acp"],
+      "authProbeArgs": ["--version"],
+      "adapterPkg": "@zed-industries/claude-code-acp",
+      "pinnedVersion": "0.1.0",
+      "phase": 1
+    },
+    {
+      "id": "codex",
+      "name": "Codex CLI",
+      "binary": "codex",
+      "acpArgs": [],
+      "authProbeArgs": ["--version"],
+      "adapterPkg": "@zed-industries/codex-acp",
+      "pinnedVersion": "0.1.0",
+      "phase": 2
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "binary": "opencode",
+      "acpArgs": ["acp"],
+      "authProbeArgs": ["--version"],
+      "adapterPkg": "",
+      "pinnedVersion": "",
+      "phase": 2
+    },
+    {
+      "id": "agy",
+      "name": "Antigravity CLI",
+      "binary": "agy",
+      "acpArgs": ["--acp"],
+      "authProbeArgs": ["--version"],
+      "adapterPkg": "",
+      "pinnedVersion": "",
+      "phase": 2
+    }
+  ]
+}

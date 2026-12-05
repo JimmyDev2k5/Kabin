@@ -1,0 +1,176 @@
+package orchestrator
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"kabin/internal/acp"
+	"kabin/internal/store"
+	"kabin/internal/worktree"
+)
+
+type recordingEmitter struct {
+	mu     sync.Mutex
+	events []string
+	snaps  []TelemetrySnapshot
+}
+
+func (r *recordingEmitter) Emit(eventName string, payload any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, eventName)
+	if snap, ok := payload.(TelemetrySnapshot); ok {
+		r.snaps = append(r.snaps, snap)
+	}
+}
+
+type mockWorkerRunner struct {
+	editFile string
+	content  string
+	block    bool
+}
+
+func (m *mockWorkerRunner) RunWorker(ctx context.Context, _ string, spec WorkerSpec, wtPath string, cb WorkerCallbacks) error {
+	cb.OnStatus("Coding", "write_file")
+	cb.OnStream("message", `{"text":"working"}`)
+
+	if m.block {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	target := filepath.Join(wtPath, m.editFile)
+	if err := os.WriteFile(target, []byte(m.content), 0o644); err != nil {
+		return err
+	}
+	return nil
+}
+
+func initTempRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"init"},
+		{"config", "user.email", "test@kabin.local"},
+		{"config", "user.name", "Kabin Test"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+	}
+	_ = os.WriteFile(filepath.Join(dir, "shared.go"), []byte("package main\n"), 0o644)
+	for _, args := range [][]string{{"add", "."}, {"commit", "-m", "init"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, string(out))
+		}
+	}
+	return dir
+}
+
+func TestCoordinatorMaxWorkersAndOverlapDetection(t *testing.T) {
+	repoDir := initTempRepo(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	wtMgr, err := worktree.NewManager(t.TempDir())
+	if err != nil {
+		t.Fatalf("worktree.NewManager: %v", err)
+	}
+
+	emitter := &recordingEmitter{}
+	runner := &mockWorkerRunner{editFile: "shared.go", content: "package main\n// updated\n"}
+	coord := NewCoordinator(st, wtMgr, nil, emitter, runner)
+	defer coord.Close()
+
+	// 1. Enforce max 4 parallel workers.
+	_, err = coord.StartRun(context.Background(), RunSpec{
+		RepoDir: repoDir,
+		Workers: []WorkerSpec{
+			{AgentID: "a1", CLIID: "gemini", Prompt: "1"},
+			{AgentID: "a2", CLIID: "gemini", Prompt: "2"},
+			{AgentID: "a3", CLIID: "gemini", Prompt: "3"},
+			{AgentID: "a4", CLIID: "gemini", Prompt: "4"},
+			{AgentID: "a5", CLIID: "gemini", Prompt: "5"},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected error when exceeding 4 parallel workers")
+	}
+
+	// 2. Run 2 workers modifying shared.go and verify OverlapCheck detects it.
+	runID, err := coord.StartRun(context.Background(), RunSpec{
+		RepoDir:          repoDir,
+		CapabilityPreset: acp.PresetWorktreeEdits,
+		Workers: []WorkerSpec{
+			{AgentID: "a1", CLIID: "gemini", Prompt: "edit 1"},
+			{AgentID: "a2", CLIID: "claude", Prompt: "edit 2"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	var ready bool
+	for time.Now().Before(deadline) {
+		emitter.mu.Lock()
+		for _, snap := range emitter.snaps {
+			if snap.RunID == runID && snap.RunStatus == string(RunReadyForApply) {
+				if len(snap.OverlappingFiles) != 1 || snap.OverlappingFiles[0] != "shared.go" {
+					emitter.mu.Unlock()
+					t.Fatalf("expected overlap on shared.go, got %v", snap.OverlappingFiles)
+				}
+				ready = true
+				break
+			}
+		}
+		emitter.mu.Unlock()
+		if ready {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatal("timed out waiting for RunReadyForApply with overlap detection")
+	}
+
+	if err := coord.CleanupWorktrees(context.Background(), runID); err != nil {
+		t.Fatalf("CleanupWorktrees: %v", err)
+	}
+}
+
+func TestBatcherChangeDrivenOnly(t *testing.T) {
+	emitter := &recordingEmitter{}
+	b := NewBatcher(emitter)
+	defer b.Close()
+
+	// No MarkDirty calls -> 0 emissions even after 250ms.
+	time.Sleep(250 * time.Millisecond)
+	emitter.mu.Lock()
+	countIdle := len(emitter.snaps)
+	emitter.mu.Unlock()
+	if countIdle != 0 {
+		t.Fatalf("expected 0 telemetry emissions when idle, got %d", countIdle)
+	}
+
+	b.MarkDirty(TelemetrySnapshot{RunID: "r1", RunStatus: "WaitingWorkers"})
+	time.Sleep(150 * time.Millisecond)
+	emitter.mu.Lock()
+	countDirty := len(emitter.snaps)
+	emitter.mu.Unlock()
+	if countDirty != 1 {
+		t.Fatalf("expected 1 telemetry emission after MarkDirty, got %d", countDirty)
+	}
+}

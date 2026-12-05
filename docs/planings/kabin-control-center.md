@@ -8,10 +8,10 @@
 
 ## Overview
 
-Kabin is a Windows desktop application built with Wails (Go backend and React/TypeScript frontend) for orchestrating multiple local AI coding agents in parallel. Rather than requiring raw API keys, Kabin connects to subscription-backed CLIs already installed on the user's machine (starting with proven ACP-capable CLIs such as Gemini CLI and Claude Code in v1-alpha, then expanding to Codex, OpenCode, and Antigravity/`agy` after flag verification) over the Agent Client Protocol (ACP, newline-delimited JSON-RPC 2.0 over `stdio`), and isolates concurrent repository edits inside per-agent `git worktree` sandboxes.
+Kabin is a Windows desktop application built with Wails (Go backend and React/TypeScript frontend) for orchestrating multiple local AI coding agents in parallel. Instead of requiring raw API keys, Kabin connects to subscription-backed CLIs already installed on the user's machine over the Agent Client Protocol (ACP, newline-delimited JSON-RPC 2.0 over `stdio`). In v1-alpha, Kabin targets initial ACP-compatible CLIs (`gemini --acp`, `claude`), with subsequent expansion to `codex`, `opencode`, and Antigravity (`agy`) after CLI flag verification. Concurrent edits are isolated inside per-agent `git worktree` sandboxes.
 
 A single Go coordinator and SQLite event store drive three synchronized frontend views:
-1. **Pipeline Status View:** Lightweight React Flex/Grid + SVG view showing the fixed `Fan-Out -> Parallel Workers -> Fan-In` execution stages.
+1. **Pipeline Status View:** DOM-based React Flex/Grid + SVG view showing the fixed `Fan-Out -> Parallel Workers -> Fan-In` execution stages.
 2. **Audit Dashboard:** Per-chat and global timeline of file diffs, shell commands, exit codes, and ACP permission decisions, plus per-worker diff apply controls.
 3. **3D AI Office (Three.js / React Three Fiber):** Low-poly spatial telemetry view showing each agent's live state, blocked permission beacons, and completed work.
 
@@ -22,20 +22,24 @@ Developers running multiple AI coding CLIs in parallel across separate terminal 
 2. **Untracked Side Effects:** File modifications and shell commands executed across multiple agents are scattered across terminal scrollback, making post-run auditing and diff review slow and error-prone.
 3. **Concurrent File Collisions:** Running multiple agents in the same working directory causes concurrent overwrites and broken git state.
 
-Kabin solves this by wrapping local subscription CLIs behind a Go ACP client, isolating each parallel worker in a short-path `git worktree` branched from a snapshot of the current working tree, persisting all ACP events and post-turn `git diff` snapshots in SQLite, and projecting segmented telemetry and incremental streams into synchronized Pipeline, Audit, and 3D Office views.
+Kabin addresses these failures by:
+* Wrapping local subscription CLIs behind a Go ACP client.
+* Isolating each parallel worker in a short-path `git worktree` branched from a pinned snapshot of the current working tree.
+* Persisting ACP events and post-turn `git diff` snapshots in SQLite.
+* Streaming segmented telemetry and incremental audit logs into synchronized Pipeline, Audit, and 3D AI Office views.
 
 ## Goals
 
-*   **Zero-API-Key Subscription Execution:** Prove end-to-end ACP execution with 1–2 known ACP-capable CLIs (`gemini --acp`, `claude`) first, then expand to a pinned `adapters.json` manifest with explicit one-click provisioning into `%LOCALAPPDATA%\Kabin\adapters`.
-*   **Safe Windows Process Control:** Spawn CLI/adapter processes without flashing console windows (`CREATE_NO_WINDOW`) and bind every agent process tree to a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) so cancellations and app exits terminate `cmd.exe`, `node.exe`, and nested MCP servers cleanly without brittle `.cmd` shim parsing.
-*   **Conflict-Free Parallel Fan-Out & Safe Fan-In:** Snapshot uncommitted working-tree changes via `git stash create`, spawn isolated worker worktrees under `%LOCALAPPDATA%\Kabin\wt\<8-char-id>`, isolate per-worker bundler/npm caches, and present per-worker diffs for user-selected apply (with optional read-only Synthesizer summary).
-*   **Authoritative Audit & Permission Control:** Surface a persistent global queue for ACP `session/request_permission` requests and reconcile ACP tool events with event-driven (post-turn / tool-complete) `git status` and `git diff` ground truth in SQLite.
-*   **Segmented 3-View Observability:** Keep `selectedAgentId` and `agentsById` synchronized across Pipeline Status, Audit Dashboard, and the 3D AI Office within WebView2 CPU/GPU limits by separating 10Hz fixed-size telemetry from incremental delta streams and using `frameloop="demand"`.
+*   **Zero-API-Key Subscription Execution:** Verify end-to-end ACP execution with initial target CLIs (`gemini --acp`, `claude`) first, then expand to a pinned `adapters.json` manifest with user-confirmed provisioning into `%LOCALAPPDATA%\Kabin\adapters`.
+*   **Safe Windows Process Control:** Spawn CLI/adapter processes without flashing console windows (`CREATE_NO_WINDOW`) and bind every agent process tree atomically at launch (`CREATE_SUSPENDED` + Windows Job Object `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) so cancellations and app exits terminate `cmd.exe`, `node.exe`, and nested MCP (Model Context Protocol) / shell subprocesses without parsing `.cmd` shims.
+*   **Isolated Parallel Fan-Out & Manual Fan-In:** Snapshot tracked and untracked working-tree state via a temporary `GIT_INDEX_FILE` pinned to `refs/kabin/base/<run-id>`, spawn isolated worker worktrees under `%LOCALAPPDATA%\Kabin\wt\<8-char-id>`, compute overlapping-file warnings deterministically in Go, and present per-worker diffs for explicit **Apply** to the target branch.
+*   **Authoritative Audit & Permission Control:** Surface a persistent global queue for ACP `session/request_permission` requests, enforce canonicalized path boundaries on worktree-scoped edit presets, and reconcile ACP tool events with post-turn `git status` and `git diff` ground truth in SQLite.
+*   **Segmented 3-View Observability:** Keep `selectedAgentId` and `agentsById` synchronized across Pipeline Status, Audit Dashboard, and the 3D AI Office by separating change-driven throttled telemetry (max 10Hz) from incremental stream deltas, and running Three.js with `frameloop="demand"`.
 
 ## Non-Goals
 
 *   **Editable / Cyclic Workflow Graphs in v1:** No `@xyflow/react` graph editor, arbitrary loops, custom JavaScript workflow nodes, or conditional branching DSLs in v1 (fixed `Fan-Out -> Parallel Workers -> Fan-In` layout only).
-*   **Automated 3-Way AI Conflict Merging:** No blind automatic 3-way merge of conflicting parallel worker branches into the target branch in v1; users review and apply per-worker diffs explicitly.
+*   **Automated 3-Way AI Conflict Merging & LLM Synthesizer in v1:** No automatic 3-way merge of conflicting parallel worker branches and no extra LLM Synthesizer session in v1; overlapping files are detected deterministically in Go and users review/apply per-worker diffs explicitly.
 *   **Silent Background Adapter Auto-Updates:** No unprompted `npm install -g` or background auto-update daemons.
 *   **Full 3D Game Mechanics:** No custom avatar editors, physics engines, walk-around FPS controls, or complex rigged GLTF animations.
 *   **Multi-Repo or Remote Execution:** No distributed multi-repo orchestration, SSH/WSL2 remote agents, or automatic GitHub PR creation in v1.
@@ -43,28 +47,27 @@ Kabin solves this by wrapping local subscription CLIs behind a Go ACP client, is
 
 ## Open Questions
 
-*   **Question 1 (Adapter Manifest Hosting):** Should the pinned `adapters.json` manifest (introduced after the initial 2-CLI ACP proof) only ship embedded in the Kabin binary, or also support an optional user-triggered signed manifest refresh?
-*   **Question 2 (Antigravity `agy` ACP Capability):** Does the installed `agy` CLI expose native `--acp` / JSON-stream flags, or does it require a thin Go adapter wrapper? (To be verified against local `agy --help` before adding `agy` to the supported CLI list.)
+*   **Question 1 (Antigravity `agy` ACP Capability):** Does the installed `agy` CLI expose native `--acp` / JSON-stream flags, or does it require a thin adapter wrapper? (To be verified against local `agy --help` before adding `agy` to `adapters.json` in Phase 2.)
 
 ## Critical User Journeys (CUJs)
 
 ### CUJ 1: First-Run CLI Discovery & Auth Verification
 
-*   **Given**: The user launches Kabin on Windows with one or more subscription CLIs installed and logged in.
-*   **When**: Kabin scans `PATH` and checks auth readiness for supported CLIs.
-*   **Then**: Kabin displays the detected subscriptions (`Ready` / `Auth Required` / `Missing Adapter`) and, where an external adapter is needed, offers a one-click checklist to install pinned adapters into `%LOCALAPPDATA%\Kabin\adapters` without modifying global npm packages.
+*   **Given:** The user launches Kabin on Windows with one or more subscription CLIs installed and logged in.
+*   **When:** Kabin scans `PATH` and checks auth readiness for supported CLIs.
+*   **Then:** Kabin displays the detected subscriptions (`Ready` / `Auth Required` / `Missing Adapter` / `Not Installed`) and, where an external adapter is needed in Phase 2, offers a confirmation checklist to install pinned adapters into `%LOCALAPPDATA%\Kabin\adapters` without modifying global npm packages.
 
 ### CUJ 2: Parallel Fan-Out Run with Permission Approval & 3D Observability
 
-*   **Given**: The user opens a git repository (possibly with uncommitted changes) and configures a Fan-Out run across 2+ agents.
-*   **When**: The user starts the run; Go snapshots the dirty state via `git stash create`, creates isolated worktrees under `%LOCALAPPDATA%\Kabin\wt\<id>`, and spawns the ACP sessions.
-*   **Then**: The 3D Office stations reflect live agent states (`Thinking`, `Coding`) via 10Hz lightweight telemetry, any `session/request_permission` triggers an amber beacon in 3D and a global approval banner, and clicking any agent station syncs the Audit Dashboard and Pipeline view to that agent's incremental diffs and shell logs.
+*   **Given:** The user opens a git repository (possibly with uncommitted or untracked changes) and enters either a shared prompt or per-worker prompts across 2–4 selected agents.
+*   **When:** The user starts the run; Go snapshots the working tree into `refs/kabin/base/<run-id>`, creates isolated worktrees under `%LOCALAPPDATA%\Kabin\wt\<8-char-id>`, and spawns the ACP sessions.
+*   **Then:** The 3D AI Office agent workstations reflect live agent states (`Thinking`, `Coding`) via change-driven telemetry, any `session/request_permission` triggers an amber beacon in 3D and a global approval banner, and clicking any agent workstation syncs the Audit Dashboard and Pipeline view to that agent's incremental diffs and shell logs.
 
 ### CUJ 3: Safe Fan-In Review & Cleanup
 
-*   **Given**: All parallel worker agents have completed their tasks in isolated worktrees.
-*   **When**: The run enters the Fan-In stage.
-*   **Then**: An optional read-only Synthesizer Agent summarizes worker outputs and flags overlapping files, while the Audit Dashboard presents per-worker diffs for the user to selectively apply to the target branch. Temporary worktrees are cleaned up with retry-and-prune handling on `EBUSY`.
+*   **Given:** All parallel worker agents have completed their tasks in isolated worktrees.
+*   **When:** The run enters the Fan-In stage.
+*   **Then:** Go flags any overlapping modified files across workers, the Audit Dashboard presents per-worker diffs for the user to apply to the target branch with conflict preflight checks, and temporary worktrees are removed cleanly after completion or cancellation.
 
 --------------------------------------------------------------------------------
 
@@ -93,8 +96,9 @@ Kabin uses a unidirectional state architecture where Go owns process execution, 
 |                        +----------+-----------+                             |
 +-----------------------------------|-----------------------------------------+
                                     ^
-             Wails Bindings (cmds)  |  kabin:telemetry (10Hz fixed-size)
+             Wails Bindings (cmds)  |  kabin:telemetry (max 10Hz on delta)
              + cursor pull          |  kabin:stream (event-driven deltas)
+                                    |  kabin:permission (immediate)
                                     v
 +-----------------------------------------------------------------------------+
 |                              Go Backend (Wails)                             |
@@ -102,18 +106,19 @@ Kabin uses a unidirectional state architecture where Go owns process execution, 
 |  +------------------------+   +--------------------+   +-----------------+  |
 |  | internal/orchestrator  |   | internal/store     |   | internal/       |  |
 |  | - RunCoordinator (DAG) |-->| - SQLite (WAL)     |   | worktree        |  |
-|  | - Read-Only Synthesizer|   | - Event Log & Diffs|   | - stash create  |  |
+|  | - Overlap Detector     |   | - 5-table Audit DB |   | - GIT_INDEX_FILE|  |
 |  +-----------+------------+   +--------------------+   | - %LOCALAPPDATA%|  |
 |              |                                         +-----------------+  |
 |  +-----------v------------+   +--------------------+                        |
 |  | internal/drivers       |-->| internal/acp       |                        |
 |  | - CLI & Auth Preflight |   | - JSON-RPC 2.0     |                        |
 |  | - Pinned Manifest      |   | - stdio framing    |                        |
-|  |   (Phase 2 expansion)  |   | - PermissionQueue  |                        |
+|  |   (Phase 2 expansion)  |   | - PermissionBroker |                        |
 |  +------------------------+   +---------+----------+                        |
 |                                         |                                   |
 |                               +---------v----------+                        |
 |                               | internal/winproc   |                        |
+|                               | - CREATE_SUSPENDED |                        |
 |                               | - CREATE_NO_WINDOW |                        |
 |                               | - Win Job Objects  |                        |
 |                               +---------+----------+                        |
@@ -122,53 +127,57 @@ Kabin uses a unidirectional state architecture where Go owns process execution, 
                                           v
 +-----------------------------------------------------------------------------+
 |                    Local Subscription CLIs & ACP Adapters                   |
-|        v1-alpha: [gemini --acp]  [claude]   |   Later: [codex] [agy]        |
+|        Phase 1: [gemini --acp]  [claude]   |   Phase 2: [codex] [agy]       |
 +-----------------------------------------------------------------------------+
 ```
 
 ### Core Backend Components (`internal/`)
 
 1. **`internal/winproc` (Windows Process & Job Object Sandbox)**
-   * Launches CLI/adapter processes directly via `os/exec` with `CreationFlags: 0x08000000` (`CREATE_NO_WINDOW`) and normalized environment variables (`NO_COLOR=1`, `FORCE_COLOR=0`, `PYTHONIOENCODING=utf-8`).
-   * Assigns every spawned process tree to a Windows Job Object configured with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so cancellations and app shutdowns terminate `cmd.exe`, `node.exe`, and all nested MCP/shell subprocesses without needing custom `.cmd` shim parsing.
+   * Spawns CLI/adapter processes with `CreationFlags: CREATE_NO_WINDOW | CREATE_SUSPENDED` (`0x08000004`) and normalized environment variables (`NO_COLOR=1`, `FORCE_COLOR=0`, `PYTHONIOENCODING=utf-8`).
+   * Assigns the suspended process to a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) before calling `ResumeThread`, guaranteeing no grandchild process (`cmd.exe`, `node.exe`, MCP servers, or shell subprocesses) can escape the Job Object on launch, cancellation, or app exit.
 
 2. **`internal/drivers` (CLI Discovery, Auth Preflight & Adapter Manifest)**
-   * Starts in v1-alpha with direct definitions for proven ACP/headless CLIs (`gemini`, `claude`), scanning `PATH` and running non-ACP auth preflight checks to classify each subscription as `Ready`, `AuthRequired`, or `MissingAdapter`.
-   * Expands in subsequent iterations via an embedded `adapters.json` (`//go:embed`) manifest for additional CLIs (`codex`, `opencode`, `agy` once verified), installing adapters into `%LOCALAPPDATA%\Kabin\adapters` on explicit user confirmation.
+   * **Phase 1:** Probes `gemini` (`--acp` native ACP) and `claude` via `exec.LookPath` and non-ACP auth preflight commands (`5s` timeout) to classify each subscription as `Ready`, `AuthRequired`, `MissingAdapter`, or `NotInstalled`.
+   * **Phase 2:** Expands via an embedded `adapters.json` (`//go:embed`) manifest (no remote manifest refresh in v1) for additional CLIs (`codex`, `opencode`, `agy`), installing pinned adapters into `%LOCALAPPDATA%\Kabin\adapters` on explicit user confirmation.
 
 3. **`internal/acp` (ACP Client & Global Permission Broker)**
-   * Implements newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` (`initialize`, `session/new`, `session/prompt`, `session/cancel`).
-   * Sanitizes `stdout` by stripping `\r` and routing any non-JSON startup banners or framing errors to the diagnostic log stream instead of crashing the parser.
-   * Routes incoming `session/request_permission` calls into a thread-safe `PermissionBroker`, emitting an immediate `kabin:permission` event to the frontend's global permission banner and blocking the requesting agent until the user selects `AllowOnce`, `AllowSession`, or `Deny` (or auto-approving if the run's capability preset allows worktree-scoped edits).
+   * Implements newline-delimited JSON-RPC 2.0 over `stdin`/`stdout` (`initialize`, `session/new`, `session/prompt`, `session/cancel`) using `bufio.Reader.ReadBytes('\n')` (avoiding `bufio.Scanner`'s 64KB token limit).
+   * Strips `\r` and routes non-JSON startup banners or framing errors to the diagnostic log stream without crashing the parser.
+   * Decouples `stdout` reading from `PermissionBroker` blocking waits using `context.Context` cancellation so `CancelRun` unblocks pending permissions cleanly.
+   * Emits `kabin:permission` immediately to the global permission banner. `AllowSession` is scoped strictly per tool class (e.g., `read_file` vs. `shell_exec`). Worktree-scoped auto-approval presets apply **only** to ACP file-write/edit calls whose canonicalized paths (`filepath.EvalSymlinks` + `filepath.Abs`) resolve inside the worker's worktree root, explicitly blocking `.git`, `.gitmodules`, and external symlink targets, and never auto-approving shell commands.
 
 4. **`internal/worktree` (Isolated Parallel Sandboxes)**
-   * **Pre-Run Snapshot:** Runs `git stash create` on the target repo to capture uncommitted changes into a temporary commit hash without mutating the user's working directory (falling back to `HEAD` if clean).
-   * **Short-Path Provisioning & Cache Isolation:** Creates worker worktrees at `%LOCALAPPDATA%\Kabin\wt\<8-char-id>` (avoiding `C:\` root permission assumptions and `MAX_PATH` limits), copies configured untracked files (`.env*`), and creates directory junctions (`mklink /J`) for `node_modules` while isolating bundler/npm caches per worker via env overrides (`VITE_CACHE_DIR`, `npm_config_cache`, `TMPDIR`). If a worker modifies `package.json` or `package-lock.json`, falls back to a per-worktree isolated install.
-   * **Event-Driven Diff Extraction:** Runs `git status --porcelain` and `git diff` **post-turn** and on ACP file-tool completion (never blind timer polling), with adaptive backoff on `.git/index.lock` or `EBUSY`.
-   * **Safe Cleanup:** Wraps `git worktree remove --force` in a retry loop with backoff for Windows Defender `EBUSY` locks, followed by `git worktree prune`.
+   * **Pre-Run Snapshot:** Uses a temporary `GIT_INDEX_FILE` (`git add -A` respecting `.gitignore`, `git write-tree`, `git commit-tree`) pinned to `refs/kabin/base/<run-id>` so both tracked and untracked working-tree files are captured without mutating the user's index/working tree (falling back to `git hash-object`/initial tree if `HEAD` is unborn).
+   * **Short-Path Provisioning & Dependency Isolation:** Creates worker worktrees at `%LOCALAPPDATA%\Kabin\wt\<8-char-id>` with `-c core.longpaths=true`. Never shares mutable host `node_modules` via `mklink /J` when workers can execute package-manager or build commands; copies allowlisted config files from `.kabin.json` (`untrackedAllowlist`) and runs isolated per-worktree `npm ci` on demand if tests require dependencies.
+   * **Event-Driven Diff Extraction:** Runs `git status --porcelain` and `git diff` post-turn and on ACP file-tool completion (without timer-based polling), with adaptive backoff on `.git/index.lock` or `EBUSY`.
+   * **Fan-In Apply & Orphan Cleanup:** Applies selected worker patches using `git apply --check` preflight, `--3way` fallback, and atomic rollback on partial failure. Wraps `git worktree remove --force` in a 5x retry loop (300ms–1s backoff) + `git worktree prune`, and runs startup orphan GC reconciling `%LOCALAPPDATA%\Kabin\wt\*` against active SQLite runs.
 
 5. **`internal/orchestrator` (Fan-Out / Fan-In Coordinator)**
-   * Executes a fixed DAG: `Base Snapshot -> Parallel Worker Nodes -> Per-Worker Diff Review (+ optional Read-Only Synthesizer Summary)`.
-   * Avoids error-prone automatic 3-way AI merges; instead exposes per-worker diffs and branches for explicit user-selected apply/cherry-pick to the target branch.
+   * Executes a fixed DAG: `Snapshotting -> FanOut (shared or per-worker prompts) -> WaitingWorkers -> OverlapCheck -> ReadyForApply / Done / Cancelled / Failed`.
+   * Computes overlapping modified file paths across workers deterministically (`git diff --name-only` intersection) so the Audit Dashboard warns before sequential diff application.
 
 6. **`internal/store` (SQLite Persistence & Segmented Event Dispatch)**
-   * Stores `runs`, `agent_sessions`, `audit_events` (messages, tool calls, shell commands + exit codes, permission decisions), and `file_diffs` in SQLite (`modernc.org/sqlite` with WAL mode).
-   * **Segmented IPC:** Pushes small, fixed-size telemetry snapshots (`kabin:telemetry`: `agentId`, `status`, `activeTool`, `hasPendingPermission`) at 10Hz, while delivering chat tokens and audit logs as sequence-numbered incremental deltas (`kabin:stream`) or cursor-based pulls (`GetRunAudit(runID, cursor)`).
+   * Persists 5 tables (`runs`, `agent_sessions`, `audit_events`, `file_diffs`, `permission_decisions`) in `%LOCALAPPDATA%\Kabin\kabin.db` using `modernc.org/sqlite` with `PRAGMA journal_mode=WAL`, `PRAGMA busy_timeout=5000`, and `SetMaxOpenConns(1)` to prevent `SQLITE_BUSY`. Scrubs common secret patterns (tokens, keys) before persisting logs/diffs.
+   * **Segmented IPC:** Pushes small, fixed-size telemetry (`kabin:telemetry`) coalesced at max 10Hz **only when agent state changes**, emits `kabin:stream` deltas with monotonic sequence IDs, and serves cursor-paginated history via `GetRunAudit(runID, cursor, limit)`.
 
 ### Core Frontend Architecture (`frontend/src/`)
 
 1. **`stores/useKabinStore.ts` (Zustand Segmented Store)**
    * Separates hot telemetry (`agentsById`, `pendingPermissions`) from cursor-paginated bulk logs/diffs (`auditEventsByAgent`).
-   * Clicking an agent in the 3D Office, Pipeline Status view, or Audit Dashboard updates `selectedAgentId` globally so all three views stay synchronized.
+   * Subscribes to Wails `kabin:telemetry`, `kabin:stream`, and `kabin:permission` events and synchronizes `selectedAgentId` across all three views.
+
 2. **`features/office3d/` (Three.js / `@react-three/fiber`)**
-   * Renders an isometric low-poly office diorama with one primitive workstation per active agent in `agentsById`.
-   * Uses `frameloop="demand"` (triggered by telemetry updates or camera orbit) and `frameloop="never"` when the tab is inactive.
-   * Maps operational state to geometry/light: monitor glow (`Coding`/`Streaming`), thought indicator (`Thinking`), amber beacon (`WaitingPermission`), red pulse (`Error`), green badge (`Done`).
+   * Renders an isometric low-poly 3D AI Office with one agent workstation per active agent.
+   * Uses `frameloop="demand"`, calling `invalidate()` only on `kabin:telemetry` state deltas, camera orbit, or active beacon animations, and sets `frameloop="never"` when the `3D Office` navigation tab or WebView2 window (`document.hidden`) is inactive.
+
 3. **`features/workflow/` (Pipeline Status View)**
-   * Renders the fixed `Fan-Out -> Parallel Workers -> Fan-In` execution flow using lightweight React Flex/Grid + SVG connectors synchronized to `useKabinStore` (deferring `@xyflow/react` until user-editable DAGs are introduced).
+   * Renders the fixed `Fan-Out -> Parallel Workers -> Fan-In` execution flow using React Flex/Grid + SVG connectors synchronized to `useKabinStore`.
+
 4. **`features/chat/` & `features/dashboard/`**
-   * Displays streaming agent output, per-worker unified file diffs with explicit **Apply to Target Branch** actions, and virtualized (`@tanstack/react-virtual`) shell/tool audit timelines.
-   * Renders the persistent **Global Permission Banner** across all views whenever `pendingPermissions.length > 0`.
+   * `features/chat/`: Streaming agent conversation view and per-agent prompt controls.
+   * `features/dashboard/`: Virtualized (`@tanstack/react-virtual`) shell/tool audit timeline, overlapping-file warnings, and per-worker unified diff viewer with **Apply** controls.
+   * `components/`: Persistent **Global Permission Banner** across all views and **CLI Setup Modal**.
 
 --------------------------------------------------------------------------------
 
@@ -177,95 +186,161 @@ Kabin uses a unidirectional state architecture where Go owns process execution, 
 ### Alternative A: Tauri (Rust + React) Instead of Wails (Go + React)
 
 *   **Pros:** Single Rust toolchain for both desktop shell and process harness; avoids Go-to-Rust IPC if Rust libraries are needed later.
-*   **Cons:** Requires Rust/Cargo learning curve alongside React and Three.js; slower iteration for author's stated goal of learning Go + React.
-*   **Reason for Rejection:** Rejected by author: prioritizes learning Go + React with Wails, and Go's standard library (`os/exec`, goroutines, channels) plus `modernc.org/sqlite` handle `stdio` ACP orchestration directly without a separate sidecar binary.
+*   **Cons:** Requires managing Rust async/tokio FFI and Cargo build times alongside WebView2/React, whereas Go's standard library (`os/exec`, goroutines, channels) and `modernc.org/sqlite` handle `stdio` ACP orchestration directly without a separate sidecar binary.
+*   **Reason for Rejection:** Technical and scope trade-off: Go + Wails provides a single-binary backend with built-in process/channel primitives and pure-Go SQLite, avoiding multi-language IPC complexity in v1.
 
 ### Alternative B: Silent Background Auto-Install / Auto-Update of ACP Adapters
 
 *   **Pros:** Zero user clicks on first launch when npm and network access work as expected.
-*   **Cons:** Causes non-deterministic version drift, corporate proxy failures, Windows Defender/SmartScreen quarantine delays, and global `npm -g` pollution.
-*   **Reason for Rejection:** Rejected by author: replaced with an embedded pinned manifest and explicit one-click user confirmation installing into `%LOCALAPPDATA%\Kabin\adapters` after the initial 2-CLI ACP loop is proven.
+*   **Cons:** Causes non-deterministic version drift, corporate proxy failures, Windows Defender/SmartScreen quarantine delays, and modifies global npm packages.
+*   **Reason for Rejection:** Reliability trade-off: replaced with a pinned embedded manifest and explicit user confirmation installing into `%LOCALAPPDATA%\Kabin\adapters` in Phase 2 after the Phase 1 ACP loop is verified.
 
 ### Alternative C: Shared Working Directory for Parallel Agents
 
 *   **Pros:** Zero worktree setup overhead; `.env` and `node_modules` are immediately present.
 *   **Cons:** Parallel agents overwrite each other's files, corrupt `git diff` attribution in the Audit Dashboard, and create unrecoverable merge states.
-*   **Reason for Rejection:** Rejected by author: parallel runs require `git worktree` isolation from a pre-run `git stash create` snapshot so each agent's diffs and shell commands remain cleanly attributable.
+*   **Reason for Rejection:** Isolation trade-off: parallel runs require `git worktree` isolation from a pinned snapshot ref so each agent's diffs and shell commands remain attributable.
 
 ### Alternative D: Deferring the 3D AI Office to v2
 
-*   **Pros:** Reduces v1 frontend scope and WebView2 GPU/memory usage.
-*   **Cons:** Removes the primary spatial observability view intended to help users understand how parallel AI agents are operating and what each agent has done.
-*   **Reason for Rejection:** Rejected by author: the 3D AI Office is a core v1 observability requirement; WebView2 budget risks are mitigated instead by scoping v1 to a low-poly spatial HUD with `frameloop="demand"`, segmented 10Hz telemetry, and dropping `@xyflow/react` in favor of a lightweight Flex/Grid pipeline view.
+*   **Pros:** Reduces v1 frontend surface area and WebView2 GPU/memory usage.
+*   **Cons:** Leaves developers with only text logs/tables when monitoring 2–4 parallel agents, making blocked permission states and multi-agent progress harder to scan at a glance.
+*   **Reason for Rejection:** Observability trade-off: spatial status monitoring is a core v1 goal, and its WebView2 cost is bounded by dropping `@xyflow/react`, using low-poly primitives, `frameloop="demand"`, and delta-driven telemetry.
 
 --------------------------------------------------------------------------------
 
 ## Non-Functional Requirements
 
-*   **Security & Privacy:** Kabin never collects, stores, or transmits raw API keys; all model authentication stays inside the user's locally logged-in subscription CLIs. Untrusted ACP `session/request_permission` requests default to explicit user approval unless the user enables worktree-scoped edit auto-approval for a run.
-*   **Performance & Latency (WebView2 Budget):** Only fixed-size telemetry pushes at 10Hz (`kabin:telemetry`); bulk chat/audit logs stream incrementally or load via cursor pull; Three.js runs with `frameloop="demand"` (and `frameloop="never"` when hidden); Audit/Shell logs use DOM virtualization (`@tanstack/react-virtual`).
-*   **Process Reliability on Windows:** Every spawned CLI/adapter process tree is bound to a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) with `CREATE_NO_WINDOW`, and worktree cleanup uses retry-with-backoff + `git worktree prune` to survive Windows Defender `EBUSY` locks.
+*   **Security & Privacy:** Kabin never collects, stores, or transmits raw API keys; all model authentication stays inside locally logged-in subscription CLIs. Untrusted ACP `session/request_permission` requests default to explicit user approval; worktree-scoped edit presets enforce canonicalized path confinement and never auto-approve shell commands.
+*   **Performance & Latency (WebView2 Budget):** `kabin:telemetry` pushes are coalesced at max 10Hz only on state changes; bulk logs/diffs stream incrementally or load via cursor pull; Three.js runs with `frameloop="demand"` (and `frameloop="never"` when hidden); Audit/Shell logs use DOM virtualization (`@tanstack/react-virtual`).
+*   **Process Reliability on Windows:** Every spawned CLI/adapter process tree is attached atomically (`CREATE_SUSPENDED`) to a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) with `CREATE_NO_WINDOW`, and worktree cleanup uses 5x retry-with-backoff + startup orphan GC to handle Windows Defender `EBUSY` locks.
+
+--------------------------------------------------------------------------------
+
+## Risks & Mitigations
+
+*   **Concurrency & Disk Footprint (Max Parallel Workers):** Default cap of **4 parallel workers** per run to bound RAM, WebView2 rendering, and per-worktree disk usage (`%LOCALAPPDATA%\Kabin\wt\`).
+*   **SQLite Growth & Write Contention:** Enforce `SetMaxOpenConns(1)`, `PRAGMA journal_mode=WAL`, `PRAGMA busy_timeout=5000`, delta batching for token streams, and cap oversized diff blobs in `file_diffs` (truncating previews above 512KB with full-diff view via `git diff` on demand).
+*   **ACP Protocol & CLI Version Drift:** Pin `adapters.json` versions in Phase 2 and quarantine malformed `stdout` framing lines into diagnostic logs instead of crashing active sessions.
+*   **Secret Exposure in Worktrees & Logs:** Require explicit `untrackedAllowlist` in `.kabin.json` instead of blanket `.env*` copying, and scrub common secret patterns (API keys, bearer tokens) before SQLite persistence.
 
 --------------------------------------------------------------------------------
 
 ## Detailed Implementation Plan
 
-### Target Files to Create/Modify
+### Phase 1: Go Core Foundation (`winproc`, `store`, `acp`)
+*Checkpoint: `go vet ./internal/winproc/... ./internal/store/... ./internal/acp/...` and `go test ./internal/winproc/... ./internal/store/... ./internal/acp/...` pass.*
 
-#### 1. `go.mod` (Modify)
-*   **Type / Scope**: Go Module Configuration
-*   **Proposed Changes**: Add dependencies for Wails v2 (`github.com/wailsapp/wails/v2`), Windows kernel APIs (`golang.org/x/sys/windows`), and pure-Go SQLite (`modernc.org/sqlite`).
+1. **`go.mod` (Modify):** Add `github.com/wailsapp/wails/v2` (`v2.9.x`), `golang.org/x/sys` (Windows Job Objects), and `modernc.org/sqlite` (`v1.33.x`).
+2. **`internal/winproc/job_windows.go` (Create):** Wrap `CreateJobObjectW`, `SetInformationJobObject` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), and `AssignProcessToJobObject` with `Close() error`.
+3. **`internal/winproc/exec_windows.go` (Create):** Implement `SpawnAttached(ctx, cmd, args, dir, env, job)` using `CREATE_NO_WINDOW | CREATE_SUSPENDED`, assigning to `job`, calling `ResumeThread`, and setting `NO_COLOR=1`, `FORCE_COLOR=0`, `PYTHONIOENCODING=utf-8`.
+4. **`internal/winproc/exec_test.go` (Create):** Test hidden spawn exit codes and verify child/grandchild process termination when `job.Close()` runs.
+5. **`internal/store/schema.sql` (Create):**
+   ```sql
+   CREATE TABLE IF NOT EXISTS runs (
+     id TEXT PRIMARY KEY,
+     repo_dir TEXT NOT NULL,
+     base_ref TEXT NOT NULL,
+     status TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     ended_at INTEGER
+   );
+   CREATE TABLE IF NOT EXISTS agent_sessions (
+     id TEXT PRIMARY KEY,
+     run_id TEXT NOT NULL REFERENCES runs(id),
+     cli_id TEXT NOT NULL,
+     worktree_path TEXT NOT NULL,
+     branch_name TEXT NOT NULL,
+     status TEXT NOT NULL,
+     prompt TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS audit_events (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     run_id TEXT NOT NULL REFERENCES runs(id),
+     agent_id TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     payload_json TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS idx_audit_run_id ON audit_events(run_id, id);
+   CREATE TABLE IF NOT EXISTS file_diffs (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     run_id TEXT NOT NULL REFERENCES runs(id),
+     agent_id TEXT NOT NULL,
+     file_path TEXT NOT NULL,
+     status TEXT NOT NULL,
+     patch TEXT NOT NULL,
+     updated_at INTEGER NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS permission_decisions (
+     id TEXT PRIMARY KEY,
+     run_id TEXT NOT NULL REFERENCES runs(id),
+     agent_id TEXT NOT NULL,
+     tool_class TEXT NOT NULL,
+     target_path TEXT,
+     decision TEXT NOT NULL,
+     decided_at INTEGER NOT NULL
+   );
+   ```
+6. **`internal/store/sqlite.go` (Create):** Open `%LOCALAPPDATA%\Kabin\kabin.db` with `SetMaxOpenConns(1)`, `PRAGMA journal_mode=WAL`, `PRAGMA busy_timeout=5000`, secret-redaction helper, and `GetRunAudit(runID string, cursor int64, limit int) (AuditPage, error)` (`WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT ?`).
+7. **`internal/store/sqlite_test.go` (Create):** Test schema initialization, concurrent goroutine writes under `SetMaxOpenConns(1)`, secret redaction, and cursor pagination ordering.
+8. **`internal/acp/types.go` (Create):** Define JSON-RPC 2.0 structs for `initialize`, `session/new`, `session/prompt`, `session/cancel`, `session/update`, and `session/request_permission`.
+9. **`internal/acp/permission.go` (Create):** Implement `PermissionBroker` with `AllowOnce`, `AllowSession` (per tool class), `Deny`, `context.Context` unblocking on `CancelRun`, and canonicalized (`filepath.EvalSymlinks` + `filepath.Abs`) worktree-root confinement for edit presets (blocking `.git`, `.gitmodules`, external symlinks).
+10. **`internal/acp/client.go` (Create):** Implement `stdio` JSON-RPC client using `bufio.Reader.ReadBytes('\n')`, `\r` stripping, non-JSON `stdout` quarantine, and decoupled `PermissionBroker` dispatch.
+11. **`internal/acp/client_test.go` (Create):** Test `\r\n` framing, >64KB JSON lines, non-JSON banner quarantine, permission block + `CancelRun` unblocking, and path traversal denial.
 
-#### 2. `main.go` & `app.go` (Modify)
-*   **Type / Scope**: Wails Entry Point & Frontend Bindings
-*   **Proposed Changes**: Wire embedded frontend assets in `main.go`. In `app.go`, initialize the SQLite store, CLI driver manager, and run coordinator, and expose Wails-bound commands for CLI discovery, adapter provisioning, run lifecycle (`StartRun`, `CancelRun`), permission responses, cursor-based audit queries, per-worker diff application, and worktree cleanup. Close all active Windows Job Objects and SQLite handles on `OnShutdown`.
+### Phase 2: Orchestration (`drivers`, `worktree`, `orchestrator`)
+*Checkpoint: `go vet ./internal/...` and `go test ./internal/...` pass.*
 
-#### 3. `internal/winproc/` (Create)
-*   **Type / Scope**: Windows Process & Job Object Sandbox
-*   **Proposed Changes**: Implement Windows Job Object creation/assignment (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), hidden process spawning (`CREATE_NO_WINDOW`, `NO_COLOR=1`, `FORCE_COLOR=0`, `PYTHONIOENCODING=utf-8`), and unit tests verifying full child-tree termination on Job Object close.
+12. **`internal/drivers/discovery.go` (Create):** Phase 1 discovery for `gemini` (`gemini --version`, `gemini --acp`) and `claude` (`claude --version`) with `5s` preflight timeout, returning `[]CLIStatus` (`Ready`, `AuthRequired`, `MissingAdapter`, `NotInstalled`).
+13. **`internal/drivers/adapters.json` & `internal/drivers/provisioner.go` (Create):** Phase 2 manifest (`{ "adapters": [{ "id", "binary", "acpArgs", "adapterPkg", "pinnedVersion" }] }`) embedded via `//go:embed`, plus `%LOCALAPPDATA%\Kabin\adapters` `npm install --prefix ... --no-save` installer triggered only on user confirmation.
+14. **`internal/drivers/discovery_test.go` (Create):** Test manifest parsing and mock CLI status classification.
+15. **`internal/worktree/manager.go` (Create):** Implement `GIT_INDEX_FILE` snapshotting to `refs/kabin/base/<run-id>` (with unborn `HEAD` handling), worktree creation at `%LOCALAPPDATA%\Kabin\wt\<8-char-id>` (`-c core.longpaths=true`), `.kabin.json` `untrackedAllowlist` copy, `5x` retry-backoff (300ms–1s) + `git worktree prune` cleanup, and startup orphan GC.
+16. **`internal/worktree/diff.go` (Create):** Implement post-turn/tool-complete `git status --porcelain` and `git diff` extraction with `.git/index.lock` backoff, plus `ApplyWorkerDiff` (`git apply --check`, `--3way` fallback, atomic rollback).
+17. **`internal/worktree/manager_test.go` (Create):** Integration tests on a temporary git repository verifying dirty+untracked snapshot, unborn `HEAD`, diff extraction, `ApplyWorkerDiff` conflict check, and cleanup.
+18. **`internal/orchestrator/coordinator.go` & `internal/orchestrator/batcher.go` (Create):** Implement `RunCoordinator` state machine (`Snapshotting -> FanOut -> WaitingWorkers -> OverlapCheck -> ReadyForApply -> Done/Cancelled/Failed`), deterministic `git diff --name-only` overlap detection, change-driven coalesced `kabin:telemetry` (max 10Hz), immediate `kabin:permission`, and sequenced `kabin:stream` deltas.
+19. **`internal/orchestrator/coordinator_test.go` (Create):** Test Fan-Out -> OverlapCheck -> CancelRun cleanup and delta coalescing with mock ACP clients.
 
-#### 4. `internal/drivers/` (Create)
-*   **Type / Scope**: CLI Discovery, Auth Preflight & Adapter Provisioner
-*   **Proposed Changes**: Implement PATH scanning and non-ACP auth preflight checks starting with proven ACP CLIs (`gemini`, `claude`), plus an embedded manifest (`adapters.json`) and `%LOCALAPPDATA%\Kabin\adapters` one-click installer for subsequent CLI expansion, with unit tests against mock probe outputs.
+### Phase 3: Wails Bindings, Frontend & Documentation
+*Checkpoint: `cd frontend; npm install; npx tsc --noEmit; npm test; npm run build`, then `go build ./...`, `go vet ./...`, and `wails build`.*
 
-#### 5. `internal/acp/` (Create)
-*   **Type / Scope**: ACP JSON-RPC 2.0 `stdio` Client & Permission Broker
-*   **Proposed Changes**: Implement newline-delimited JSON-RPC 2.0 client (`initialize`, `session/new`, `session/prompt`, `session/cancel`, `session/update`, `session/request_permission`), `\r` stripping and non-JSON `stdout` quarantine, thread-safe permission blocking/unblocking, and framing/cancellation unit tests.
-
-#### 6. `internal/worktree/` (Create)
-*   **Type / Scope**: Git Worktree Sandbox & Event-Driven Diffs
-*   **Proposed Changes**: Implement pre-run `git stash create` snapshotting, short-path worktree provisioning under `%LOCALAPPDATA%\Kabin\wt\`, per-worker cache env isolation (`VITE_CACHE_DIR`, `npm_config_cache`, `TMPDIR`) with fallback install on `package.json` edits, post-turn/tool-complete `git status` + `git diff` extraction with lock backoff, retry-and-prune cleanup, and integration tests on a temp git repo.
-
-#### 7. `internal/store/` (Create)
-*   **Type / Scope**: SQLite Persistence Layer
-*   **Proposed Changes**: Define SQLite WAL schema (`runs`, `agent_sessions`, `audit_events`, `file_diffs`, `permission_decisions`) and cursor-paginated query methods with concurrent write tests.
-
-#### 8. `internal/orchestrator/` (Create)
-*   **Type / Scope**: Fan-Out / Fan-In Coordinator & Segmented Event Dispatcher
-*   **Proposed Changes**: Implement the `Base Snapshot -> Parallel Workers -> Per-Worker Diff Review (+ optional Read-Only Synthesizer)` lifecycle, 10Hz fixed-size `kabin:telemetry` emitter, sequence-numbered `kabin:stream` delta emitter, and mock-ACP orchestrator tests.
-
-#### 9. `frontend/package.json`, `frontend/src/App.tsx`, `frontend/src/stores/useKabinStore.ts`, `frontend/src/types/kabin.ts` (Modify / Create)
-*   **Type / Scope**: Frontend Shell & Segmented Zustand Store
-*   **Proposed Changes**: Install `react`, `react-dom`, `zustand`, `three`, `@react-three/fiber`, `@react-three/drei`, `@tanstack/react-virtual`, and `tailwindcss` (no `@xyflow/react` in v1). Build top-level tab layout (`3D Office`, `Pipeline`, `Audit & Chat`), segmented store subscriptions (`kabin:telemetry`, `kabin:stream`, `kabin:permission`), and shared `selectedAgentId` synchronization.
-
-#### 10. `frontend/src/components/` & `frontend/src/features/` (Create)
-*   **Type / Scope**: Synchronized Views & Permission UI
-*   **Proposed Changes**:
-    *   `components/`: Global `PermissionBanner` and `CliSetupModal`.
-    *   `features/office3d/`: Low-poly isometric diorama with `frameloop="demand"` (and `"never"` when hidden) and state-driven beacons/lights.
-    *   `features/workflow/`: Lightweight Flex/Grid + SVG `Fan-Out -> Parallel Workers -> Fan-In` status view.
-    *   `features/chat/` & `features/dashboard/`: Streaming chat panel, virtualized shell/tool audit timeline, and per-worker unified diff viewer with explicit **Apply** action.
-
-#### 11. `STRUCTURE.md` (Modify)
-*   **Type / Scope**: Project Documentation
-*   **Proposed Changes**: Update directory map to include `internal/winproc/` and `internal/worktree/` when created.
+20. **`app.go` & `main.go` (Modify):** Wire embedded `frontend/dist` (`//go:embed all:frontend/dist`) in `main.go`. Expose Wails-bound methods in `app.go`:
+    * `DiscoverCLIs() ([]drivers.CLIStatus, error)`
+    * `InstallAdapter(id string) error`
+    * `StartRun(spec orchestrator.RunSpec) (string, error)`
+    * `CancelRun(runID string) error`
+    * `RespondPermission(reqID string, decision acp.PermissionDecision) error`
+    * `GetRunAudit(runID string, cursor int64, limit int) (store.AuditPage, error)`
+    * `ApplyWorkerDiff(runID string, agentID string) error`
+    * `CleanupWorktrees(runID string) error`
+21. **`frontend/package.json` (Modify):** Pin compatible dependencies (`react@^18.3`, `react-dom@^18.3`, `zustand@^5.0`, `three@^0.169`, `@react-three/fiber@^8.17`, `@react-three/drei@^9.114`, `@tanstack/react-virtual@^3.10`) and devDependencies (`vite@^5.4`, `@vitejs/plugin-react@^4.3`, `typescript@^5.6`, `@types/react@^18.3`, `@types/react-dom@^18.3`, `@types/three@^0.169`, `tailwindcss@^3.4`, `postcss`, `autoprefixer`, `vitest`).
+22. **`frontend/index.html`, `frontend/vite.config.ts`, `frontend/tsconfig.json`, `frontend/tailwind.config.js`, `frontend/src/main.tsx`, `frontend/src/index.css`, `frontend/src/App.tsx` (Create):** Standard Vite + React 18 + Tailwind v3 scaffold, top-level navigation (`3D Office`, `Pipeline`, `Audit & Chat`), `PermissionBanner`, and `CliSetupModal`. Note `wails build` generates Go bindings into `frontend/wailsjs/`.
+23. **`frontend/src/types/kabin.ts` & `frontend/src/stores/useKabinStore.ts` & `frontend/src/stores/useKabinStore.test.ts` (Create):** Define TypeScript interfaces for `kabin:telemetry`, `kabin:stream`, and `kabin:permission`, wire Wails `EventsOn`, manage `selectedAgentId` sync, and add Vitest unit tests for store segmentation and permission queue state.
+24. **`frontend/src/components/PermissionBanner.tsx` & `frontend/src/components/CliSetupModal.tsx` (Create):** Global permission approval controls (`AllowOnce`, `AllowSession`, `Deny`) and CLI status / Phase 2 adapter install modal.
+25. **`frontend/src/features/office3d/OfficeScene.tsx` & `frontend/src/features/office3d/AgentStation.tsx` (Create):** Low-poly 3D AI Office with `frameloop="demand"`, `invalidate()` triggered only on `kabin:telemetry` deltas / orbit / active beacons, and `frameloop="never"` when tab or `document.hidden` is inactive.
+26. **`frontend/src/features/workflow/PipelineView.tsx` & `frontend/src/features/workflow/AgentCard.tsx` (Create):** Flex/Grid + SVG `Fan-Out -> Parallel Workers -> Fan-In` status view.
+27. **`frontend/src/features/chat/ChatPanel.tsx` & `frontend/src/features/dashboard/AuditDashboard.tsx` (Create):** Streaming chat panel, virtualized (`@tanstack/react-virtual`) shell/tool audit timeline, overlapping-file warnings, and per-worker unified diff viewer with **Apply** action.
+28. **`STRUCTURE.md` & `README.md` (Modify):** Update both files to list `internal/winproc/`, `internal/worktree/`, and all new `frontend/src/` modules, and replace stale `@xyflow/react` references with the v1 Flex/Grid + SVG Pipeline view.
 
 ### Verification Plan
 
-*   **Compilation / Build:** `go build ./...`, `cd frontend; npm run build`, and `wails build`
-*   **Unit & Integration Tests:** `go test ./internal/...` (covering `winproc`, `drivers`, `acp`, `worktree`, `store`, and `orchestrator`)
-*   **Static Analysis & Linting:** `go vet ./...` and `cd frontend; npx tsc --noEmit`
-*   **Manual E2E Verification (Windows):** Launch `wails dev`, verify CLI discovery + auth preflight, run a 2-agent parallel Fan-Out on a git repo with uncommitted changes, verify 3D Office beacons + global permission approval + Audit Dashboard diffs + selective diff apply, and confirm zero orphaned `node.exe` processes or leftover worktrees after cancellation.
+*   **Frontend Build & Tests (must run before `go build` for `//go:embed all:frontend/dist`):**
+    1. `cd frontend; npm install`
+    2. `cd frontend; npx tsc --noEmit`
+    3. `cd frontend; npx vitest run`
+    4. `cd frontend; npm run build`
+*   **Backend Build, Vet & Tests:**
+    1. `go vet ./...`
+    2. `go test ./internal/...` (covering Job Object child termination, `>64KB` & `\r\n` ACP framing, permission cancel unblocking, path traversal denial, `GIT_INDEX_FILE` dirty+untracked snapshot, `ApplyWorkerDiff` conflict check, and SQLite WAL concurrent writes)
+    3. `go build ./...`
+    4. `wails build`
+*   **Manual E2E Verification (Windows):**
+    1. Launch `wails dev` and verify CLI discovery + auth preflight status.
+    2. Start a 2-agent parallel Fan-Out on a git repository with uncommitted + untracked changes.
+    3. Verify 3D AI Office beacons, global permission banner approval, and Audit Dashboard diffs/shell logs.
+    4. Apply a worker diff to the target branch and verify overlap warnings.
+    5. Cancel an active run and confirm zero orphaned CLI child processes (e.g., `node.exe`) and zero leftover worktrees.
 
 --------------------------------------------------------------------------------
 

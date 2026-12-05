@@ -1,0 +1,52 @@
+CREATE TABLE IF NOT EXISTS runs (
+  id TEXT PRIMARY KEY,
+  repo_dir TEXT NOT NULL,
+  base_ref TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  ended_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  cli_id TEXT NOT NULL,
+  worktree_path TEXT NOT NULL,
+  branch_name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  agent_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_run_id ON audit_events(run_id, id);
+
+CREATE TABLE IF NOT EXISTS file_diffs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  agent_id TEXT NOT NULL,
+  file_path TEXT NOT NULL,
+  status TEXT NOT NULL,
+  patch TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_file_diffs_unique ON file_diffs(run_id, agent_id, file_path);
+
+CREATE TABLE IF NOT EXISTS permission_decisions (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  agent_id TEXT NOT NULL,
+  tool_class TEXT NOT NULL,
+  target_path TEXT,
+  decision TEXT NOT NULL,
+  decided_at INTEGER NOT NULL
+);

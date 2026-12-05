@@ -1,17 +1,36 @@
 import { create } from 'zustand';
 import type {
+  CapabilityPreset,
   CLIStatus,
+  ConversationMode,
+  ConversationRecord,
   PendingPermission,
   PermissionDecision,
+  ProjectRecord,
   StreamDelta,
   TelemetryAgentState,
   TelemetrySnapshot,
 } from '../types/kabin';
 
 export type ActiveTab = 'office3d' | 'pipeline' | 'audit';
+export const maxFanOutAgents = 4;
+export type AgentScan = 'scanning' | 'done' | 'error';
 
 interface KabinState {
   activeTab: ActiveTab;
+  sidebarOpen: boolean;
+  chatDrawerOpen: boolean;
+
+  projects: ProjectRecord[];
+  selectedProjectId: string | null;
+  conversations: ConversationRecord[];
+  activeConversationId: string | null;
+
+  composerMode: ConversationMode;
+  composerCliIds: string[];
+  composerPreset: CapabilityPreset;
+  composerAgentChoiceMade: boolean;
+
   activeRunId: string | null;
   runStatus: string;
   selectedAgentId: string | null;
@@ -21,18 +40,69 @@ interface KabinState {
   lastSeq: number;
   pendingPermissions: PendingPermission[];
   clis: CLIStatus[];
+  agentScan: AgentScan;
 
   setActiveTab: (tab: ActiveTab) => void;
+  toggleSidebar: () => void;
+  toggleChatDrawer: () => void;
+  setProjects: (projects: ProjectRecord[]) => void;
+  selectProject: (projectId: string | null) => void;
+  setConversations: (conversations: ConversationRecord[]) => void;
+  selectConversation: (conv: ConversationRecord | null) => void;
+  startNewConversation: () => void;
+  setComposerMode: (mode: ConversationMode) => void;
+  toggleComposerCli: (cliId: string) => void;
+  setComposerPreset: (preset: CapabilityPreset) => void;
   setSelectedAgentId: (agentId: string | null) => void;
   setCLIs: (clis: CLIStatus[]) => void;
+  setAgentScan: (status: AgentScan) => void;
+  setActiveTurn: (conversationId: string, runId: string) => void;
   applyTelemetry: (snap: TelemetrySnapshot) => void;
   appendStreamDelta: (delta: StreamDelta) => void;
   enqueuePermission: (req: PendingPermission) => void;
   resolvePermissionLocally: (reqId: string, _decision: PermissionDecision) => void;
 }
 
+const defaultAgents = (clis: CLIStatus[]) => {
+  const ready = clis.find((cli) => cli.status === 'Ready');
+  return ready ? [ready.id] : [];
+};
+
+const freshComposer = (clis: CLIStatus[]) => ({
+  composerMode: 'single' as const,
+  composerCliIds: defaultAgents(clis),
+  composerPreset: 'ask_all' as const,
+  composerAgentChoiceMade: false,
+});
+
+export function composerAgentIssue(state: KabinState) {
+  const { activeConversationId, conversations, composerCliIds, composerMode, clis, agentScan } = state;
+  if (activeConversationId && conversations.find((conversation) => conversation.id === activeConversationId)?.canContinue === false) {
+    return 'historicalConversation';
+  }
+  if (activeConversationId) return composerCliIds.length === 0 ? 'savedAgentInvalid' : null;
+  if (agentScan === 'scanning') return 'scanningAgents';
+  if (agentScan === 'error') return 'scanFailed';
+  if (composerCliIds.length === 0) return clis.some((cli) => cli.status === 'Ready') ? 'chooseAgent' : 'noReadyAgents';
+  if (composerCliIds.length > (composerMode === 'single' ? 1 : maxFanOutAgents)) return 'selectedAgentUnavailable';
+  if (!composerCliIds.every((id) => clis.some((cli) => cli.id === id && cli.status === 'Ready'))) {
+    return 'selectedAgentUnavailable';
+  }
+  return null;
+}
+
 export const useKabinStore = create<KabinState>((set) => ({
   activeTab: 'office3d',
+  sidebarOpen: typeof window === 'undefined' || !window.matchMedia('(max-width: 580px)').matches,
+  chatDrawerOpen: false,
+
+  projects: [],
+  selectedProjectId: null,
+  conversations: [],
+  activeConversationId: null,
+
+  ...freshComposer([]),
+
   activeRunId: null,
   runStatus: 'Idle',
   selectedAgentId: null,
@@ -42,10 +112,107 @@ export const useKabinStore = create<KabinState>((set) => ({
   lastSeq: 0,
   pendingPermissions: [],
   clis: [],
+  agentScan: 'scanning',
 
   setActiveTab: (tab) => set({ activeTab: tab }),
+  toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
+  toggleChatDrawer: () => set((s) => ({ chatDrawerOpen: !s.chatDrawerOpen })),
+
+  setProjects: (projects) =>
+    set((s) => ({
+      projects,
+      selectedProjectId:
+        s.selectedProjectId && projects.some((p) => p.id === s.selectedProjectId)
+          ? s.selectedProjectId
+          : (projects[0]?.id ?? null),
+    })),
+
+  selectProject: (projectId) =>
+    set((state) => state.selectedProjectId === projectId ? state : ({
+      ...freshComposer(state.clis),
+      selectedProjectId: projectId,
+      activeConversationId: null,
+      activeRunId: null,
+      agentsById: {},
+      streamsByAgent: {},
+      overlappingFiles: [],
+      runStatus: 'Idle',
+    })),
+
+  setConversations: (conversations) => set({ conversations }),
+
+  selectConversation: (conv) =>
+    set(() => {
+      if (!conv) {
+        return { activeConversationId: null };
+      }
+      let parsedClis: string[] = [];
+      try {
+        const ids: unknown = JSON.parse(conv.cliIdsJson);
+        const limit = conv.mode === 'single' ? 1 : maxFanOutAgents;
+        if (Array.isArray(ids) && ids.length <= limit && new Set(ids).size === ids.length &&
+          ids.every((id) => typeof id === 'string' && id.trim().length > 0)) {
+          parsedClis = ids;
+        }
+      } catch {
+        // The composer exposes a recovery action for malformed saved configuration.
+      }
+      return {
+        activeConversationId: conv.id,
+        composerMode: conv.mode,
+        composerCliIds: parsedClis,
+        composerPreset: conv.capabilityPreset,
+      };
+    }),
+
+  startNewConversation: () =>
+    set((state) => ({
+      ...freshComposer(state.clis),
+      activeConversationId: null,
+      activeRunId: null,
+      runStatus: 'Idle',
+      selectedAgentId: null,
+      agentsById: {},
+      overlappingFiles: [],
+      streamsByAgent: {},
+      lastSeq: 0,
+    })),
+
+  setComposerMode: (mode) =>
+    set((s) => ({
+      composerMode: mode,
+      composerCliIds: mode === 'single' ? s.composerCliIds.slice(0, 1) : s.composerCliIds,
+    })),
+
+  toggleComposerCli: (cliId) =>
+    set((s) => {
+      if (s.composerMode === 'single') {
+        return { composerCliIds: [cliId], composerAgentChoiceMade: true };
+      }
+      const exists = s.composerCliIds.includes(cliId);
+      if (exists) {
+        return { composerCliIds: s.composerCliIds.filter((id) => id !== cliId), composerAgentChoiceMade: true };
+      }
+      if (s.composerCliIds.length >= maxFanOutAgents) return s;
+      return { composerCliIds: [...s.composerCliIds, cliId], composerAgentChoiceMade: true };
+    }),
+
+  setComposerPreset: (preset) => set({ composerPreset: preset }),
   setSelectedAgentId: (agentId) => set({ selectedAgentId: agentId }),
-  setCLIs: (clis) => set({ clis }),
+  setCLIs: (clis) => set((state) => ({
+    clis,
+    agentScan: 'done',
+    composerCliIds: !state.activeConversationId && !state.composerAgentChoiceMade && state.composerCliIds.length === 0
+      ? defaultAgents(clis) : state.composerCliIds,
+  })),
+  setAgentScan: (agentScan) => set({ agentScan }),
+
+  setActiveTurn: (conversationId, runId) =>
+    set((state) => ({
+      activeConversationId: conversationId,
+      activeRunId: runId,
+      runStatus: state.activeRunId === runId ? state.runStatus : 'WaitingWorkers',
+    })),
 
   applyTelemetry: (snap) =>
     set((state) => {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -172,5 +173,79 @@ func TestBatcherChangeDrivenOnly(t *testing.T) {
 	emitter.mu.Unlock()
 	if countDirty != 1 {
 		t.Fatalf("expected 1 telemetry emission after MarkDirty, got %d", countDirty)
+	}
+}
+
+func TestPersistentConversationFollowUpAndApply(t *testing.T) {
+	repoDir := initTempRepo(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "conv.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	if err := st.UpsertProject(context.Background(), store.ProjectRecord{
+		ID:      "proj-1",
+		Name:    "repo",
+		RepoDir: repoDir,
+		Pinned:  true,
+	}); err != nil {
+		t.Fatalf("UpsertProject: %v", err)
+	}
+
+	wtMgr, err := worktree.NewManager(t.TempDir())
+	if err != nil {
+		t.Fatalf("worktree.NewManager: %v", err)
+	}
+
+	emitter := &recordingEmitter{}
+	runner := &mockWorkerRunner{editFile: "shared.go", content: "package main\n// multi-turn edit\n"}
+	coord := NewCoordinator(st, wtMgr, nil, emitter, runner)
+	defer coord.Close()
+
+	// Turn 1: creates conversation + worktree.
+	res1, err := coord.SendPrompt(context.Background(), SendPromptReq{
+		ProjectID:        "proj-1",
+		RepoDir:          repoDir,
+		Mode:             ModeSingle,
+		CLIIDs:           []string{"gemini"},
+		CapabilityPreset: acp.PresetWorktreeEdits,
+		Prompt:           "first turn",
+	})
+	if err != nil {
+		t.Fatalf("SendPrompt turn 1: %v", err)
+	}
+	time.Sleep(300 * time.Millisecond)
+
+	// Turn 2: follow-up reuses same conversationId.
+	res2, err := coord.SendPrompt(context.Background(), SendPromptReq{
+		ConversationID: res1.ConversationID,
+		Prompt:         "second turn",
+	})
+	if err != nil {
+		t.Fatalf("SendPrompt turn 2: %v", err)
+	}
+	if res2.ConversationID != res1.ConversationID {
+		t.Fatalf("expected same conversationId %q, got %q", res1.ConversationID, res2.ConversationID)
+	}
+	time.Sleep(400 * time.Millisecond)
+
+	if err := coord.ApplyConversation(context.Background(), res1.ConversationID); err != nil {
+		t.Fatalf("ApplyConversation: %v", err)
+	}
+	applied, _ := os.ReadFile(filepath.Join(repoDir, "shared.go"))
+	if !strings.Contains(string(applied), "// multi-turn edit") {
+		t.Fatalf("expected applied content in repoDir, got %q", string(applied))
+	}
+	if coord.CanContinueConversation(res1.ConversationID) {
+		t.Fatal("an applied conversation should no longer accept follow-ups")
+	}
+	if _, err := coord.SendPrompt(context.Background(), SendPromptReq{
+		ConversationID: res1.ConversationID,
+		RepoDir:        repoDir,
+		CLIIDs:         []string{"gemini"},
+		Prompt:         "stale follow-up",
+	}); err == nil {
+		t.Fatal("an old conversation ID must not silently start a new conversation")
 	}
 }

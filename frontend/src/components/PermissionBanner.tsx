@@ -1,4 +1,5 @@
 import React from 'react';
+import { useText } from '../i18n';
 import { useKabinStore } from '../stores/useKabinStore';
 import type { PermissionDecision } from '../types/kabin';
 
@@ -7,6 +8,7 @@ interface PermissionBannerProps {
 }
 
 export const PermissionBanner: React.FC<PermissionBannerProps> = ({ onRespond }) => {
+  const t = useText();
   const pending = useKabinStore((s) => s.pendingPermissions);
   const setSelectedAgentId = useKabinStore((s) => s.setSelectedAgentId);
   const setActiveTab = useKabinStore((s) => s.setActiveTab);
@@ -18,43 +20,43 @@ export const PermissionBanner: React.FC<PermissionBannerProps> = ({ onRespond })
   const current = pending[0];
 
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-amber-500/40 bg-amber-950/80 px-4 py-2 text-sm text-amber-100">
-      <div className="flex items-center gap-3 overflow-hidden">
-        <span className="rounded bg-amber-500 px-2 py-0.5 text-xs font-semibold text-slate-950">
-          PERMISSION ({pending.length})
+    <div className="animate-kabin-enter flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-950">
+      <div className="flex min-w-0 items-center gap-3 overflow-hidden">
+        <span className="rounded-md bg-amber-200 px-2 py-0.5 text-xs font-semibold text-amber-950">
+          {t('permissionCount', { count: pending.length })}
         </span>
-        <span className="font-mono text-xs text-amber-300">{current.agentId}</span>
-        <span className="truncate">
-          {current.toolClass}: {current.command || current.targetPath || current.title || 'Action requested'}
+        <span className="font-mono text-xs font-semibold text-amber-800">{current.agentId}</span>
+        <span className="truncate text-xs" title={current.command || current.targetPath || current.title}>
+          {current.toolClass}: {current.command || current.targetPath || current.title || t('actionRequested')}
         </span>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
         <button
           onClick={() => {
             setSelectedAgentId(current.agentId);
             setActiveTab('audit');
           }}
-          className="rounded border border-amber-400/40 px-2.5 py-1 text-xs hover:bg-amber-900"
+          className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
         >
-          Inspect
+          {t('inspect')}
         </button>
         <button
           onClick={() => void onRespond(current.id, 'AllowOnce')}
-          className="rounded bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500"
+          className="rounded-lg bg-[var(--color-primary)] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[var(--color-primary-hover)]"
         >
-          Allow Once
+          {t('allowOnce')}
         </button>
         <button
           onClick={() => void onRespond(current.id, 'AllowSession')}
-          className="rounded bg-sky-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-sky-500"
+          className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-tint)] px-2.5 py-1 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-tint-hover)]"
         >
-          Allow Session
+          {t('allowSession')}
         </button>
         <button
           onClick={() => void onRespond(current.id, 'Deny')}
-          className="rounded bg-rose-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-500"
+          className="rounded-lg bg-[var(--color-destructive)] px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-900"
         >
-          Deny
+          {t('deny')}
         </button>
       </div>
     </div>

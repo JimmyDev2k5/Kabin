@@ -23,6 +23,7 @@ const (
 	StatusAuthRequired   AvailabilityStatus = "AuthRequired"
 	StatusMissingAdapter AvailabilityStatus = "MissingAdapter"
 	StatusNotInstalled   AvailabilityStatus = "NotInstalled"
+	StatusProbeFailed    AvailabilityStatus = "ProbeFailed"
 )
 
 // AdapterSpec describes one supported CLI entry from adapters.json.
@@ -163,35 +164,83 @@ func (m *Manager) probeOne(ctx context.Context, spec AdapterSpec) CLIStatus {
 		cancel()
 
 		lower := strings.ToLower(out)
-		if strings.Contains(lower, "login") ||
-			strings.Contains(lower, "authenticate") ||
+		if strings.Contains(lower, "please login") ||
+			strings.Contains(lower, "please log in") ||
+			strings.Contains(lower, "please sign in") ||
+			strings.Contains(lower, "authentication required") ||
 			strings.Contains(lower, "unauthorized") ||
 			strings.Contains(lower, "not logged in") {
 			st.Status = StatusAuthRequired
 			st.Detail = strings.TrimSpace(out)
 			return st
 		}
-		if probeErr != nil && code != 0 {
-			st.Status = StatusAuthRequired
+		if probeErr != nil || code != 0 {
+			st.Status = StatusProbeFailed
 			st.Detail = fmt.Sprintf("probe exited %d: %s", code, strings.TrimSpace(out))
 			return st
 		}
 		st.Detail = strings.TrimSpace(out)
 	}
 
-	if spec.AdapterPkg != "" && !m.isAdapterInstalled(spec.AdapterPkg) {
-		st.Status = StatusMissingAdapter
-		st.Detail = fmt.Sprintf("missing adapter %s@%s", spec.AdapterPkg, spec.PinnedVersion)
-		return st
+	if spec.AdapterPkg != "" {
+		_, _, status, err := m.adapterCommand(spec)
+		if err != nil {
+			st.Status, st.Detail = status, err.Error()
+			return st
+		}
 	}
 
 	st.Status = StatusReady
 	return st
 }
 
-func (m *Manager) isAdapterInstalled(pkgName string) bool {
-	parts := append([]string{m.adaptersDir, "node_modules"}, strings.Split(pkgName, "/")...)
-	pkgJSON := filepath.Join(append(parts, "package.json")...)
-	_, err := os.Stat(pkgJSON)
-	return err == nil
+// LaunchCommand resolves the ACP executable used for an agent on this machine.
+func (m *Manager) LaunchCommand(id string) (string, []string, error) {
+	spec, ok := m.FindSpec(id)
+	if !ok {
+		return "", nil, fmt.Errorf("unknown CLI %q", id)
+	}
+	binary, err := m.runner.LookPath(spec.Binary)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s not found in PATH", spec.Binary)
+	}
+	if spec.AdapterPkg == "" {
+		return binary, spec.ACPArgs, nil
+	}
+	binary, args, _, err := m.adapterCommand(spec)
+	return binary, args, err
+}
+
+// The pinned adapters each provide a Node entry point in their package metadata.
+// Invoke it directly so the local install does not need to change the user's PATH.
+func (m *Manager) adapterCommand(spec AdapterSpec) (string, []string, AvailabilityStatus, error) {
+	pkgDir := filepath.Join(m.adaptersDir, "node_modules", filepath.FromSlash(spec.AdapterPkg))
+	raw, err := os.ReadFile(filepath.Join(pkgDir, "package.json"))
+	if err != nil {
+		return "", nil, StatusMissingAdapter, fmt.Errorf("missing adapter %s@%s", spec.AdapterPkg, spec.PinnedVersion)
+	}
+
+	var pkg struct {
+		Version string            `json:"version"`
+		Bin     map[string]string `json:"bin"`
+	}
+	name := filepath.Base(spec.AdapterPkg)
+	if json.Unmarshal(raw, &pkg) != nil || pkg.Version != spec.PinnedVersion || pkg.Bin[name] == "" {
+		return "", nil, StatusMissingAdapter, fmt.Errorf("reinstall adapter %s@%s", spec.AdapterPkg, spec.PinnedVersion)
+	}
+
+	entry := filepath.FromSlash(pkg.Bin[name])
+	if !filepath.IsLocal(entry) {
+		return "", nil, StatusMissingAdapter, fmt.Errorf("invalid entry point for adapter %s", spec.AdapterPkg)
+	}
+	entry = filepath.Join(pkgDir, entry)
+	info, err := os.Stat(entry)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", nil, StatusMissingAdapter, fmt.Errorf("entry point missing for adapter %s", spec.AdapterPkg)
+	}
+	node, err := m.runner.LookPath("node")
+	if err != nil {
+		return "", nil, StatusProbeFailed, fmt.Errorf("Node.js is required for adapter %s", spec.AdapterPkg)
+	}
+	return node, []string{entry}, StatusReady, nil
 }

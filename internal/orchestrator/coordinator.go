@@ -69,11 +69,11 @@ func (d *defaultWorkerRunner) RunWorker(
 	worktreePath string,
 	cb WorkerCallbacks,
 ) error {
-	adapterSpec, ok := d.drivers.FindSpec(spec.CLIID)
-	if !ok {
-		return fmt.Errorf("unknown cli %q", spec.CLIID)
+	command, args, err := d.drivers.LaunchCommand(spec.CLIID)
+	if err != nil {
+		return err
 	}
-	sp, err := winproc.SpawnAttached(ctx, adapterSpec.Binary, adapterSpec.ACPArgs, worktreePath, nil, d.job)
+	sp, err := winproc.SpawnAttached(ctx, command, args, worktreePath, nil, d.job)
 	if err != nil {
 		return err
 	}
@@ -122,18 +122,18 @@ func (d *defaultWorkerRunner) RunWorker(
 }
 
 type activeRun struct {
-	id         string
-	repoDir    string
-	baseRef    string
-	status     RunStatus
-	cancel     context.CancelFunc
-	job        *winproc.ProcessGroup
-	agents     map[string]TelemetryAgentState
-	worktrees  map[string]string
-	brokers    map[string]*acp.PermissionBroker
-	diffs      map[string][]worktree.FileDiff
-	overlaps   []string
-	mu         sync.Mutex
+	id        string
+	repoDir   string
+	baseRef   string
+	status    RunStatus
+	cancel    context.CancelFunc
+	job       *winproc.ProcessGroup
+	agents    map[string]TelemetryAgentState
+	worktrees map[string]string
+	brokers   map[string]*acp.PermissionBroker
+	diffs     map[string][]worktree.FileDiff
+	overlaps  []string
+	mu        sync.Mutex
 }
 
 // Coordinator manages parallel Fan-Out runs, worktree isolation, and overlap checks.
@@ -145,6 +145,7 @@ type Coordinator struct {
 	runner   WorkerRunner
 	mu       sync.Mutex
 	runs     map[string]*activeRun
+	convs    map[string]*activeConversation
 	permMeta map[string]acp.PendingPermission
 }
 
@@ -163,6 +164,7 @@ func NewCoordinator(
 		batcher:  NewBatcher(emitter),
 		runner:   runner,
 		runs:     make(map[string]*activeRun),
+		convs:    make(map[string]*activeConversation),
 		permMeta: make(map[string]acp.PendingPermission),
 	}
 }

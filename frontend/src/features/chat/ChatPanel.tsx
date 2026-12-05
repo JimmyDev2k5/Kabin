@@ -1,53 +1,58 @@
-import React from 'react';
+import { ChoiceSelect } from '../../components/ChoiceSelect';
+import { Icon } from '../../components/Icon';
+import { agentStatusText, useText } from '../../i18n';
 import { useKabinStore } from '../../stores/useKabinStore';
 
-export const ChatPanel: React.FC = () => {
+export function ChatPanel({ onClose }: { onClose: () => void }) {
+  const t = useText();
   const selectedAgentId = useKabinStore((s) => s.selectedAgentId);
   const streamsByAgent = useKabinStore((s) => s.streamsByAgent);
   const agentsById = useKabinStore((s) => s.agentsById);
+  const setSelectedAgentId = useKabinStore((s) => s.setSelectedAgentId);
 
-  if (!selectedAgentId) {
-    return (
-      <div className="flex h-full items-center justify-center text-sm text-slate-500">
-        Select an agent to inspect its live stream.
-      </div>
-    );
-  }
-
-  const agent = agentsById[selectedAgentId];
-  const items = streamsByAgent[selectedAgentId] ?? [];
+  const agents = Object.values(agentsById);
+  const items = selectedAgentId ? streamsByAgent[selectedAgentId] ?? [] : [];
 
   return (
-    <div className="flex h-full flex-col border-r border-slate-800 bg-slate-950">
-      <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5">
-        <div>
-          <span className="font-mono text-sm font-semibold text-slate-100">{selectedAgentId}</span>
-          {agent && (
-            <span className="ml-2 text-xs text-slate-400">
-              {agent.cliId} • {agent.status}
-            </span>
-          )}
-        </div>
+    <aside id="activity-drawer" className="activity-drawer" aria-label={t('agentActivity')}
+      onKeyDown={(event) => { if (event.key === 'Escape') onClose(); }}>
+      <div className="drawer-header">
+        <h2><Icon name="activity" /> {t('agentActivity')}</h2>
+        <button type="button" onClick={onClose} aria-label={t('closeActivity')} className="icon-button">
+          <Icon name="close" />
+        </button>
       </div>
+      {agents.length > 0 && (
+        <div className="drawer-filter">
+          <span>{t('workstation')}</span>
+          <ChoiceSelect label={t('workstation')} placeholder={t('chooseAgent')}
+            value={agents.some((agent) => agent.agentId === selectedAgentId) ? selectedAgentId ?? '' : ''}
+            options={agents.map((agent) => ({
+              value: agent.agentId, label: agent.agentId, detail: t(agentStatusText[agent.status] ?? 'error'),
+            }))}
+            onChange={setSelectedAgentId} />
+        </div>
+      )}
 
-      <div className="flex-1 space-y-2 overflow-auto p-4 font-mono text-xs">
+      <div className="drawer-feed">
         {items.length === 0 ? (
-          <p className="text-slate-500">Waiting for stream events...</p>
+          <div className="drawer-empty">
+            <Icon name="terminal" />
+            <strong>{t(agents.length === 0 ? 'noActivity' : 'waitingOutput')}</strong>
+            <p>{t(agents.length === 0 ? 'seeOutput' : 'streamOutput')}</p>
+          </div>
         ) : (
           items.map((item) => (
-            <div
-              key={item.seq}
-              className="rounded border border-slate-800 bg-slate-900/70 p-2.5 text-slate-200"
-            >
-              <div className="mb-1 flex items-center justify-between text-[10px] text-slate-500">
-                <span>{item.kind}</span>
+            <div key={item.seq} className="drawer-event">
+              <div>
+                <strong>{item.kind}</strong>
                 <span>#{item.seq}</span>
               </div>
-              <pre className="whitespace-pre-wrap break-words">{item.payloadJson}</pre>
+              <pre>{item.payloadJson}</pre>
             </div>
           ))
         )}
       </div>
-    </div>
+    </aside>
   );
-};
+}

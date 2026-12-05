@@ -1,5 +1,26 @@
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  repo_dir TEXT NOT NULL UNIQUE,
+  pinned INTEGER NOT NULL DEFAULT 1,
+  last_opened_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  title TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  cli_ids_json TEXT NOT NULL,
+  capability_preset TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY,
+  conversation_id TEXT,
   repo_dir TEXT NOT NULL,
   base_ref TEXT NOT NULL,
   status TEXT NOT NULL,

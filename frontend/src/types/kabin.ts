@@ -8,11 +8,34 @@ export type AgentStatus =
 
 export type PermissionDecision = 'AllowOnce' | 'AllowSession' | 'Deny';
 export type CapabilityPreset = 'ask_all' | 'worktree_edits';
+export type ConversationMode = 'single' | 'fanout';
 export type AvailabilityStatus =
   | 'Ready'
   | 'AuthRequired'
   | 'MissingAdapter'
+  | 'ProbeFailed'
   | 'NotInstalled';
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  repoDir: string;
+  pinned: boolean;
+  lastOpenedAt: number;
+}
+
+export interface ConversationRecord {
+  id: string;
+  projectId: string;
+  title: string;
+  mode: ConversationMode;
+  cliIdsJson: string;
+  capabilityPreset: CapabilityPreset;
+  status: string;
+  createdAt: number;
+  updatedAt: number;
+  canContinue?: boolean;
+}
 
 export interface CLIStatus {
   id: string;
@@ -77,14 +100,17 @@ export interface AuditPage {
   hasMore: boolean;
 }
 
-export interface WorkerSpec {
-  agentId: string;
-  cliId: string;
+export interface SendPromptReq {
+  conversationId?: string;
+  projectId: string;
+  repoDir: string;
+  mode: ConversationMode;
+  cliIds: string[];
+  capabilityPreset: CapabilityPreset;
   prompt: string;
 }
 
-export interface RunSpec {
-  repoDir: string;
-  workers: WorkerSpec[];
-  capabilityPreset: CapabilityPreset;
+export interface SendPromptResult {
+  conversationId: string;
+  runId: string;
 }

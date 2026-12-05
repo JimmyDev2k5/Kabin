@@ -10,9 +10,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@radix-ui/react-select": "2.4.2",
     "@react-three/drei": "^9.114.0",
     "@react-three/fiber": "^8.17.10",
     "@tanstack/react-virtual": "^3.10.8",
+    "lucide-react": "1.88.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.169.0",

@@ -1,4 +1,5 @@
 import React from 'react';
+import { agentStatusText, useText } from '../../i18n';
 import type { TelemetryAgentState } from '../../types/kabin';
 
 interface AgentCardProps {
@@ -8,27 +9,45 @@ interface AgentCardProps {
 }
 
 export const AgentCard: React.FC<AgentCardProps> = ({ agent, selected, onSelect }) => {
+  const t = useText();
+  const isBusy = agent.status === 'Thinking' || agent.status === 'Coding';
+
   return (
     <button
+      type="button"
+      aria-pressed={selected}
       onClick={() => onSelect(agent.agentId)}
-      className={`w-full rounded-lg border p-3 text-left transition ${
+      className={`w-full rounded-xl border p-3 text-left transition ${
         selected
-          ? 'border-sky-500 bg-slate-900 ring-1 ring-sky-500/40'
-          : 'border-slate-800 bg-slate-900/60 hover:border-slate-700'
+          ? 'border-[var(--color-ring)] bg-[var(--color-card)] shadow-sm ring-2 ring-[var(--color-tint)]'
+          : 'border-[var(--color-border)] bg-[var(--color-card)] hover:border-[var(--color-ring)]'
       }`}
     >
       <div className="flex items-center justify-between">
-        <span className="font-mono text-xs font-semibold text-slate-100">{agent.agentId}</span>
-        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
+        <div className="flex items-center gap-2">
+          <span
+            className={`h-2 w-2 rounded-full ${
+              isBusy
+                ? 'animate-pulse bg-[var(--color-success)]'
+                : agent.status === 'WaitingPermission'
+                ? 'animate-pulse bg-[var(--color-warning)]'
+                : agent.status === 'Error'
+                ? 'bg-[var(--color-destructive)]'
+                : 'bg-[var(--color-muted-foreground)]'
+            }`}
+          />
+          <span className="font-mono text-xs font-semibold">{agent.agentId}</span>
+        </div>
+        <span className="rounded-md bg-[var(--color-tint)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-primary)]">
           {agent.cliId}
         </span>
       </div>
       <div className="mt-2 flex items-center justify-between text-xs">
-        <span className="text-slate-300">{agent.status}</span>
-        <span className="text-slate-400">{agent.diffCount} diffs</span>
+        <span className="font-medium">{t(agentStatusText[agent.status] ?? 'error')}</span>
+        <span className="text-[var(--color-muted-foreground)]">{t('diffsCount', { count: agent.diffCount })}</span>
       </div>
       {agent.activeTool && (
-        <p className="mt-1 truncate font-mono text-[11px] text-slate-500">{agent.activeTool}</p>
+        <p className="mt-1 truncate font-mono text-[11px] text-[var(--color-muted-foreground)]">{agent.activeTool}</p>
       )}
     </button>
   );

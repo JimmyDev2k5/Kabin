@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -56,7 +58,13 @@ func (a *App) startup(ctx context.Context) {
 	}
 	if wt, err := worktree.NewManager(""); err == nil {
 		a.wtMgr = wt
-		_ = wt.PruneOrphans(ctx, "", map[string]bool{})
+		keep := map[string]bool{}
+		if a.store != nil {
+			if activePaths, listErr := a.store.ListActiveWorktreePaths(ctx); listErr == nil {
+				keep = activePaths
+			}
+		}
+		_ = wt.PruneOrphans(ctx, "", keep)
 	}
 	if a.store != nil && a.wtMgr != nil && a.drivers != nil {
 		a.coord = orchestrator.NewCoordinator(a.store, a.wtMgr, a.drivers, a.emitter, nil)
@@ -139,4 +147,86 @@ func (a *App) CleanupWorktrees(runID string) error {
 		return fmt.Errorf("coordinator not initialized")
 	}
 	return a.coord.CleanupWorktrees(a.ctx, runID)
+}
+
+// SelectRepoDir opens a native folder picker dialog for selecting a git repository.
+func (a *App) SelectRepoDir() (string, error) {
+	return a.SelectRepoDirForLanguage("en")
+}
+
+// SelectRepoDirForLanguage localizes the app's caption on the native folder picker.
+func (a *App) SelectRepoDirForLanguage(locale string) (string, error) {
+	title := "Select Git Repository Folder"
+	if locale == "vi" {
+		title = "Chọn thư mục kho Git"
+	}
+	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: title,
+	})
+}
+
+// ListProjects returns pinned workspace repositories.
+func (a *App) ListProjects() ([]store.ProjectRecord, error) {
+	if a.store == nil {
+		return nil, fmt.Errorf("store not initialized")
+	}
+	return a.store.ListProjects(a.ctx)
+}
+
+// PinProject registers or updates a repository in the Projects sidebar.
+func (a *App) PinProject(repoDir string) (store.ProjectRecord, error) {
+	if a.store == nil {
+		return store.ProjectRecord{}, fmt.Errorf("store not initialized")
+	}
+	proj := store.ProjectRecord{
+		ID:           fmt.Sprintf("proj-%d", time.Now().UnixNano()),
+		Name:         filepath.Base(repoDir),
+		RepoDir:      repoDir,
+		Pinned:       true,
+		LastOpenedAt: time.Now().UnixMilli(),
+	}
+	if err := a.store.UpsertProject(a.ctx, proj); err != nil {
+		return store.ProjectRecord{}, err
+	}
+	return proj, nil
+}
+
+// ListConversations returns conversations for projectID (or all if empty).
+func (a *App) ListConversations(projectID string) ([]store.ConversationRecord, error) {
+	if a.store == nil {
+		return nil, fmt.Errorf("store not initialized")
+	}
+	conversations, err := a.store.ListConversations(a.ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range conversations {
+		conv := &conversations[i]
+		conv.CanContinue = conv.Status == "active" && a.coord != nil && a.coord.CanContinueConversation(conv.ID)
+	}
+	return conversations, nil
+}
+
+// SendPrompt starts a conversation or sends a follow-up prompt into an active one.
+func (a *App) SendPrompt(req orchestrator.SendPromptReq) (orchestrator.SendPromptResult, error) {
+	if a.coord == nil {
+		return orchestrator.SendPromptResult{}, fmt.Errorf("coordinator not initialized")
+	}
+	return a.coord.SendPrompt(a.ctx, req)
+}
+
+// ApplyConversation applies all worker diffs for convID and cleans up its worktrees.
+func (a *App) ApplyConversation(convID string) error {
+	if a.coord == nil {
+		return fmt.Errorf("coordinator not initialized")
+	}
+	return a.coord.ApplyConversation(a.ctx, convID)
+}
+
+// CloseConversation terminates live ACP handles and removes worktrees for convID.
+func (a *App) CloseConversation(convID string) error {
+	if a.coord == nil {
+		return fmt.Errorf("coordinator not initialized")
+	}
+	return a.coord.CloseConversation(a.ctx, convID)
 }

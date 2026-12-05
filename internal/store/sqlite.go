@@ -26,14 +26,38 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(api_key|secret|token|password)\s*[=:]\s*[^\s"']+`),
 }
 
+// ProjectRecord represents a pinned workspace repository.
+type ProjectRecord struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	RepoDir      string `json:"repoDir"`
+	Pinned       bool   `json:"pinned"`
+	LastOpenedAt int64  `json:"lastOpenedAt"`
+}
+
+// ConversationRecord represents a persistent Single-Agent or Fan-Out conversation.
+type ConversationRecord struct {
+	ID               string `json:"id"`
+	ProjectID        string `json:"projectId"`
+	Title            string `json:"title"`
+	Mode             string `json:"mode"`
+	CLIIDsJSON       string `json:"cliIdsJson"`
+	CapabilityPreset string `json:"capabilityPreset"`
+	Status           string `json:"status"`
+	CreatedAt        int64  `json:"createdAt"`
+	UpdatedAt        int64  `json:"updatedAt"`
+	CanContinue      bool   `json:"canContinue"` // Populated by the app for the current process.
+}
+
 // RunRecord represents a row in the runs table.
 type RunRecord struct {
-	ID        string `json:"id"`
-	RepoDir   string `json:"repoDir"`
-	BaseRef   string `json:"baseRef"`
-	Status    string `json:"status"`
-	CreatedAt int64  `json:"createdAt"`
-	EndedAt   *int64 `json:"endedAt,omitempty"`
+	ID             string `json:"id"`
+	ConversationID string `json:"conversationId,omitempty"`
+	RepoDir        string `json:"repoDir"`
+	BaseRef        string `json:"baseRef"`
+	Status         string `json:"status"`
+	CreatedAt      int64  `json:"createdAt"`
+	EndedAt        *int64 `json:"endedAt,omitempty"`
 }
 
 // AgentSessionRecord represents a row in the agent_sessions table.
@@ -137,7 +161,33 @@ func Open(dbPath string) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
 
+	if err := migrate(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate schema: %w", err)
+	}
+
 	return &SQLiteStore{db: db}, nil
+}
+
+func migrate(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version;`).Scan(&version); err != nil {
+		return err
+	}
+	if version < 1 {
+		// Ensure existing pre-migration runs table gets conversation_id if missing.
+		var count int
+		err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = 'conversation_id'`).Scan(&count)
+		if err == nil && count == 0 {
+			if _, alterErr := db.Exec(`ALTER TABLE runs ADD COLUMN conversation_id TEXT;`); alterErr != nil {
+				return alterErr
+			}
+		}
+		if _, err := db.Exec(`PRAGMA user_version = 1;`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close closes the underlying database handle.
@@ -164,10 +214,140 @@ func (s *SQLiteStore) CreateRun(ctx context.Context, run RunRecord) error {
 	}
 	_, err := s.db.ExecContext(
 		ctx,
-		`INSERT INTO runs (id, repo_dir, base_ref, status, created_at, ended_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		run.ID, run.RepoDir, run.BaseRef, run.Status, run.CreatedAt, run.EndedAt,
+		`INSERT INTO runs (id, conversation_id, repo_dir, base_ref, status, created_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		run.ID, run.ConversationID, run.RepoDir, run.BaseRef, run.Status, run.CreatedAt, run.EndedAt,
 	)
 	return err
+}
+
+// UpsertProject inserts or updates a pinned repository project.
+func (s *SQLiteStore) UpsertProject(ctx context.Context, proj ProjectRecord) error {
+	if proj.LastOpenedAt == 0 {
+		proj.LastOpenedAt = time.Now().UnixMilli()
+	}
+	pinnedInt := 0
+	if proj.Pinned {
+		pinnedInt = 1
+	}
+	_, err := s.db.ExecContext(
+		ctx,
+		`INSERT INTO projects (id, name, repo_dir, pinned, last_opened_at)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(repo_dir) DO UPDATE SET
+		   name = excluded.name,
+		   pinned = excluded.pinned,
+		   last_opened_at = excluded.last_opened_at`,
+		proj.ID, proj.Name, proj.RepoDir, pinnedInt, proj.LastOpenedAt,
+	)
+	return err
+}
+
+// ListProjects returns pinned projects ordered by last_opened_at descending.
+func (s *SQLiteStore) ListProjects(ctx context.Context) ([]ProjectRecord, error) {
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT id, name, repo_dir, pinned, last_opened_at FROM projects ORDER BY last_opened_at DESC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ProjectRecord
+	for rows.Next() {
+		var p ProjectRecord
+		var pinnedInt int
+		if err := rows.Scan(&p.ID, &p.Name, &p.RepoDir, &pinnedInt, &p.LastOpenedAt); err != nil {
+			return nil, err
+		}
+		p.Pinned = pinnedInt != 0
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// CreateConversation inserts a new persistent conversation.
+func (s *SQLiteStore) CreateConversation(ctx context.Context, conv ConversationRecord) error {
+	now := time.Now().UnixMilli()
+	if conv.CreatedAt == 0 {
+		conv.CreatedAt = now
+	}
+	if conv.UpdatedAt == 0 {
+		conv.UpdatedAt = now
+	}
+	_, err := s.db.ExecContext(
+		ctx,
+		`INSERT INTO conversations (id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		conv.ID, conv.ProjectID, RedactSecrets(conv.Title), conv.Mode, conv.CLIIDsJSON, conv.CapabilityPreset, conv.Status, conv.CreatedAt, conv.UpdatedAt,
+	)
+	return err
+}
+
+// ListConversations returns conversations for projectID (or all if empty).
+func (s *SQLiteStore) ListConversations(ctx context.Context, projectID string) ([]ConversationRecord, error) {
+	query := `SELECT id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at FROM conversations`
+	var args []any
+	if projectID != "" {
+		query += ` WHERE project_id = ?`
+		args = append(args, projectID)
+	}
+	query += ` ORDER BY updated_at DESC`
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []ConversationRecord
+	for rows.Next() {
+		var c ConversationRecord
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Mode, &c.CLIIDsJSON, &c.CapabilityPreset, &c.Status, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// UpdateConversationStatus updates a conversation's status and updated_at timestamp.
+func (s *SQLiteStore) UpdateConversationStatus(ctx context.Context, convID, status string) error {
+	_, err := s.db.ExecContext(
+		ctx,
+		`UPDATE conversations SET status = ?, updated_at = ? WHERE id = ?`,
+		status, time.Now().UnixMilli(), convID,
+	)
+	return err
+}
+
+// ListActiveWorktreePaths returns worktree paths belonging to active (unapplied) conversations
+// so startup orphan pruning does not delete live conversation worktrees.
+func (s *SQLiteStore) ListActiveWorktreePaths(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT DISTINCT s.worktree_path
+		 FROM agent_sessions s
+		 JOIN runs r ON r.id = s.run_id
+		 JOIN conversations c ON c.id = r.conversation_id
+		 WHERE c.status = 'active'`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	keep := make(map[string]bool)
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		if p != "" {
+			keep[p] = true
+		}
+	}
+	return keep, rows.Err()
 }
 
 // UpdateRunStatus updates a run's status and optional ended_at timestamp.

@@ -1,10 +1,25 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useKabinStore } from './useKabinStore';
+import { composerAgentIssue, useKabinStore } from './useKabinStore';
+import type { CLIStatus } from '../types/kabin';
+
+const agent = (id: string, status: CLIStatus['status']): CLIStatus => ({
+  id, name: id, status, binary: id, acpArgs: [], phase: 1,
+});
 
 describe('useKabinStore', () => {
   beforeEach(() => {
     useKabinStore.setState({
       activeTab: 'office3d',
+      sidebarOpen: true,
+      chatDrawerOpen: false,
+      projects: [],
+      selectedProjectId: null,
+      conversations: [],
+      activeConversationId: null,
+      composerMode: 'single',
+      composerCliIds: [],
+      composerPreset: 'ask_all',
+      composerAgentChoiceMade: false,
       activeRunId: null,
       runStatus: 'Idle',
       selectedAgentId: null,
@@ -14,6 +29,7 @@ describe('useKabinStore', () => {
       lastSeq: 0,
       pendingPermissions: [],
       clis: [],
+      agentScan: 'scanning',
     });
   });
 
@@ -70,5 +86,72 @@ describe('useKabinStore', () => {
 
     store.resolvePermissionLocally('perm-1', 'AllowOnce');
     expect(useKabinStore.getState().pendingPermissions).toHaveLength(0);
+  });
+
+  it('keeps completed telemetry when the send acknowledgement arrives late', () => {
+    const store = useKabinStore.getState();
+    store.applyTelemetry({ runId: 'run-1', runStatus: 'ReadyForApply', agents: {} });
+
+    store.setActiveTurn('conversation-1', 'run-1');
+
+    expect(useKabinStore.getState()).toMatchObject({
+      activeConversationId: 'conversation-1',
+      activeRunId: 'run-1',
+      runStatus: 'ReadyForApply',
+    });
+  });
+
+  it('manages composer mode and multi-CLI selection up to 4', () => {
+    const store = useKabinStore.getState();
+    store.setCLIs(['gemini', 'claude', 'codex', 'agy', 'opencode'].map((id) => agent(id, 'Ready')));
+    store.setComposerMode('fanout');
+    store.toggleComposerCli('claude');
+    store.toggleComposerCli('codex');
+    store.toggleComposerCli('agy');
+    store.toggleComposerCli('opencode'); // 5th should be ignored (max 4)
+    expect(useKabinStore.getState().composerCliIds).toEqual(['gemini', 'claude', 'codex', 'agy']);
+
+    store.setComposerMode('single');
+    expect(useKabinStore.getState().composerCliIds).toEqual(['gemini']);
+  });
+
+  it('defaults to a ready agent and keeps the selection when a rescan changes readiness', () => {
+    const store = useKabinStore.getState();
+    expect(composerAgentIssue(useKabinStore.getState())).toBe('scanningAgents');
+    store.setCLIs([]);
+    expect(composerAgentIssue(useKabinStore.getState())).toBe('noReadyAgents');
+    expect(useKabinStore.getState().composerCliIds).toEqual([]);
+    store.setCLIs([agent('gemini', 'MissingAdapter'), agent('codex', 'Ready')]);
+    expect(useKabinStore.getState().composerCliIds).toEqual(['codex']);
+    store.setCLIs([agent('gemini', 'Ready'), agent('codex', 'AuthRequired')]);
+    expect(useKabinStore.getState().composerCliIds).toEqual(['codex']);
+    expect(composerAgentIssue(useKabinStore.getState())).toBe('selectedAgentUnavailable');
+    store.setAgentScan('error');
+    expect(composerAgentIssue(useKabinStore.getState())).toBe('scanFailed');
+    store.setAgentScan('done');
+    store.setComposerMode('fanout');
+    store.toggleComposerCli('codex');
+    expect(useKabinStore.getState().composerCliIds).toEqual([]);
+    store.toggleComposerCli('gemini');
+    expect(composerAgentIssue(useKabinStore.getState())).toBe(null);
+  });
+
+  it('keeps a live conversation bound and blocks historical or invalid saved configurations', () => {
+    const store = useKabinStore.getState();
+    const conversation = {
+      id: 'conv-1', projectId: 'project-a', title: 'Saved chat', mode: 'single' as const,
+      cliIdsJson: '["codex"]', capabilityPreset: 'ask_all' as const, status: 'active', createdAt: 0, updatedAt: 0,
+    };
+    store.setCLIs([agent('gemini', 'Ready'), agent('codex', 'NotInstalled')]);
+    store.setConversations([{ ...conversation, canContinue: true }]);
+    store.selectConversation(conversation);
+    expect(composerAgentIssue(useKabinStore.getState())).toBe(null);
+    store.setConversations([{ ...conversation, canContinue: false }]);
+    expect(composerAgentIssue(useKabinStore.getState())).toBe('historicalConversation');
+    store.setConversations([]);
+    store.selectConversation({ ...conversation, cliIdsJson: '["codex","gemini"]' });
+    expect(composerAgentIssue(useKabinStore.getState())).toBe('savedAgentInvalid');
+    store.startNewConversation();
+    expect(useKabinStore.getState().composerCliIds).toEqual(['gemini']);
   });
 });

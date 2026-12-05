@@ -14,10 +14,10 @@
       "id": "claude",
       "name": "Claude Code",
       "binary": "claude",
-      "acpArgs": ["--acp"],
+      "acpArgs": [],
       "authProbeArgs": ["--version"],
-      "adapterPkg": "@zed-industries/claude-code-acp",
-      "pinnedVersion": "0.1.0",
+      "adapterPkg": "@agentclientprotocol/claude-agent-acp",
+      "pinnedVersion": "0.115.0",
       "phase": 1
     },
     {
@@ -26,8 +26,8 @@
       "binary": "codex",
       "acpArgs": [],
       "authProbeArgs": ["--version"],
-      "adapterPkg": "@zed-industries/codex-acp",
-      "pinnedVersion": "0.1.0",
+      "adapterPkg": "@agentclientprotocol/codex-acp",
+      "pinnedVersion": "2.13.0",
       "phase": 2
     },
     {

@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -380,7 +381,9 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 				stage := ar.agents[aID].ActiveTool
 				ar.mu.Unlock()
 				failure := map[string]string{"agent": cID, "stage": stage}
-				if reason := acp.AccessFailure(runErr); reason != "" && (stage == "initialize" || stage == "session/new" || stage == "session/prompt") {
+				if errors.Is(runErr, errToolWithoutReply) {
+					failure["reason"] = "tool_failed"
+				} else if reason := acp.AccessFailure(runErr); reason != "" && (stage == "initialize" || stage == "session/new" || stage == "session/prompt") {
 					failure["reason"] = reason
 				}
 				payload, _ := json.Marshal(failure)
@@ -450,7 +453,11 @@ func (c *Coordinator) runPersistentACP(
 	broker *acp.PermissionBroker,
 	onStream func(string, string),
 ) error {
-	update := func(u acp.SessionUpdateParams) { onStream("acp_update", string(u.Update)) }
+	var output promptOutput
+	update := func(u acp.SessionUpdateParams) {
+		output.observe(u.Update)
+		onStream("acp_update", string(u.Update))
+	}
 	diagnostic := func(diag string) {
 		b, _ := json.Marshal(map[string]string{"diag": diag})
 		onStream("diag", string(b))
@@ -475,6 +482,9 @@ func (c *Coordinator) runPersistentACP(
 		prompt, err = c.resumePrompt(turnCtx, conv.id, ar.id, agentID, prompt)
 		if err != nil {
 			return err
+		}
+		if spec, found := c.drivers.FindSpec(cliID); found {
+			prompt = setupPrompt(spec.Name, prompt)
 		}
 		c.evictOldestIdleACP()
 		c.setAgentState(ar, agentID, "Thinking", "launch")
@@ -556,7 +566,7 @@ func (c *Coordinator) runPersistentACP(
 		_ = sess.job.Close()
 		return err
 	}
-	return nil
+	return output.err()
 }
 
 func (c *Coordinator) setAgentState(ar *activeRun, agentID, status, activeTool string) {

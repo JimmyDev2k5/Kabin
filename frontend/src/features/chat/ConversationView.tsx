@@ -38,6 +38,7 @@ export function ConversationView({ conversation, hasConversation, recent, archiv
     if (!pane || !thread) return;
     const resize = new ResizeObserver(() => {
       if (follow.current) pane.scrollTop = pane.scrollHeight;
+      else setShowLatest(pane.scrollHeight - pane.scrollTop - pane.clientHeight >= 100);
     });
     resize.observe(thread);
     if (follow.current) pane.scrollTop = pane.scrollHeight;
@@ -80,6 +81,7 @@ export function ConversationView({ conversation, hasConversation, recent, archiv
                 live={live} name={clis.find((cli) => cli.id === reply.cliId)?.name ?? reply.cliId}
                 waiting={live && pendingPermissions.some((request) =>
                   request.runId === turn.runId && request.agentId === reply.agentId)}
+                onInspectActivity={() => { follow.current = false; }}
                 onManageAgents={onManageAgents} />)}
               {(live && turn.replies.length === 0 || (turn.status === 'Interrupted' || turn.status === 'Cancelled') &&
                 turn.replies.every((reply) => !reply.text && !reply.thought && !reply.tools?.length && !reply.plan?.length)) && (

@@ -1,15 +1,16 @@
-import { Component, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { Html, OrbitControls } from '@react-three/drei';
 import { OrthographicCamera } from 'three';
 import { Icon, type IconName } from '../../components/Icon';
 import { agentStatusText, useText, type Message } from '../../i18n';
 import { useKabinStore } from '../../stores/useKabinStore';
 import { AgentStation, OfficePatrol } from './AgentStation';
-import { desks, OfficeRoom, type Floor, type Point } from './OfficeFurniture';
+import { desks, OfficeRoom, OfficeStairs } from './OfficeFurniture';
+import { floorHeight, patrolPose, staircase, type Floor, type Point } from './officeLayout';
 
 const cameraPosition: Point = [10, 11.2, 13.5];
-const viewTarget: Point = [0, 0.9, -0.13];
+const viewTarget: Point = [0.83, 0.87, -0.13];
 
 const floorRooms: Record<Floor, { title: Message; icon: IconName }[]> = {
   1: [{ title: 'roomReception', icon: 'panel' }, { title: 'roomDesks', icon: 'terminal' }, { title: 'roomLounge', icon: 'bot' }],
@@ -40,6 +41,7 @@ function FloorPlan({ floor, patrols, animate }: { floor: Floor; patrols: number;
               style={{ animationDelay: `${i * -4}s`, left: `${12 + i * 18}%` }}><Icon name="bot" /></span>
           ))}
         </div>
+        <span className="office-plan-stairs"><Icon name="layers" />{t('officeStairs')}</span>
       </div>
       <span className="office-plan-caption">{t('officeFloorPlan')}</span>
     </div>
@@ -64,20 +66,30 @@ class OfficeCanvasBoundary extends Component<{ children: ReactNode; fallback: Re
   }
 }
 
-function OfficeViewControls({ reset, animate, motion }: { reset: number; animate: boolean; motion: boolean }) {
+function OfficeViewControls({ floor, reset, animate, motion }: { floor: Floor; reset: number; animate: boolean; motion: boolean }) {
   const { camera, size, invalidate } = useThree();
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
+  const elevation = useRef(0);
 
   useEffect(() => {
     if (!(camera instanceof OrthographicCamera)) return;
-    camera.zoom = Math.min(size.width / 13.8, size.height / 8.9);
+    camera.zoom = Math.min(size.width / 15.3, size.height / (floor === 1 ? 9.8 : 11.6));
     camera.updateProjectionMatrix();
     invalidate();
-  }, [camera, size.height, size.width, invalidate]);
+  }, [camera, floor, size.height, size.width, invalidate]);
+
+  useLayoutEffect(() => {
+    const next = floor === 2 ? floorHeight - 0.68 : 0;
+    camera.position.y += next - elevation.current;
+    if (controls.current) controls.current.target.y = viewTarget[1] + next;
+    elevation.current = next;
+    controls.current?.update();
+    invalidate();
+  }, [camera, floor, invalidate]);
 
   useEffect(() => {
-    camera.position.set(...cameraPosition);
-    controls.current?.target.set(...viewTarget);
+    camera.position.set(cameraPosition[0], cameraPosition[1] + elevation.current, cameraPosition[2]);
+    controls.current?.target.set(viewTarget[0], viewTarget[1] + elevation.current, viewTarget[2]);
     controls.current?.update();
     invalidate();
   }, [camera, invalidate, reset]);
@@ -85,8 +97,17 @@ function OfficeViewControls({ reset, animate, motion }: { reset: number; animate
   useEffect(() => {
     invalidate();
     if (!animate) return;
-    const interval = window.setInterval(invalidate, 1000 / 30);
-    return () => window.clearInterval(interval);
+    let frame = 0;
+    let lastFrame = 0;
+    const tick = (time: number) => {
+      if (time - lastFrame >= 32) {
+        invalidate();
+        lastFrame = time;
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
   }, [animate, invalidate]);
 
   return (
@@ -106,7 +127,11 @@ export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) 
   const [reset, setReset] = useState(0);
   const [paused, setPaused] = useState(false);
   const [floor, setFloor] = useState<Floor>(1);
+  const [agentFloors, setAgentFloors] = useState<Record<string, Floor>>({});
   const [webGL] = useState(canRenderOffice);
+  const recordFloor = useCallback((agentId: string, level: Floor) => {
+    setAgentFloors((current) => current[agentId] === level ? current : { ...current, [agentId]: level });
+  }, []);
 
   useEffect(() => {
     const onVisibilityChange = () => setHidden(document.hidden);
@@ -126,13 +151,15 @@ export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) 
   const waiting = agents.filter((agent) => agent.status === 'WaitingPermission').length;
   const motion = !reducedMotion && !hidden;
   const roster = agents.length > 0
-    ? agents.map((agent, index) => ({ index, floor: index % 2 === 0 ? 1 : 2,
+    ? agents.map((agent, index) => ({ index, agent,
       roaming: agent.status === 'Done' || agent.status === 'Idle' }))
-    : [{ index: 0, floor: 1, roaming: true }, { index: 1, floor: 2, roaming: true }];
-  const patrols = roster.filter((slot) => slot.roaming && slot.floor === floor);
+    : [{ index: 0, agent: undefined, roaming: true }, { index: 1, agent: undefined, roaming: true }];
+  const patrols = roster.filter((slot) => slot.roaming);
+  const patrolsOnFloor = patrols.filter(({ index, agent }) =>
+    (agent ? agentFloors[agent.agentId] ?? patrolPose(0, index).floor : patrolPose(0, index).floor) === floor);
   const activeAnimation = patrols.length > 0 || (floor === 1 && (working > 0 || waiting > 0));
   const motionLabel = t(paused ? 'resumeAnimation' : 'pauseAnimation');
-  const canvasFallback = <FloorPlan floor={floor} patrols={patrols.length} animate={motion && !paused} />;
+  const canvasFallback = <FloorPlan floor={floor} patrols={patrolsOnFloor.length} animate={motion && !paused} />;
 
   return (
     <section className="office-page" aria-labelledby="office-title">
@@ -160,6 +187,7 @@ export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) 
         </div>
         <div className="office-room-list">
           {floorRooms[floor].map(({ title, icon }) => <span key={title}><Icon name={icon} />{t(title)}</span>)}
+          <span><Icon name="layers" />{t('officeStairs')}</span>
         </div>
         {activeAnimation && !reducedMotion && (
           <button type="button" className="icon-button office-motion-control" title={motionLabel} aria-label={motionLabel}
@@ -172,15 +200,23 @@ export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) 
             camera={{ position: cameraPosition, near: 0.1, far: 65 }}
             gl={{ alpha: true, antialias: true }} fallback={canvasFallback}>
             <hemisphereLight args={['#e0f5ef', '#c39174', 2.35]} />
-            <directionalLight position={[2.5, 9, 5.5]} color="#fff3dc" intensity={2.85} castShadow
-              shadow-mapSize={[1024, 1024]} shadow-camera-left={-7} shadow-camera-right={7}
-              shadow-camera-top={7} shadow-camera-bottom={-7} shadow-normalBias={0.035} />
+            <directionalLight position={[2.5, 11, 5.5]} color="#fff3dc" intensity={2.85} castShadow
+              shadow-mapSize={[1024, 1024]} shadow-camera-left={-8} shadow-camera-right={8}
+              shadow-camera-top={8} shadow-camera-bottom={-8} shadow-normalBias={0.035} />
             <directionalLight position={[-4, 4, -5]} color="#a6dffa" intensity={0.85} />
             <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.45, 0]} receiveShadow>
               <planeGeometry args={[36, 36]} />
               <shadowMaterial color="#0b211b" opacity={0.32} />
             </mesh>
-            <OfficeRoom floor={floor} />
+            <group position={[0, floor === 2 ? floorHeight : 0, 0]}><OfficeRoom floor={floor} /></group>
+            <OfficeStairs />
+            <Html center position={[staircase.x + 0.6, floor === 1 ? 0.54 : floorHeight + 0.6,
+              floor === 1 ? staircase.lowerLanding + 0.35 : staircase.upperLanding - 0.4]}
+              zIndexRange={[3, 0]} style={{ pointerEvents: 'none' }}>
+              <span className="office-stair-sign" aria-hidden="true">
+                <Icon name={floor === 1 ? 'arrowUpRight' : 'arrowDownLeft'} />{t(floor === 1 ? 'officeFloorTwo' : 'officeFloorOne')}
+              </span>
+            </Html>
             {floor === 1 && desks.map(({ position, accent }, index) => {
               const occupant = agents[index];
               const agent = roster[index]?.roaming ? undefined : occupant;
@@ -190,9 +226,10 @@ export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) 
                   onSelect={setSelectedAgentId} animate={motion && !paused} />
               );
             })}
-            {patrols.map(({ index }) => <OfficePatrol key={`${floor}-${index}`} index={index} floor={floor}
-              accent={desks[index % desks.length].accent} animate={motion && !paused} />)}
-            <OfficeViewControls reset={reset} animate={motion && !paused && activeAnimation} motion={motion && !paused} />
+            {patrols.map(({ index, agent }) => <OfficePatrol key={agent?.agentId ?? index} index={index} floor={floor} agent={agent}
+              accent={desks[index % desks.length].accent} animate={motion && !paused}
+              onFloorChange={recordFloor} onSelect={setSelectedAgentId} />)}
+            <OfficeViewControls floor={floor} reset={reset} animate={motion && !paused && activeAnimation} motion={motion && !paused} />
           </Canvas>
         </OfficeCanvasBoundary> : canvasFallback}
         <div className="office-view-actions">
@@ -207,7 +244,7 @@ export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) 
       {agents.length > 0 ? (
         <div className="office-desk-list" role="group" aria-label={t('workstations')}>
           {agents.map((agent, index) => {
-            const agentFloor = roster[index]?.roaming && roster[index]?.floor === 2 ? 2 : 1;
+            const agentFloor = roster[index]?.roaming ? agentFloors[agent.agentId] ?? patrolPose(0, index).floor : 1;
             return <button type="button" key={agent.agentId} className="office-desk" data-state={agent.status}
               aria-pressed={agent.agentId === selectedAgentId} onClick={() => {
                 setSelectedAgentId(agent.agentId);

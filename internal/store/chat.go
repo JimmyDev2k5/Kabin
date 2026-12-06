@@ -26,6 +26,7 @@ type ChatTool struct {
 	Title  string `json:"title,omitempty"`
 	Kind   string `json:"kind,omitempty"`
 	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
 }
 
 type ChatPlanStep struct {
@@ -122,9 +123,8 @@ func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, 
 				Content string `json:"content"`
 				Status  string `json:"status"`
 			} `json:"entries"`
-			Content struct {
-				Text string `json:"text"`
-			} `json:"content"`
+			Content   json.RawMessage `json:"content"`
+			RawOutput json.RawMessage `json:"rawOutput"`
 		}
 		if json.Unmarshal([]byte(payload.String), &event) != nil {
 			continue
@@ -135,8 +135,13 @@ func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, 
 		case kind.String == "agent_error":
 			reply.ErrorStage, reply.ErrorReason = event.Stage, event.Reason
 		case event.Type == "agent_message_chunk":
-			text.WriteString(event.Content.Text)
-			reply.LastMessageID = eventID.Int64
+			var content struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(event.Content, &content) == nil {
+				text.WriteString(content.Text)
+				reply.LastMessageID = eventID.Int64
+			}
 		case event.Type == "agent_thought_chunk":
 			reply.Thought = true
 		case event.Type == "plan":
@@ -168,11 +173,20 @@ func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, 
 			}
 			if event.Status != "" {
 				tool.Status = event.Status
+				tool.Reason = ""
+				if event.Status == "failed" && (toolPermissionDenied(event.RawOutput) || toolPermissionDenied(event.Content)) {
+					tool.Reason = "permission_denied"
+				}
 			}
 		}
 	}
 	flush()
 	return page, rows.Err()
+}
+
+func toolPermissionDenied(raw json.RawMessage) bool {
+	message := strings.ToLower(string(raw))
+	return strings.Contains(message, "user denied permission") || strings.Contains(message, "permission denied")
 }
 
 func shortActivityText(s string) string {

@@ -92,21 +92,46 @@ type SessionUpdateParams struct {
 
 // PermissionRequestParams carries an incoming session/request_permission call.
 type PermissionRequestParams struct {
-	SessionID  string `json:"sessionId"`
-	ToolClass  string `json:"toolClass"`
-	TargetPath string `json:"targetPath,omitempty"`
-	Command    string `json:"command,omitempty"`
-	Title      string `json:"title,omitempty"`
+	SessionID  string              `json:"sessionId"`
+	ToolClass  string              `json:"toolClass"`
+	TargetPath string              `json:"targetPath,omitempty"`
+	Command    string              `json:"command,omitempty"`
+	Title      string              `json:"title,omitempty"`
+	ToolCall   *permissionToolCall `json:"toolCall,omitempty"`
+	Options    []permissionOption  `json:"options,omitempty"`
 }
+
+type permissionToolCall struct {
+	ID        string          `json:"toolCallId"`
+	Kind      string          `json:"kind"`
+	Title     string          `json:"title"`
+	RawInput  json.RawMessage `json:"rawInput"`
+	Locations []struct {
+		Path string `json:"path"`
+	} `json:"locations"`
+}
+
+type permissionOption struct {
+	ID   string `json:"optionId"`
+	Kind string `json:"kind"`
+}
+
+type permissionMode string
+
+const (
+	permissionOnce permissionMode = "once"
+	permissionDeny permissionMode = "deny"
+)
 
 // PendingPermission represents a permission prompt awaiting user resolution.
 type PendingPermission struct {
-	ID         string `json:"id"`
-	RunID      string `json:"runId"`
-	AgentID    string `json:"agentId"`
-	SessionID  string `json:"sessionId"`
-	ToolClass  string `json:"toolClass"`
-	TargetPath string `json:"targetPath,omitempty"`
-	Command    string `json:"command,omitempty"`
-	Title      string `json:"title,omitempty"`
+	ID         string         `json:"id"`
+	RunID      string         `json:"runId"`
+	AgentID    string         `json:"agentId"`
+	SessionID  string         `json:"sessionId"`
+	ToolClass  string         `json:"toolClass"`
+	TargetPath string         `json:"targetPath,omitempty"`
+	Command    string         `json:"command,omitempty"`
+	Title      string         `json:"title,omitempty"`
+	Mode       permissionMode `json:"mode,omitempty"`
 }

@@ -29,7 +29,9 @@ func TestChatHistoryProjectsPublicActivityAndMessageCursor(t *testing.T) {
 		`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"sealed thinking"}}`,
 		`{"sessionUpdate":"plan","entries":[{"content":"Read the entry point","status":"in_progress"}]}`,
 		`{"sessionUpdate":"tool_call","toolCallId":"a","title":"Read app.go","status":"pending","kind":"read","rawOutput":{"text":"sealed tool output"}}`,
-		`{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}`,
+		`{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed","content":[{"type":"content","content":{"type":"text","text":"sealed tool output"}}]}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"b","title":"List files","kind":"execute","status":"in_progress"}`,
+		`{"sessionUpdate":"tool_call_update","toolCallId":"b","status":"failed","content":[{"type":"content","content":{"type":"text","text":"user denied permission: sealed tool output"}}]}`,
 		`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Public answer"}}`,
 	} {
 		id, err = db.AppendAuditEvent(ctx, AuditEvent{RunID: run.ID, AgentID: "agy-1", Kind: "acp_update", PayloadJSON: update})
@@ -45,7 +47,8 @@ func TestChatHistoryProjectsPublicActivityAndMessageCursor(t *testing.T) {
 	if !r.Thought || r.Text != "Public answer" || r.LastMessageID != id || page.Turns[0].StartedAt == 0 {
 		t.Fatalf("unexpected reply projection: %+v", r)
 	}
-	if len(r.Tools) != 1 || r.Tools[0].Status != "completed" || r.Tools[0].Title != "Read app.go" ||
+	if len(r.Tools) != 2 || r.Tools[0].Status != "completed" || r.Tools[0].Title != "Read app.go" ||
+		r.Tools[1].Status != "failed" || r.Tools[1].Reason != "permission_denied" ||
 		len(r.Plan) != 1 || r.Plan[0].Text != "Read the entry point" {
 		t.Fatalf("unexpected activity: %+v", r)
 	}

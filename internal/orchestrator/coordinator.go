@@ -82,6 +82,7 @@ func (d *defaultWorkerRunner) RunWorker(
 		_, _ = sp.Wait()
 	}()
 
+	var output promptOutput
 	client := acp.NewClient(
 		ctx,
 		runID,
@@ -90,6 +91,7 @@ func (d *defaultWorkerRunner) RunWorker(
 		sp.Stdout,
 		cb.Broker,
 		func(u acp.SessionUpdateParams) {
+			output.observe(u.Update)
 			if cb.OnStream != nil {
 				cb.OnStream("acp_update", string(u.Update))
 			}
@@ -115,10 +117,14 @@ func (d *defaultWorkerRunner) RunWorker(
 	if cb.OnStatus != nil {
 		cb.OnStatus("Coding", "session/prompt")
 	}
-	if err := client.Prompt(ctx, sessionID, spec.Prompt); err != nil {
+	prompt := spec.Prompt
+	if adapter, found := d.drivers.FindSpec(spec.CLIID); found {
+		prompt = setupPrompt(adapter.Name, prompt)
+	}
+	if err := client.Prompt(ctx, sessionID, prompt); err != nil {
 		return fmt.Errorf("acp session/prompt: %w", err)
 	}
-	return nil
+	return output.err()
 }
 
 type activeRun struct {
@@ -422,9 +428,6 @@ func (c *Coordinator) emitRunTelemetry(ar *activeRun) {
 func (c *Coordinator) RespondPermission(reqID string, decision acp.PermissionDecision) error {
 	c.mu.Lock()
 	meta, ok := c.permMeta[reqID]
-	if ok {
-		delete(c.permMeta, reqID)
-	}
 	ar := c.runs[meta.RunID]
 	c.mu.Unlock()
 
@@ -438,6 +441,12 @@ func (c *Coordinator) RespondPermission(reqID string, decision acp.PermissionDec
 	if broker == nil {
 		return fmt.Errorf("broker for agent %q not found", meta.AgentID)
 	}
+	if err := broker.Resolve(reqID, decision); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	delete(c.permMeta, reqID)
+	c.mu.Unlock()
 
 	_ = c.store.RecordPermissionDecision(context.Background(), store.PermissionDecisionRecord{
 		ID:         reqID,
@@ -447,7 +456,7 @@ func (c *Coordinator) RespondPermission(reqID string, decision acp.PermissionDec
 		TargetPath: meta.TargetPath,
 		Decision:   string(decision),
 	})
-	return broker.Resolve(reqID, decision)
+	return nil
 }
 
 // CancelRun cancels all worker contexts and closes the Windows Job Object.

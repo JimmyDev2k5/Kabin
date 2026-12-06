@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,7 +12,49 @@ import (
 
 type pendingEntry struct {
 	toolClass string
+	mode      permissionMode
 	ch        chan PermissionDecision
+}
+
+func (p PermissionRequestParams) optionID(kind string) string {
+	for _, option := range p.Options {
+		if option.Kind == kind && option.ID != "" {
+			return option.ID
+		}
+	}
+	return ""
+}
+
+func (p PermissionRequestParams) pending(id, runID, agentID string) (PendingPermission, bool) {
+	req := PendingPermission{
+		ID: id, RunID: runID, AgentID: agentID, SessionID: p.SessionID,
+		ToolClass: p.ToolClass, Title: p.Title, TargetPath: p.TargetPath, Command: p.Command,
+	}
+	if p.ToolCall == nil {
+		return req, p.Options != nil
+	}
+	tool := p.ToolCall
+	req.Mode = permissionDeny
+	if p.optionID("allow_once") != "" {
+		req.Mode = permissionOnce
+	}
+	req.ToolClass, req.Title = tool.Kind, tool.Title
+	if len(tool.Locations) > 0 {
+		req.TargetPath = tool.Locations[0].Path
+	}
+	if tool.Kind == "execute" {
+		var input struct {
+			Command     string `json:"command"`
+			CommandLine string `json:"commandLine"`
+		}
+		if json.Unmarshal(tool.RawInput, &input) == nil {
+			req.Command = input.Command
+			if req.Command == "" {
+				req.Command = input.CommandLine
+			}
+		}
+	}
+	return req, true
 }
 
 // PermissionBroker mediates ACP session/request_permission calls, enforcing
@@ -110,7 +153,10 @@ func evalExistingPathOrParent(absTarget string) (string, error) {
 
 // EvaluateOrRequest checks auto-approval policies or blocks until Resolve or ctx.Done().
 func (b *PermissionBroker) EvaluateOrRequest(ctx context.Context, req PendingPermission) (PermissionDecision, error) {
-	if b.preset == PresetWorktreeEdits && (req.ToolClass == "file_write" || req.ToolClass == "file_edit") {
+	if err := ctx.Err(); err != nil {
+		return DecisionDeny, err
+	}
+	if req.Mode == "" && b.preset == PresetWorktreeEdits && (req.ToolClass == "file_write" || req.ToolClass == "file_edit") {
 		if b.IsPathSafeInWorktree(req.TargetPath) {
 			return DecisionAllowOnce, nil
 		}
@@ -118,12 +164,12 @@ func (b *PermissionBroker) EvaluateOrRequest(ctx context.Context, req PendingPer
 	}
 
 	b.mu.Lock()
-	if b.sessionAllow[req.ToolClass] {
+	if req.Mode == "" && b.sessionAllow[req.ToolClass] {
 		b.mu.Unlock()
 		return DecisionAllowSession, nil
 	}
 	ch := make(chan PermissionDecision, 1)
-	b.pending[req.ID] = pendingEntry{toolClass: req.ToolClass, ch: ch}
+	b.pending[req.ID] = pendingEntry{toolClass: req.ToolClass, mode: req.Mode, ch: ch}
 	b.mu.Unlock()
 
 	if b.onPrompt != nil {
@@ -148,6 +194,13 @@ func (b *PermissionBroker) Resolve(reqID string, decision PermissionDecision) er
 	if !ok {
 		b.mu.Unlock()
 		return fmt.Errorf("permission request %q not found", reqID)
+	}
+	allowed := decision == DecisionDeny ||
+		(decision == DecisionAllowOnce && entry.mode != permissionDeny) ||
+		(decision == DecisionAllowSession && entry.mode == "")
+	if !allowed {
+		b.mu.Unlock()
+		return fmt.Errorf("permission decision %q is unavailable for this request", decision)
 	}
 	delete(b.pending, reqID)
 	if decision == DecisionAllowSession && entry.toolClass != "" {

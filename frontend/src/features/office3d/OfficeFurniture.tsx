@@ -1,7 +1,6 @@
 import { RoundedBox } from '@react-three/drei';
 import type { ThreeElements } from '@react-three/fiber';
-
-export type Point = [number, number, number];
+import { floorHeight, staircase, type Floor, type Point } from './officeLayout';
 
 interface SolidProps {
   size: Point;
@@ -159,7 +158,43 @@ function Lounge() {
   );
 }
 
-export type Floor = 1 | 2;
+export function OfficeStairs() {
+  const { x, width, frontEdge, depth, steps, lowerLanding, upperLanding } = staircase;
+  const rise = floorHeight / steps;
+  const backEdge = frontEdge - depth * steps;
+  const slope = Math.atan2(floorHeight, frontEdge - backEdge);
+  const railLength = Math.hypot(floorHeight, frontEdge - backEdge);
+  const railX = [x - width / 2 + 0.07, x + width / 2 - 0.07];
+  return (
+    <group>
+      {Array.from({ length: steps }, (_, i) => {
+        const y = (i + 1) * rise;
+        const z = frontEdge - (i + 0.5) * depth;
+        return <group key={i}>
+          <Solid size={[width, rise + 0.045, depth + 0.022]} position={[x, y - (rise + 0.045) / 2, z]} color={colors.oak} />
+          <Solid size={[width + 0.045, 0.056, 0.052]} position={[x, y - 0.028, z + depth / 2]} color={colors.oakLight} />
+        </group>;
+      })}
+      {railX.map((rail) => (
+        <group key={rail}>
+          <Solid size={[0.09, 0.15, railLength]} position={[rail, floorHeight / 2 - 0.16, (frontEdge + backEdge) / 2]}
+            rotation={[slope, 0, 0]} color={colors.frame} />
+          <Solid size={[0.085, 0.095, railLength]} position={[rail, floorHeight / 2 + 0.62, (frontEdge + backEdge) / 2]}
+            rotation={[slope, 0, 0]} color={colors.teal} radius={0.037} />
+          {[0, 3, 7, 11].map((i) => (
+            <Solid key={i} size={[0.051, 0.64, 0.051]} position={[rail, (i + 1) * rise + 0.28, frontEdge - (i + 0.5) * depth]}
+              color={colors.teal} />
+          ))}
+        </group>
+      ))}
+      <Solid size={[1.94, 0.19, 1.04]} position={[5.7, -0.095, lowerLanding]} color={colors.frame} radius={0.04} />
+      <Solid size={[1.89, 0.055, 1.04]} position={[5.7, -0.0275, lowerLanding]} color={colors.oakLight} />
+      <Solid size={[1.94, 0.22, 0.95]} position={[5.7, floorHeight - 0.11, upperLanding]} color={colors.frame} radius={0.042} />
+      <Solid size={[1.89, 0.055, 0.95]} position={[5.7, floorHeight - 0.0275, upperLanding]} color={colors.oakLight} />
+      <Solid size={[0.13, floorHeight, 0.13]} position={[6.51, floorHeight / 2 - 0.12, upperLanding - 0.37]} color={colors.frame} />
+    </group>
+  );
+}
 
 export function OfficeRoom({ floor }: { floor: Floor }) {
   return (
@@ -186,7 +221,7 @@ export function OfficeRoom({ floor }: { floor: Floor }) {
         <Solid size={[0.46, 0.074, 0.43]} position={[4.13, 0.85, 1.28]} color="#87a698" radius={0.02} />
       </> : <UpperFloor />}
       <Plant position={[-4.23, 0, 2.63]} scale={1.02} />
-      <Plant position={[4.33, 0, 2.79]} scale={0.76} container="#d1d6ae" />
+      <Plant position={floor === 1 ? [3.75, 0, 2.17] : [4.32, 0, 2.93]} scale={0.65} container="#d1d6ae" />
       <Solid size={[1.3, 0.02, 0.58]} position={[3.73, 0.019, 2.91]} color={colors.lightFloor} radius={0.009} />
       <Solid size={[9.98, 0.05, 0.085]} position={[0, 0, 3.52]} color={colors.oakLight} />
       <Solid size={[0.082, 0.05, 7]} position={[4.95, 0, 0]} color={colors.oakLight} />

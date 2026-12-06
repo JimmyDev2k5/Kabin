@@ -12,6 +12,60 @@ import (
 	"time"
 )
 
+func TestClientAnswersACPPermissionWithOfferedOption(t *testing.T) {
+	for _, tc := range []struct {
+		decision PermissionDecision
+		optionID string
+	}{{DecisionAllowOnce, "run-once"}, {DecisionDeny, "reject"}} {
+		t.Run(string(tc.decision), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			input, output := io.Pipe()
+			defer input.Close()
+			defer output.Close()
+			requests := make(chan PendingPermission, 1)
+			broker := NewPermissionBroker(t.TempDir(), PresetAskAll, func(req PendingPermission) { requests <- req })
+			message := `{"jsonrpc":"2.0","id":22,"method":"session/request_permission","params":{"sessionId":"session","toolCall":{"toolCallId":"call","kind":"execute","title":"List files","rawInput":{"command":"Get-ChildItem -Name"}},"options":[{"optionId":"always","kind":"allow_always"},{"optionId":"run-once","kind":"allow_once"},{"optionId":"reject","kind":"reject_once"}]}}`
+			NewClient(ctx, "run", "agent", output, strings.NewReader(message+"\n"), broker, nil, nil)
+			select {
+			case req := <-requests:
+				if req.Command != "Get-ChildItem -Name" || req.Title != "List files" || req.Mode != permissionOnce {
+					t.Fatalf("unexpected permission request %+v", req)
+				}
+				if err := broker.Resolve(req.ID, DecisionAllowSession); err == nil {
+					t.Fatal("session approval would widen a one-time request")
+				}
+				if err := broker.Resolve(req.ID, tc.decision); err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal("no permission request received")
+			}
+			response := make(chan RPCMessage, 1)
+			go func() {
+				var reply RPCMessage
+				if json.NewDecoder(input).Decode(&reply) == nil {
+					response <- reply
+				}
+			}()
+			select {
+			case reply := <-response:
+				var result struct {
+					Outcome struct {
+						Kind string `json:"outcome"`
+						ID   string `json:"optionId"`
+					} `json:"outcome"`
+				}
+				if err := json.Unmarshal(reply.Result, &result); err != nil || result.Outcome.Kind != "selected" || result.Outcome.ID != tc.optionID {
+					t.Fatalf("unexpected permission outcome %s (%v)", reply.Result, err)
+				}
+			case <-ctx.Done():
+				t.Fatal("no permission outcome sent")
+			}
+		})
+	}
+}
+
 func TestClientFramingOver64KBAndDiagQuarantine(t *testing.T) {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()

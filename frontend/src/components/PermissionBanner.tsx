@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useText } from '../i18n';
 import { useKabinStore } from '../stores/useKabinStore';
 import type { PermissionDecision } from '../types/kabin';
@@ -13,6 +13,8 @@ export const PermissionBanner: React.FC<PermissionBannerProps> = ({ onRespond })
   const activeRunId = useKabinStore((s) => s.activeRunId);
   const setSelectedAgentId = useKabinStore((s) => s.setSelectedAgentId);
   const setActiveTab = useKabinStore((s) => s.setActiveTab);
+  const [inFlight, setInFlight] = useState<string>();
+  const [failedRequest, setFailedRequest] = useState<string>();
 
   const pending = requests.filter((request) => request.runId === activeRunId);
   if (pending.length === 0) {
@@ -20,16 +22,27 @@ export const PermissionBanner: React.FC<PermissionBannerProps> = ({ onRespond })
   }
 
   const current = pending[0];
+  const respond = async (decision: PermissionDecision) => {
+    setInFlight(current.id);
+    setFailedRequest(undefined);
+    try {
+      await onRespond(current.id, decision);
+    } catch {
+      setFailedRequest(current.id);
+    } finally {
+      setInFlight(undefined);
+    }
+  };
 
   return (
     <div className="animate-kabin-enter flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-950">
-      <div className="flex min-w-0 items-center gap-3 overflow-hidden">
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
         <span className="rounded-md bg-amber-200 px-2 py-0.5 text-xs font-semibold text-amber-950">
           {t('permissionCount', { count: pending.length })}
         </span>
         <span className="font-mono text-xs font-semibold text-amber-800">{current.agentId}</span>
-        <span className="truncate text-xs" title={current.command || current.targetPath || current.title}>
-          {current.toolClass}: {current.command || current.targetPath || current.title || t('actionRequested')}
+        <span className="min-w-0 whitespace-pre-wrap break-all text-xs">
+          {current.command || current.targetPath || current.title || t('actionRequested')}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
@@ -42,25 +55,29 @@ export const PermissionBanner: React.FC<PermissionBannerProps> = ({ onRespond })
         >
           {t('inspect')}
         </button>
-        <button
-          onClick={() => void onRespond(current.id, 'AllowOnce')}
+        {current.mode !== 'deny' && <button
+          disabled={Boolean(inFlight)}
+          onClick={() => void respond('AllowOnce')}
           className="rounded-lg bg-[var(--color-primary)] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[var(--color-primary-hover)]"
         >
           {t('allowOnce')}
-        </button>
-        <button
-          onClick={() => void onRespond(current.id, 'AllowSession')}
+        </button>}
+        {!current.mode && <button
+          disabled={Boolean(inFlight)}
+          onClick={() => void respond('AllowSession')}
           className="rounded-lg border border-[var(--color-outline)] bg-[var(--color-tint)] px-2.5 py-1 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-tint-hover)]"
         >
           {t('allowSession')}
-        </button>
+        </button>}
         <button
-          onClick={() => void onRespond(current.id, 'Deny')}
+          disabled={Boolean(inFlight)}
+          onClick={() => void respond('Deny')}
           className="rounded-lg bg-[var(--color-destructive)] px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-900"
         >
           {t('deny')}
         </button>
       </div>
+      {failedRequest === current.id && <p className="w-full text-xs" role="alert">{t('permissionResponseFailed')}</p>}
     </div>
   );
 };

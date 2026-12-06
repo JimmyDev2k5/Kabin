@@ -101,7 +101,9 @@ export function App() {
   const [updatingAgent, setUpdatingAgent] = useState<string | null>(null);
   const [drafts, setDrafts] = useDrafts();
   const scope = draftScope(selectedProjectId, activeConversationId);
-  const draft = drafts[scope]?.text ?? '';
+  const entry = drafts[scope];
+  const savedText = entry?.text ?? '';
+  const submitted = entry?.submitted;
   const setDraft = useCallback((text: string) => {
     setDrafts((saved) => ({ ...saved, [scope]: { text } }));
   }, [scope, setDrafts]);
@@ -109,9 +111,10 @@ export function App() {
   const restoreSelection = useRef(false);
   const chat = useChatHistory(activeConversationId, activeRunId, runStatus === 'WaitingWorkers', fetchChat);
   const lastTurn = chat.recent?.turns[0];
-  const retryTurn = lastTurn?.runId === drafts[scope]?.runId &&
-    drafts[scope]?.submitted === draft.trim() && ['Failed', 'Interrupted', 'Cancelled'].includes(lastTurn?.status ?? '')
+  const retryTurn = submitted && lastTurn?.runId === entry?.runId &&
+    (!savedText || savedText.trim() === submitted) && ['Failed', 'Interrupted', 'Cancelled'].includes(lastTurn?.status ?? '')
     ? lastTurn : undefined;
+  const draft = retryTurn ? savedText || submitted || '' : savedText.trim() === submitted ? '' : savedText;
   const [pickingProject, setPickingProject] = useState(false);
   const [projectError, setProjectError] = useState<string | null>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
@@ -148,7 +151,7 @@ export function App() {
       if (entry?.runId !== lastTurn.runId || !['ReadyForApply', 'Done'].includes(lastTurn.status)) return saved;
       return { ...saved, [scope]: { text: entry.text.trim() === entry.submitted ? '' : entry.text } };
     });
-  }, [activeConversationId, lastTurn, scope, setDrafts]);
+  }, [activeConversationId, entry?.runId, lastTurn, scope, setDrafts]);
 
   const refreshCLIs = useCallback(() => {
     if (scanTask.current) return scanTask.current;
@@ -354,9 +357,11 @@ export function App() {
       setDrafts((saved) => {
         const from = draftScope(proj.id, activeConversationId);
         const to = draftScope(proj.id, res.conversationId);
-        const text = saved[from]?.text ?? prompt;
-        if (from === to) return { ...saved, [to]: { text, runId: res.runId, submitted: prompt } };
-        return { ...saved, [from]: { text: text.trim() === prompt ? '' : text }, [to]: { text: prompt, runId: res.runId, submitted: prompt } };
+        const text = saved[from]?.text ?? '';
+        const unsubmitted = text.trim() === prompt ? '' : text;
+        const accepted = { runId: res.runId, submitted: prompt };
+        if (from === to) return { ...saved, [to]: { ...accepted, text: unsubmitted } };
+        return { ...saved, [from]: { text: unsubmitted }, [to]: { ...accepted, text: saved[to]?.text ?? '' } };
       });
       void refreshConversations(proj.id).catch(console.error);
     },
@@ -365,8 +370,8 @@ export function App() {
 
   const handleRespondPermission = useCallback(
     async (reqId: string, decision: PermissionDecision) => {
-      resolvePermissionLocally(reqId, decision);
       await getAppBridge().RespondPermission?.(reqId, decision);
+      resolvePermissionLocally(reqId, decision);
     },
     [resolvePermissionLocally],
   );

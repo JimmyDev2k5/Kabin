@@ -153,31 +153,36 @@ func (c *Client) handlePermissionRequest(turn clientTurn, msg RPCMessage) {
 	}
 
 	reqID := fmt.Sprintf("%s-%s-%d", turn.runID, c.agentID, c.nextID.Add(1))
+	req, standard := params.pending(reqID, turn.runID, c.agentID)
+	if standard && (params.ToolCall == nil || params.ToolCall.ID == "" || len(params.Options) == 0) {
+		_ = c.sendErrorResponse(msg.ID, -32602, "invalid ACP permission options")
+		return
+	}
 
 	decision := DecisionDeny
 	if turn.broker != nil {
 		var err error
-		decision, err = turn.broker.EvaluateOrRequest(turn.ctx, PendingPermission{
-			ID:         reqID,
-			RunID:      turn.runID,
-			AgentID:    c.agentID,
-			SessionID:  params.SessionID,
-			ToolClass:  params.ToolClass,
-			TargetPath: params.TargetPath,
-			Command:    params.Command,
-			Title:      params.Title,
-		})
+		decision, err = turn.broker.EvaluateOrRequest(turn.ctx, req)
 		if err != nil {
-			_ = c.sendErrorResponse(msg.ID, -32000, err.Error())
-			return
+			if !standard || turn.ctx.Err() == nil {
+				_ = c.sendErrorResponse(msg.ID, -32000, err.Error())
+				return
+			}
 		}
 	}
 
-	_ = c.sendResultResponse(msg.ID, map[string]any{
-		"outcome": map[string]any{
-			"decision": string(decision),
-		},
-	})
+	outcome := map[string]string{"decision": string(decision)}
+	if standard {
+		outcome = map[string]string{"outcome": "cancelled"}
+		kind := "reject_once"
+		if decision == DecisionAllowOnce {
+			kind = "allow_once"
+		}
+		if id := params.optionID(kind); id != "" && turn.ctx.Err() == nil {
+			outcome = map[string]string{"outcome": "selected", "optionId": id}
+		}
+	}
+	_ = c.sendResultResponse(msg.ID, map[string]any{"outcome": outcome})
 }
 
 // Call sends a JSON-RPC request and waits for its response or ctx cancellation.

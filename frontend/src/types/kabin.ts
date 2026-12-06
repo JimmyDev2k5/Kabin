@@ -89,6 +89,7 @@ export interface PendingPermission {
   targetPath?: string;
   command?: string;
   title?: string;
+  mode?: 'once' | 'deny';
 }
 
 export interface AuditEvent {
@@ -125,7 +126,7 @@ export interface ChatReply {
   errorReason?: string;
   lastMessageId?: number;
   thought?: boolean;
-  tools?: { id: string; title?: string; kind?: string; status: string }[];
+  tools?: { id: string; title?: string; kind?: string; status: string; reason?: string }[];
   plan?: { text: string; status: string }[];
 }
 

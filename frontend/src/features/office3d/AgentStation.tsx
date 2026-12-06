@@ -1,8 +1,10 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { Group, Mesh } from 'three';
 import type { AgentStatus, TelemetryAgentState } from '../../types/kabin';
-import { Solid, type Point } from './OfficeFurniture';
+import { OfficeBadge } from './OfficeBadge';
+import { Solid } from './OfficeFurniture';
+import { patrolPose, type Floor, type Point } from './officeLayout';
 
 const statusLights: Record<AgentStatus, string> = {
   Idle: '#9dbdaf',
@@ -43,20 +45,29 @@ function Robot({ accent, status, animate, walking = false }: { accent: string; s
   const head = useRef<Group>(null);
   const leftHand = useRef<Group>(null);
   const rightHand = useRef<Group>(null);
+  const leftLeg = useRef<Group>(null);
+  const rightLeg = useRef<Group>(null);
   const antenna = useRef<Mesh>(null);
   const light = statusLights[status];
 
   useFrame(({ clock }) => {
     const time = clock.elapsedTime;
+    const gait = animate && walking ? Math.sin(time * 11) : 0;
     if (head.current) {
       head.current.rotation.x = animate && status === 'Coding' ? 0.12 + Math.sin(time * 4) * 0.035 : 0;
       head.current.rotation.z = animate && status === 'Thinking' ? Math.sin(time * 2.7) * 0.13 : 0;
     }
     if (leftHand.current && rightHand.current) {
       const typing = animate && status === 'Coding';
-      const stride = animate && walking ? Math.sin(time * 9) * .21 : 0;
+      const stride = gait * 0.27;
       leftHand.current.rotation.x = typing ? Math.sin(time * 10) * 0.19 : stride;
       rightHand.current.rotation.x = typing ? Math.sin(time * 10 + 2.3) * 0.19 : -stride;
+    }
+    if (leftLeg.current && rightLeg.current) {
+      leftLeg.current.rotation.x = gait * 0.28;
+      rightLeg.current.rotation.x = -gait * 0.28;
+      leftLeg.current.position.y = 0.56 + Math.max(0, gait) * 0.055;
+      rightLeg.current.position.y = 0.56 + Math.max(0, -gait) * 0.055;
     }
     if (antenna.current) {
       const pending = animate && status === 'WaitingPermission';
@@ -67,9 +78,9 @@ function Robot({ accent, status, animate, walking = false }: { accent: string; s
   return (
     <group position={walking ? [0, -0.26, 0] : [0.02, 0, 0.91]} rotation={[0, walking ? 0 : Math.PI, 0]}>
       {walking && [-0.16, 0.16].map((x) => (
-        <group key={x}>
-          <Solid size={[0.115, 0.25, 0.12]} position={[x, 0.45, 0]} color="#30564e" />
-          <Solid size={[0.19, 0.085, 0.26]} position={[x, 0.31, 0.028]} color={accent} radius={0.037} />
+        <group key={x} ref={x < 0 ? leftLeg : rightLeg} position={[x, 0.56, 0]}>
+          <Solid size={[0.115, 0.25, 0.12]} position={[0, -0.11, 0]} color="#30564e" />
+          <Solid size={[0.19, 0.085, 0.26]} position={[0, -0.25, 0.028]} color={accent} radius={0.037} />
         </group>
       ))}
       <Solid size={[0.63, 0.38, 0.46]} position={[0, 0.78, 0]} color="#508276" radius={0.13} />
@@ -102,40 +113,46 @@ function Robot({ accent, status, animate, walking = false }: { accent: string; s
   );
 }
 
-const patrols: Record<1 | 2, Point[]> = {
-  1: [[2.94, 0, 0.78], [3.16, 0, 2.79], [2.63, 0, 3.11], [-3.55, 0, 3.11], [-3.54, 0, 1.17], [-3.75, 0, 3.12], [2.65, 0, 3.12]],
-  2: [[-3.55, 0, 1.8], [-0.08, 0, 1.8], [-0.06, 0, -0.05], [1.16, 0, -0.41], [3.64, 0, -0.44], [0.04, 0, -0.06], [0.06, 0, 2.96], [-3.5, 0, 2.97]],
-};
-
-export function OfficePatrol({ floor, index, accent, animate }: {
-  floor: 1 | 2; index: number; accent: string; animate: boolean;
+export function OfficePatrol({ floor, index, accent, agent, animate, onFloorChange, onSelect }: {
+  floor: Floor; index: number; accent: string; agent?: TelemetryAgentState; animate: boolean;
+  onFloorChange: (agentId: string, floor: Floor) => void; onSelect: (agentId: string) => void;
 }) {
   const robot = useRef<Group>(null);
-  const route = patrols[floor];
-  const start = (index * 3) % route.length;
-  const current = useRef({ leg: start, progress: 0, elapsed: 0 });
+  const elapsed = useRef(0);
+  const [initial] = useState(() => patrolPose(0, index));
+  const [location, setLocation] = useState(initial);
+  const previous = useRef(initial);
+  const agentId = agent?.agentId;
+  const shown = location.floor === floor || location.onStairs;
+  const status = agent?.status ?? 'Idle';
+
+  useEffect(() => {
+    if (agentId) onFloorChange(agentId, location.floor);
+  }, [agentId, location.floor, onFloorChange]);
+
   useFrame((_, delta) => {
     if (!animate || !robot.current) return;
-    const step = current.current;
-    const from = route[step.leg];
-    const next = (step.leg + 1) % route.length;
-    const to = route[next];
-    const dx = to[0] - from[0];
-    const dz = to[2] - from[2];
-    const frame = Math.min(delta, .07);
-    step.elapsed += frame;
-    step.progress += frame * .69 / Math.hypot(dx, dz);
-    const p = Math.min(1, step.progress);
-    robot.current.position.set(from[0] + p * dx, Math.abs(Math.sin(step.elapsed * 9)) * .032, from[2] + p * dz);
-    robot.current.rotation.y = Math.atan2(dx, dz);
-    if (step.progress >= 1) {
-      step.leg = next;
-      step.progress = 0;
+    const frame = Math.min(delta, 0.08);
+    elapsed.current += frame;
+    const pose = patrolPose(elapsed.current, index);
+    const bounce = pose.action === 'Rest' ? 0 : Math.abs(Math.sin(elapsed.current * 11)) * 0.027;
+    const turn = pose.heading - robot.current.rotation.y;
+    robot.current.position.set(pose.x, pose.y + bounce, pose.z);
+    robot.current.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-10 * frame));
+    if (pose.floor !== previous.current.floor || pose.action !== previous.current.action) {
+      previous.current = pose;
+      setLocation(pose);
     }
   });
   return (
-    <group ref={robot} position={route[start]} scale={0.76}>
-      <Robot accent={accent} animate={animate} status="Idle" walking />
+    <group ref={robot} position={[initial.x, initial.y, initial.z]} rotation={[0, initial.heading, 0]} visible={shown}
+      scale={0.76} onClick={shown && agentId ? (event) => {
+        event.stopPropagation();
+        onSelect(agentId);
+      } : undefined}>
+      <Robot accent={accent} animate={animate && location.action !== 'Rest'} status={status} walking />
+      {shown && <OfficeBadge status={status} action={animate || location.onStairs ? location.action : undefined}
+        position={[0, 1.67, 0]} animate={animate} />}
     </group>
   );
 }
@@ -183,7 +200,10 @@ export function AgentStation({ agent, position, accent, selected, onSelect, anim
       <Solid size={[0.13, 0.33, 0.13]} position={[0.02, 0.22, 0.95]} color="#3c665c" radius={0.028} />
       <Solid size={[0.53, 0.086, 0.15]} position={[0.02, 0.109, 0.95]} color="#41695f" radius={0.032} />
       <Solid size={[0.15, 0.086, 0.48]} position={[0.02, 0.109, 0.95]} color="#41695f" radius={0.032} />
-      {agent && <Robot accent={accent} status={status} animate={animate} />}
+      {agent && <>
+        <Robot accent={accent} status={status} animate={animate} />
+        <OfficeBadge status={status} position={[0.02, 1.98, 0.91]} animate={animate} />
+      </>}
     </group>
   );
 }

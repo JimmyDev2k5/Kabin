@@ -1,5 +1,9 @@
 # Go & Wails
 build/bin/
+/build/windows/info.json
+/build/windows/wails.exe.manifest
+/frontend/package.json.md5
+/frontend/wailsjs/
 *.exe
 *.dll
 *.so

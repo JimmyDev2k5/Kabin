@@ -31,7 +31,7 @@ export function Sidebar({ onAddProject, onOpenCLIs, onNewConversation, pickingPr
       <div className="sidebar-brand">
         <span className="brand-mark"><img src={officeMark} alt="" width="36" height="36" /></span>
         <div className="sidebar-brand-text">
-          <strong>Kabin</strong>
+          <strong className="text-accent">Kabin</strong>
           <span>{t('agentWorkspace')}</span>
         </div>
         <button type="button" className="icon-button sidebar-toggle" onClick={toggleSidebar}

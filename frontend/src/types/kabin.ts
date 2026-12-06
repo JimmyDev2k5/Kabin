@@ -13,6 +13,8 @@ export type AvailabilityStatus =
   | 'Ready'
   | 'AuthRequired'
   | 'MissingAdapter'
+  | 'NeedsRuntime'
+  | 'UpdateRequired'
   | 'ProbeFailed'
   | 'NotInstalled';
 
@@ -42,6 +44,8 @@ export interface CLIStatus {
   name: string;
   binary: string;
   resolvedPath?: string;
+  version?: string;
+  updateMethod?: 'direct' | 'store' | 'guide';
   acpArgs: string[];
   status: AvailabilityStatus;
   detail?: string;
@@ -61,6 +65,7 @@ export interface TelemetryAgentState {
 
 export interface TelemetrySnapshot {
   runId: string;
+  conversationId?: string;
   runStatus: string;
   agents: Record<string, TelemetryAgentState>;
   overlappingFiles?: string[];
@@ -70,6 +75,7 @@ export interface StreamDelta {
   runId: string;
   agentId: string;
   seq: number;
+  auditId?: number;
   kind: string;
   payloadJson: string;
 }
@@ -100,8 +106,37 @@ export interface AuditPage {
   hasMore: boolean;
 }
 
+export interface ChatTurn {
+  runId: string;
+  status: string;
+  prompt: string;
+  legacyUncertain?: boolean;
+  startedAt?: number;
+  endedAt?: number;
+  replies: ChatReply[];
+}
+
+export interface ChatReply {
+  agentId: string;
+  cliId: string;
+  status: string;
+  text: string;
+  errorStage?: string;
+  errorReason?: string;
+  lastMessageId?: number;
+  thought?: boolean;
+  tools?: { id: string; title?: string; kind?: string; status: string }[];
+  plan?: { text: string; status: string }[];
+}
+
+export interface ChatPage {
+  turns: ChatTurn[];
+  nextBefore: number;
+}
+
 export interface SendPromptReq {
   conversationId?: string;
+  retryRunId?: string;
   projectId: string;
   repoDir: string;
   mode: ConversationMode;

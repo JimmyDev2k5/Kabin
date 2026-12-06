@@ -12,7 +12,7 @@ import type {
   TelemetrySnapshot,
 } from '../types/kabin';
 
-export type ActiveTab = 'office3d' | 'pipeline' | 'audit';
+export type ActiveTab = 'chat' | 'office3d' | 'pipeline' | 'audit';
 export const maxFanOutAgents = 4;
 export type AgentScan = 'scanning' | 'done' | 'error';
 
@@ -38,6 +38,7 @@ interface KabinState {
   overlappingFiles: string[];
   streamsByAgent: Record<string, StreamDelta[]>;
   lastSeq: number;
+  snapshots: TelemetrySnapshot[];
   pendingPermissions: PendingPermission[];
   clis: CLIStatus[];
   agentScan: AgentScan;
@@ -75,17 +76,17 @@ const freshComposer = (clis: CLIStatus[]) => ({
   composerAgentChoiceMade: false,
 });
 
-export function composerAgentIssue(state: KabinState) {
+export function composerAgentIssue(state: KabinState, retryCLIs?: string[]) {
   const { activeConversationId, conversations, composerCliIds, composerMode, clis, agentScan } = state;
   if (activeConversationId && conversations.find((conversation) => conversation.id === activeConversationId)?.canContinue === false) {
     return 'historicalConversation';
   }
-  if (activeConversationId) return composerCliIds.length === 0 ? 'savedAgentInvalid' : null;
   if (agentScan === 'scanning') return 'scanningAgents';
   if (agentScan === 'error') return 'scanFailed';
+  if (activeConversationId && composerCliIds.length === 0) return 'savedAgentInvalid';
   if (composerCliIds.length === 0) return clis.some((cli) => cli.status === 'Ready') ? 'chooseAgent' : 'noReadyAgents';
   if (composerCliIds.length > (composerMode === 'single' ? 1 : maxFanOutAgents)) return 'selectedAgentUnavailable';
-  if (!composerCliIds.every((id) => clis.some((cli) => cli.id === id && cli.status === 'Ready'))) {
+  if (!(retryCLIs ?? composerCliIds).every((id) => clis.some((cli) => cli.id === id && cli.status === 'Ready'))) {
     return 'selectedAgentUnavailable';
   }
   return null;
@@ -110,6 +111,7 @@ export const useKabinStore = create<KabinState>((set) => ({
   overlappingFiles: [],
   streamsByAgent: {},
   lastSeq: 0,
+  snapshots: [],
   pendingPermissions: [],
   clis: [],
   agentScan: 'scanning',
@@ -158,7 +160,14 @@ export const useKabinStore = create<KabinState>((set) => ({
         // The composer exposes a recovery action for malformed saved configuration.
       }
       return {
+        activeTab: 'chat',
         activeConversationId: conv.id,
+        activeRunId: null,
+        runStatus: 'Idle',
+        selectedAgentId: null,
+        agentsById: {},
+        streamsByAgent: {},
+        overlappingFiles: [],
         composerMode: conv.mode,
         composerCliIds: parsedClis,
         composerPreset: conv.capabilityPreset,
@@ -208,17 +217,32 @@ export const useKabinStore = create<KabinState>((set) => ({
   setAgentScan: (agentScan) => set({ agentScan }),
 
   setActiveTurn: (conversationId, runId) =>
-    set((state) => ({
-      activeConversationId: conversationId,
-      activeRunId: runId,
-      runStatus: state.activeRunId === runId ? state.runStatus : 'WaitingWorkers',
-    })),
+    set((state) => {
+      const snapshot = state.snapshots.find((snap) => snap.runId === runId);
+      return {
+        activeConversationId: conversationId,
+        activeRunId: runId,
+        runStatus: snapshot?.runStatus ?? (state.activeRunId === runId ? state.runStatus : 'WaitingWorkers'),
+        agentsById: snapshot?.agents ?? {},
+        selectedAgentId: Object.keys(snapshot?.agents ?? {})[0] ?? null,
+        overlappingFiles: snapshot?.overlappingFiles ?? [],
+        streamsByAgent: state.activeRunId === runId ? state.streamsByAgent : {},
+      };
+    }),
 
   applyTelemetry: (snap) =>
     set((state) => {
+      const snapshots = [snap, ...state.snapshots.filter((one) => one.runId !== snap.runId)].slice(0, 12);
+      const pendingPermissions = ['ReadyForApply', 'Done', 'Cancelled', 'Failed'].includes(snap.runStatus)
+        ? state.pendingPermissions.filter((request) => request.runId !== snap.runId) : state.pendingPermissions;
+      const initialStandaloneRun = !snap.conversationId && !state.activeRunId && !state.activeConversationId;
+      if (!initialStandaloneRun && (snap.runId !== state.activeRunId ||
+        (snap.conversationId && snap.conversationId !== state.activeConversationId))) return { snapshots, pendingPermissions };
       const firstId = Object.keys(snap.agents)[0] ?? null;
       return {
         activeRunId: snap.runId,
+        snapshots,
+        pendingPermissions,
         runStatus: snap.runStatus,
         agentsById: snap.agents,
         overlappingFiles: snap.overlappingFiles ?? [],
@@ -231,7 +255,7 @@ export const useKabinStore = create<KabinState>((set) => ({
 
   appendStreamDelta: (delta) =>
     set((state) => {
-      if (delta.seq <= state.lastSeq) {
+      if (delta.runId !== state.activeRunId || delta.seq <= state.lastSeq) {
         return state;
       }
       const existing = state.streamsByAgent[delta.agentId] ?? [];
@@ -239,7 +263,7 @@ export const useKabinStore = create<KabinState>((set) => ({
         lastSeq: delta.seq,
         streamsByAgent: {
           ...state.streamsByAgent,
-          [delta.agentId]: [...existing, delta],
+          [delta.agentId]: [...existing.slice(-199), delta],
         },
       };
     }),

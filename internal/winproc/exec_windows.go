@@ -49,19 +49,10 @@ func SpawnAttached(
 		return nil, fmt.Errorf("resolve command %q: %w", command, err)
 	}
 
-	execPath := resolved
-	execArgs := args
-	ext := strings.ToLower(filepath.Ext(resolved))
-	if ext == ".cmd" || ext == ".bat" {
-		comspec := os.Getenv("COMSPEC")
-		if comspec == "" {
-			comspec = "cmd.exe"
-		}
-		execPath = comspec
-		execArgs = append([]string{"/c", resolved}, args...)
+	execPath, cmdLine, err := CommandLine(resolved, args)
+	if err != nil {
+		return nil, err
 	}
-
-	cmdLine := buildCommandLine(execPath, execArgs)
 	cmdLinePtr, err := windows.UTF16PtrFromString(cmdLine)
 	if err != nil {
 		return nil, fmt.Errorf("encode command line: %w", err)
@@ -180,6 +171,37 @@ func SpawnAttached(
 	}
 
 	return sp, nil
+}
+
+// CommandLine applies cmd.exe's quoting rules to npm shims and keeps native executables direct.
+func CommandLine(resolved string, args []string) (string, string, error) {
+	ext := strings.ToLower(filepath.Ext(resolved))
+	if ext != ".cmd" && ext != ".bat" {
+		return resolved, buildCommandLine(resolved, args), nil
+	}
+	if strings.ContainsAny(resolved, "%\"\r\n") {
+		return "", "", fmt.Errorf("unsupported command script path")
+	}
+	for _, arg := range args {
+		if strings.ContainsAny(arg, "%\"\r\n") {
+			return "", "", fmt.Errorf("unsupported command script argument")
+		}
+	}
+	comspec := filepath.Join(windowsSystemRoot(), "System32", "cmd.exe")
+	var command strings.Builder
+	command.WriteString(windows.EscapeArg(comspec) + ` /d /s /v:off /c ""` + resolved + `"`)
+	for _, arg := range args {
+		command.WriteString(` "` + arg + `"`)
+	}
+	command.WriteByte('"')
+	return comspec, command.String(), nil
+}
+
+func windowsSystemRoot() string {
+	if root := os.Getenv("SystemRoot"); root != "" {
+		return root
+	}
+	return `C:\Windows`
 }
 
 // Wait blocks until the process exits and returns its exit code.

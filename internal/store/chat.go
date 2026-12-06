@@ -1,0 +1,247 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"strings"
+	"time"
+)
+
+type ChatReply struct {
+	AgentID       string         `json:"agentId"`
+	CLIID         string         `json:"cliId"`
+	Status        string         `json:"status"`
+	Text          string         `json:"text"`
+	ErrorStage    string         `json:"errorStage,omitempty"`
+	ErrorReason   string         `json:"errorReason,omitempty"`
+	LastMessageID int64          `json:"lastMessageId,omitempty"`
+	Thought       bool           `json:"thought,omitempty"`
+	Tools         []ChatTool     `json:"tools,omitempty"`
+	Plan          []ChatPlanStep `json:"plan,omitempty"`
+}
+
+type ChatTool struct {
+	ID     string `json:"id"`
+	Title  string `json:"title,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+	Status string `json:"status"`
+}
+
+type ChatPlanStep struct {
+	Text   string `json:"text"`
+	Status string `json:"status"`
+}
+
+type ChatTurn struct {
+	RunID           string      `json:"runId"`
+	Status          string      `json:"status"`
+	Prompt          string      `json:"prompt"`
+	Replies         []ChatReply `json:"replies"`
+	LegacyUncertain bool        `json:"legacyUncertain,omitempty"`
+	StartedAt       int64       `json:"startedAt"`
+	EndedAt         *int64      `json:"endedAt,omitempty"`
+}
+
+type ChatPage struct {
+	Turns      []ChatTurn `json:"turns"`
+	NextBefore int64      `json:"nextBefore"`
+}
+
+// ChatHistory projects the audit log into messages using a stable, newest-first cursor.
+func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, limit int) (ChatPage, error) {
+	page := ChatPage{Turns: []ChatTurn{}}
+	rows, err := s.db.QueryContext(ctx, `WITH recent AS (
+	 SELECT rowid AS cursor, id, status, chat_stream_bound, created_at, ended_at FROM runs
+	 WHERE conversation_id = ? AND (? = 0 OR rowid < ?)
+	 ORDER BY rowid DESC LIMIT ?
+	)
+	SELECT r.cursor, r.id, r.status, r.created_at, r.ended_at, a.id, a.cli_id, a.status, a.prompt, e.id, e.kind,
+	  CASE WHEN e.kind = 'acp_update' AND json_valid(e.payload_json) THEN
+	    CASE WHEN json_extract(e.payload_json, '$.sessionUpdate') = 'agent_thought_chunk'
+	      THEN '{"sessionUpdate":"agent_thought_chunk"}' ELSE e.payload_json END
+	    ELSE e.payload_json END,
+	  r.chat_stream_bound = 0 AND (SELECT COUNT(*) FROM runs WHERE conversation_id = ? AND chat_stream_bound = 0) > 1
+	FROM recent r JOIN agent_sessions a ON a.run_id = r.id
+	LEFT JOIN audit_events e ON e.run_id = r.id AND a.id = r.id || '-' || e.agent_id
+	 AND (e.kind = 'agent_error' OR (e.kind = 'acp_update' AND
+	 CASE WHEN json_valid(e.payload_json) THEN json_extract(e.payload_json, '$.sessionUpdate')
+	   IN ('agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan') END))
+	ORDER BY r.cursor DESC, a.id, e.id`, id, before, before, limit+1, id)
+	if err != nil {
+		return page, err
+	}
+	defer rows.Close()
+	var prevRun, prevAgent string
+	var lastCursor int64
+	var text strings.Builder
+	toolIndex := make(map[string]int)
+	flush := func() {
+		if prevAgent != "" {
+			turn := &page.Turns[len(page.Turns)-1]
+			turn.Replies[len(turn.Replies)-1].Text = RedactSecrets(text.String())
+			text.Reset()
+		}
+	}
+	for rows.Next() {
+		var cursor, startedAt int64
+		var endedAt *int64
+		var eventID sql.NullInt64
+		var run, status, agent, cli, agentStatus, prompt string
+		var kind, payload sql.NullString
+		var uncertain bool
+		if err := rows.Scan(&cursor, &run, &status, &startedAt, &endedAt, &agent, &cli, &agentStatus, &prompt, &eventID, &kind, &payload, &uncertain); err != nil {
+			return page, err
+		}
+		if run != prevRun || agent != prevAgent {
+			flush()
+			prevAgent = ""
+			if run != prevRun {
+				if len(page.Turns) == limit {
+					page.NextBefore = lastCursor
+					break
+				}
+				page.Turns = append(page.Turns, ChatTurn{RunID: run, Status: status, Prompt: prompt, Replies: []ChatReply{},
+					LegacyUncertain: uncertain, StartedAt: startedAt, EndedAt: endedAt})
+				lastCursor, prevRun = cursor, run
+			}
+			turn := &page.Turns[len(page.Turns)-1]
+			turn.Replies = append(turn.Replies, ChatReply{AgentID: strings.TrimPrefix(agent, run+"-"), CLIID: cli, Status: agentStatus})
+			prevAgent = agent
+			clear(toolIndex)
+		}
+		var event struct {
+			Stage   string `json:"stage"`
+			Reason  string `json:"reason"`
+			Type    string `json:"sessionUpdate"`
+			ToolID  string `json:"toolCallId"`
+			Title   string `json:"title"`
+			Kind    string `json:"kind"`
+			Status  string `json:"status"`
+			Entries []struct {
+				Content string `json:"content"`
+				Status  string `json:"status"`
+			} `json:"entries"`
+			Content struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if json.Unmarshal([]byte(payload.String), &event) != nil {
+			continue
+		}
+		turn := &page.Turns[len(page.Turns)-1]
+		reply := &turn.Replies[len(turn.Replies)-1]
+		switch {
+		case kind.String == "agent_error":
+			reply.ErrorStage, reply.ErrorReason = event.Stage, event.Reason
+		case event.Type == "agent_message_chunk":
+			text.WriteString(event.Content.Text)
+			reply.LastMessageID = eventID.Int64
+		case event.Type == "agent_thought_chunk":
+			reply.Thought = true
+		case event.Type == "plan":
+			reply.Plan = nil
+			for _, entry := range event.Entries[:min(len(event.Entries), 16)] {
+				if label := shortActivityText(entry.Content); label != "" {
+					reply.Plan = append(reply.Plan, ChatPlanStep{Text: label, Status: entry.Status})
+				}
+			}
+		case event.Type == "tool_call" || event.Type == "tool_call_update":
+			if event.ToolID == "" {
+				continue
+			}
+			index, found := toolIndex[event.ToolID]
+			if !found {
+				if len(reply.Tools) >= 48 {
+					continue
+				}
+				index = len(reply.Tools)
+				toolIndex[event.ToolID] = index
+				reply.Tools = append(reply.Tools, ChatTool{ID: event.ToolID, Status: "pending"})
+			}
+			tool := &reply.Tools[index]
+			if event.Title != "" {
+				tool.Title = shortActivityText(event.Title)
+			}
+			if event.Kind != "" {
+				tool.Kind = event.Kind
+			}
+			if event.Status != "" {
+				tool.Status = event.Status
+			}
+		}
+	}
+	flush()
+	return page, rows.Err()
+}
+
+func shortActivityText(s string) string {
+	s = strings.Join(strings.Fields(RedactSecrets(s)), " ")
+	runes := []rune(s)
+	if len(runes) > 180 {
+		return string(runes[:179]) + "…"
+	}
+	return s
+}
+
+func (s *SQLiteStore) GetConversation(ctx context.Context, id string) (ConversationRecord, error) {
+	var c ConversationRecord
+	err := s.db.QueryRowContext(ctx, `SELECT id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at
+	 FROM conversations WHERE id = ?`, id).Scan(&c.ID, &c.ProjectID, &c.Title, &c.Mode, &c.CLIIDsJSON, &c.CapabilityPreset, &c.Status, &c.CreatedAt, &c.UpdatedAt)
+	return c, err
+}
+
+// ConversationWorkspace returns the original workspace bindings from the earliest saved turn.
+func (s *SQLiteStore) ConversationWorkspace(ctx context.Context, id string) (RunRecord, []AgentSessionRecord, error) {
+	var run RunRecord
+	err := s.db.QueryRowContext(ctx, `SELECT id, repo_dir, base_ref FROM runs WHERE conversation_id = ?
+	 AND EXISTS (SELECT 1 FROM agent_sessions WHERE run_id = runs.id) ORDER BY rowid LIMIT 1`, id).Scan(&run.ID, &run.RepoDir, &run.BaseRef)
+	if err != nil {
+		return run, nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, cli_id, worktree_path, branch_name FROM agent_sessions WHERE run_id = ?`, run.ID)
+	if err != nil {
+		return run, nil, err
+	}
+	defer rows.Close()
+	var agents []AgentSessionRecord
+	for rows.Next() {
+		var a AgentSessionRecord
+		if err := rows.Scan(&a.ID, &a.CLIID, &a.WorktreePath, &a.BranchName); err != nil {
+			return run, nil, err
+		}
+		agents = append(agents, a)
+	}
+	return run, agents, rows.Err()
+}
+
+// CreateChatTurn commits the conversation, run, and worktree bindings before dispatch.
+func (s *SQLiteStore) CreateChatTurn(ctx context.Context, conversation *ConversationRecord, run RunRecord, agents []AgentSessionRecord) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UnixMilli()
+	if conversation != nil {
+		c := conversation
+		if _, err := tx.ExecContext(ctx, `INSERT INTO conversations (id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.ProjectID, RedactSecrets(c.Title), c.Mode, c.CLIIDsJSON, c.CapabilityPreset, c.Status, now, now); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, conversation_id, repo_dir, base_ref, status, created_at, chat_stream_bound) VALUES (?, ?, ?, ?, ?, ?, 1)`,
+		run.ID, run.ConversationID, run.RepoDir, run.BaseRef, run.Status, now); err != nil {
+		return err
+	}
+	for _, a := range agents {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_sessions (id, run_id, cli_id, worktree_path, branch_name, status, prompt, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, a.ID, run.ID, a.CLIID, a.WorktreePath, a.BranchName, a.Status, RedactSecrets(a.Prompt), now); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE conversations SET updated_at = ? WHERE id = ?`, now, run.ConversationID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

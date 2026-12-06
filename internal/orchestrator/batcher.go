@@ -26,6 +26,7 @@ type TelemetryAgentState struct {
 // TelemetrySnapshot is emitted on kabin:telemetry (max 10Hz, only on state changes).
 type TelemetrySnapshot struct {
 	RunID            string                         `json:"runId"`
+	ConversationID   string                         `json:"conversationId,omitempty"`
 	RunStatus        string                         `json:"runStatus"`
 	Agents           map[string]TelemetryAgentState `json:"agents"`
 	OverlappingFiles []string                       `json:"overlappingFiles,omitempty"`
@@ -36,6 +37,7 @@ type StreamDelta struct {
 	RunID       string `json:"runId"`
 	AgentID     string `json:"agentId"`
 	Seq         int64  `json:"seq"`
+	AuditID     int64  `json:"auditId,omitempty"`
 	Kind        string `json:"kind"`
 	PayloadJSON string `json:"payloadJson"`
 }
@@ -47,8 +49,7 @@ type Batcher struct {
 	seq     atomic.Int64
 
 	mu      sync.Mutex
-	dirty   bool
-	pending *TelemetrySnapshot
+	pending map[string]TelemetrySnapshot
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -59,6 +60,7 @@ func NewBatcher(emitter EventEmitter) *Batcher {
 	b := &Batcher{
 		emitter: emitter,
 		stopCh:  make(chan struct{}),
+		pending: make(map[string]TelemetrySnapshot),
 	}
 	go b.loop()
 	return b
@@ -93,30 +95,32 @@ func (b *Batcher) MarkDirty(snap TelemetrySnapshot) {
 	}
 	copySnap := TelemetrySnapshot{
 		RunID:            snap.RunID,
+		ConversationID:   snap.ConversationID,
 		RunStatus:        snap.RunStatus,
 		Agents:           clonedAgents,
 		OverlappingFiles: append([]string(nil), snap.OverlappingFiles...),
 	}
 
 	b.mu.Lock()
-	b.pending = &copySnap
-	b.dirty = true
+	b.pending[snap.RunID] = copySnap
 	b.mu.Unlock()
 }
 
 // Flush immediately emits any pending dirty telemetry snapshot.
 func (b *Batcher) Flush() {
 	b.mu.Lock()
-	if !b.dirty || b.pending == nil {
+	if len(b.pending) == 0 {
 		b.mu.Unlock()
 		return
 	}
-	snap := *b.pending
-	b.dirty = false
+	pending := b.pending
+	b.pending = make(map[string]TelemetrySnapshot)
 	b.mu.Unlock()
 
 	if b.emitter != nil {
-		b.emitter.Emit("kabin:telemetry", snap)
+		for _, snap := range pending {
+			b.emitter.Emit("kabin:telemetry", snap)
+		}
 	}
 }
 

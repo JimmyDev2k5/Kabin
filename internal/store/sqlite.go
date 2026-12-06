@@ -187,6 +187,20 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
+	if version < 2 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`ALTER TABLE runs ADD COLUMN chat_stream_bound INTEGER NOT NULL DEFAULT 0;
+		 CREATE INDEX IF NOT EXISTS idx_runs_conversation ON runs(conversation_id);
+		 CREATE INDEX IF NOT EXISTS idx_agent_sessions_run ON agent_sessions(run_id);
+		 PRAGMA user_version = 2`); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	return nil
 }
 

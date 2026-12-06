@@ -4,14 +4,17 @@ import { Icon, type IconName } from './components/Icon';
 import { PermissionBanner } from './components/PermissionBanner';
 import { PromptComposer } from './components/PromptComposer';
 import { Sidebar } from './components/Sidebar';
-import { WorkspaceWelcome } from './components/WorkspaceWelcome';
 import { ChatPanel } from './features/chat/ChatPanel';
+import { ConversationView } from './features/chat/ConversationView';
+import { useChatHistory, useDrafts } from './features/chat/useChat';
 import { AuditDashboard } from './features/dashboard/AuditDashboard';
 import { PipelineView } from './features/workflow/PipelineView';
 import { composerAgentIssue, useKabinStore, type ActiveTab } from './stores/useKabinStore';
 import { runStatusText, translate, useLanguage, useText, type Locale, type Message } from './i18n';
 import type {
   AuditPage,
+  AgentStatus,
+  ChatPage,
   CLIStatus,
   ConversationRecord,
   PendingPermission,
@@ -26,6 +29,7 @@ import type {
 interface WailsAppBridge {
   DiscoverCLIs?: () => Promise<CLIStatus[]>;
   InstallAdapter?: (id: string) => Promise<void>;
+  UpdateAgent?: (id: string) => Promise<void>;
   CancelRun?: (runId: string) => Promise<void>;
   RespondPermission?: (reqId: string, decision: PermissionDecision) => Promise<void>;
   GetRunAudit?: (runId: string, cursor: number, limit: number) => Promise<AuditPage>;
@@ -35,6 +39,7 @@ interface WailsAppBridge {
   ListProjects?: () => Promise<ProjectRecord[]>;
   PinProject?: (repoDir: string) => Promise<ProjectRecord>;
   ListConversations?: (projectId: string) => Promise<ConversationRecord[]>;
+  GetChatHistory?: (conversationId: string, before: number) => Promise<ChatPage>;
   SendPrompt?: (req: SendPromptReq) => Promise<SendPromptResult>;
   ApplyConversation?: (convId: string) => Promise<void>;
 }
@@ -47,10 +52,21 @@ const OfficeScene = lazy(() =>
 );
 
 const workspaceViews: { id: ActiveTab; label: Message; icon: IconName }[] = [
+  { id: 'chat', label: 'chat', icon: 'message' },
   { id: 'office3d', label: 'office', icon: 'cube' },
   { id: 'pipeline', label: 'pipeline', icon: 'branch' },
   { id: 'audit', label: 'audit', icon: 'audit' },
 ];
+
+const chatSelectionKey = 'kabin.chat.lastSelection';
+const draftScope = (projectId: string | null, conversationId: string | null) =>
+  `${projectId ?? 'no-project'}/${conversationId ?? 'new'}`;
+
+const fetchChat = async (id: string, before: number) => {
+  const fetch = getAppBridge().GetChatHistory;
+  if (!fetch) throw new Error('Chat history is unavailable');
+  return fetch(id, before);
+};
 
 export function App() {
   const locale = useLanguage((s) => s.locale);
@@ -61,7 +77,9 @@ export function App() {
   const activeRunId = useKabinStore((s) => s.activeRunId);
   const activeConversationId = useKabinStore((s) => s.activeConversationId);
   const selectedProjectId = useKabinStore((s) => s.selectedProjectId);
-  const hasAgents = useKabinStore((s) => Object.keys(s.agentsById).length > 0);
+  const conversation = useKabinStore((s) => s.conversations.find((c) => c.id === s.activeConversationId));
+  const clis = useKabinStore((s) => s.clis);
+  const selectConversation = useKabinStore((s) => s.selectConversation);
 
   const setActiveTab = useKabinStore((s) => s.setActiveTab);
   const startNewConversation = useKabinStore((s) => s.startNewConversation);
@@ -79,12 +97,58 @@ export function App() {
   const resolvePermissionLocally = useKabinStore((s) => s.resolvePermissionLocally);
 
   const [cliModalOpen, setCliModalOpen] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [agentSetup, setAgentSetup] = useState<Record<string, { pending?: boolean; error?: string }>>({});
+  const [updatingAgent, setUpdatingAgent] = useState<string | null>(null);
+  const [drafts, setDrafts] = useDrafts();
+  const scope = draftScope(selectedProjectId, activeConversationId);
+  const draft = drafts[scope]?.text ?? '';
+  const setDraft = useCallback((text: string) => {
+    setDrafts((saved) => ({ ...saved, [scope]: { text } }));
+  }, [scope, setDrafts]);
+  const [initialSelectionLoaded, setInitialSelectionLoaded] = useState(false);
+  const restoreSelection = useRef(false);
+  const chat = useChatHistory(activeConversationId, activeRunId, runStatus === 'WaitingWorkers', fetchChat);
+  const lastTurn = chat.recent?.turns[0];
+  const retryTurn = lastTurn?.runId === drafts[scope]?.runId &&
+    drafts[scope]?.submitted === draft.trim() && ['Failed', 'Interrupted', 'Cancelled'].includes(lastTurn?.status ?? '')
+    ? lastTurn : undefined;
   const [pickingProject, setPickingProject] = useState(false);
   const [projectError, setProjectError] = useState<string | null>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const activityTrigger = useRef<HTMLButtonElement>(null);
-  const scanTask = useRef<Promise<void> | null>(null);
+  const scanTask = useRef<Promise<CLIStatus[]> | null>(null);
+  const connectTask = useRef<Promise<void> | null>(null);
+  const agentUpdateInProgress = useRef(false);
+  const autoAttempts = useRef(new Set<string>());
+  const lastAgentScan = useRef(0);
+
+  useEffect(() => {
+    if (!initialSelectionLoaded || !selectedProjectId) return;
+    try { localStorage.setItem(chatSelectionKey, JSON.stringify({ projectId: selectedProjectId, conversationId: activeConversationId })); }
+    catch { /* A blocked storage policy leaves navigation usable. */ }
+  }, [initialSelectionLoaded, selectedProjectId, activeConversationId]);
+
+  useEffect(() => {
+    if (!activeConversationId || !lastTurn) return;
+    const state = useKabinStore.getState();
+    const sameRun = state.activeRunId === lastTurn.runId;
+    if (!state.activeRunId || (sameRun && state.runStatus !== lastTurn.status)) {
+      const agents = Object.fromEntries(lastTurn.replies.map((reply) => [reply.agentId, {
+        agentId: reply.agentId, cliId: reply.cliId,
+        status: (lastTurn.status === 'Interrupted' ? 'Error' : reply.status) as AgentStatus,
+        diffCount: 0, hasPendingPermission: false,
+      }]));
+      useKabinStore.setState({
+        activeRunId: lastTurn.runId, runStatus: lastTurn.status,
+        ...(sameRun && Object.keys(state.agentsById).length > 0 ? {} : { agentsById: agents, selectedAgentId: Object.keys(agents)[0] ?? null }),
+      });
+    }
+    setDrafts((saved) => {
+      const entry = saved[scope];
+      if (entry?.runId !== lastTurn.runId || !['ReadyForApply', 'Done'].includes(lastTurn.status)) return saved;
+      return { ...saved, [scope]: { text: entry.text.trim() === entry.submitted ? '' : entry.text } };
+    });
+  }, [activeConversationId, lastTurn, scope, setDrafts]);
 
   const refreshCLIs = useCallback(() => {
     if (scanTask.current) return scanTask.current;
@@ -92,32 +156,88 @@ export function App() {
     const task = Promise.resolve().then(async () => {
       const fn = getAppBridge().DiscoverCLIs;
       if (!fn) throw new Error(translate(useLanguage.getState().locale, 'scanFailed'));
-      setCLIs((await fn()) ?? []);
+      const found = (await fn()) ?? [];
+      setCLIs(found);
+      return found;
     }).catch((err: unknown) => {
       setAgentScan('error');
       throw err;
-    }).finally(() => { scanTask.current = null; });
+    }).finally(() => {
+      scanTask.current = null;
+      lastAgentScan.current = Date.now();
+    });
     scanTask.current = task;
     return task;
   }, [setCLIs, setAgentScan]);
 
+  const connectAgents = useCallback((id?: string, automatic = false) => {
+    if (connectTask.current) return connectTask.current;
+    const task = (async () => {
+      const found = await refreshCLIs();
+      const install = getAppBridge().InstallAdapter;
+      if (!install) return;
+      const candidates = found.filter((agent) => agent.status === 'MissingAdapter' &&
+        agent.adapterPkg && (!id || agent.id === id) && (!automatic || !autoAttempts.current.has(agent.id)));
+      for (const agent of candidates) {
+        autoAttempts.current.add(agent.id);
+        setAgentSetup((setup) => ({ ...setup, [agent.id]: { pending: true } }));
+        try {
+          await install(agent.id);
+          setAgentSetup((setup) => ({ ...setup, [agent.id]: {} }));
+        } catch (error) {
+          setAgentSetup((setup) => ({ ...setup, [agent.id]: { error: String(error) } }));
+        }
+        await refreshCLIs();
+      }
+    })().finally(() => { connectTask.current = null; });
+    connectTask.current = task;
+    return task;
+  }, [refreshCLIs]);
+
   const refreshProjects = useCallback(async () => {
     const fn = getAppBridge().ListProjects;
     if (!fn) return;
-    setProjects((await fn()) ?? []);
-  }, [setProjects]);
+    const projects = (await fn()) ?? [];
+    setProjects(projects);
+    if (!restoreSelection.current) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(chatSelectionKey) ?? '{}');
+        if (projects.some((p) => p.id === saved.projectId)) selectProject(saved.projectId);
+      } catch { /* The default project can still be selected. */ }
+    }
+  }, [selectProject, setProjects]);
 
   const refreshConversations = useCallback(async (projectId: string) => {
     const fn = getAppBridge().ListConversations;
     if (!fn) return;
     const conversations = (await fn(projectId)) ?? [];
-    if (useKabinStore.getState().selectedProjectId === projectId) setConversations(conversations);
-  }, [setConversations]);
+    if (useKabinStore.getState().selectedProjectId !== projectId) return;
+    setConversations(conversations);
+    if (!restoreSelection.current) {
+      restoreSelection.current = true;
+      try {
+        const saved = JSON.parse(localStorage.getItem(chatSelectionKey) ?? '{}');
+        const previous = conversations.find((conv) => conv.id === saved.conversationId && conv.projectId === saved.projectId);
+        if (previous) selectConversation(previous);
+      } catch { /* A malformed selection can be replaced by normal navigation. */ }
+      setInitialSelectionLoaded(true);
+    }
+  }, [selectConversation, setConversations]);
 
   useEffect(() => {
-    void refreshCLIs().catch(() => {});
+    void connectAgents(undefined, true).catch(() => {});
+    const onFocus = () => {
+      if (!agentUpdateInProgress.current && Date.now() - lastAgentScan.current > 4000) {
+        void connectAgents(undefined, true).catch(() => {});
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [connectAgents]);
+
+  useEffect(() => {
     void refreshProjects().catch(console.error);
-  }, [refreshCLIs, refreshProjects]);
+  }, [refreshProjects]);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -183,6 +303,13 @@ export function App() {
         ? await bridge.SelectRepoDirForLanguage(locale) : await bridge.SelectRepoDir?.();
       if (!dir) return;
       const project = await bridge.PinProject(dir);
+      const unassigned = draftScope(null, null);
+      setDrafts((saved) => {
+        const entry = saved[unassigned];
+        const target = draftScope(project.id, null);
+        if (!entry?.text || saved[target]?.text) return saved;
+        return { ...saved, [unassigned]: { text: '' }, [target]: entry };
+      });
       await refreshProjects();
       selectProject(project.id);
       promptRef.current?.focus();
@@ -200,14 +327,18 @@ export function App() {
       const language = useLanguage.getState().locale;
       const { projects, selectedProjectId, activeConversationId, composerMode, composerCliIds, composerPreset } =
         state;
+      if (draftScope(selectedProjectId, activeConversationId) !== scope) return;
       const proj = projects.find((p) => p.id === selectedProjectId);
       if (!proj) throw new Error(translate(language, 'repositoryRequired'));
       if (!bridge.SendPrompt) throw new Error(translate(language, 'desktopPrompt'));
-      const issue = composerAgentIssue(state);
+      const retry = retryTurn && retryTurn.runId === state.activeRunId && draft.trim() === prompt ? retryTurn : undefined;
+      const retryCLIs = retry?.replies.filter((reply) => reply.status !== 'Done').map((reply) => reply.cliId);
+      const issue = composerAgentIssue(state, retryCLIs);
       if (issue) throw new Error(translate(language, issue));
 
       const res = await bridge.SendPrompt({
         conversationId: activeConversationId ?? undefined,
+        retryRunId: retry?.runId,
         projectId: proj.id,
         repoDir: proj.repoDir,
         mode: composerMode,
@@ -218,11 +349,18 @@ export function App() {
       const current = useKabinStore.getState();
       if (current.selectedProjectId === proj.id && current.activeConversationId === activeConversationId) {
         setActiveTurn(res.conversationId, res.runId);
+        setActiveTab('chat');
       }
-      setDraft((value) => value.trim() === prompt ? '' : value);
+      setDrafts((saved) => {
+        const from = draftScope(proj.id, activeConversationId);
+        const to = draftScope(proj.id, res.conversationId);
+        const text = saved[from]?.text ?? prompt;
+        if (from === to) return { ...saved, [to]: { text, runId: res.runId, submitted: prompt } };
+        return { ...saved, [from]: { text: text.trim() === prompt ? '' : text }, [to]: { text: prompt, runId: res.runId, submitted: prompt } };
+      });
       void refreshConversations(proj.id).catch(console.error);
     },
-    [setActiveTurn, refreshConversations],
+    [draft, retryTurn, scope, setActiveTab, setActiveTurn, setDrafts, refreshConversations],
   );
 
   const handleRespondPermission = useCallback(
@@ -255,19 +393,31 @@ export function App() {
   const statusKey = runStatusText[runStatus];
   const friendlyStatus = statusKey ? t(statusKey) : runStatus;
   const openAgents = () => setCliModalOpen(true);
+  const updateAgent = async (id: string) => {
+    const update = getAppBridge().UpdateAgent;
+    if (agentUpdateInProgress.current || !update) {
+      throw new Error(t('agentUpdateFailed'));
+    }
+    agentUpdateInProgress.current = true;
+    setUpdatingAgent(id);
+    try {
+      await update(id);
+    } finally {
+      await refreshCLIs().catch(() => {});
+      agentUpdateInProgress.current = false;
+      setUpdatingAgent(null);
+    }
+  };
   const startFresh = () => {
     startNewConversation();
-    setActiveTab('office3d');
+    setActiveTab('chat');
     promptRef.current?.focus();
   };
 
   return (
     <div className="app-shell">
       <Sidebar onAddProject={() => void handleAddProject()} onOpenCLIs={openAgents}
-        pickingProject={pickingProject} onNewConversation={() => {
-          setDraft('');
-          startFresh();
-        }} />
+        pickingProject={pickingProject} onNewConversation={startFresh} />
 
       <div className="workspace-shell">
         <header className="workspace-header">
@@ -305,16 +455,20 @@ export function App() {
 
         <div className="workspace-body">
           <main className="workspace-main" aria-label={t('workspace')}>
-            {activeTab === 'office3d' && (hasAgents ? (
+            {activeTab === 'chat' && <ConversationView
+              conversation={conversation} hasConversation={activeConversationId !== null} clis={clis}
+              recent={chat.recent} archive={chat.archive} failure={chat.failure}
+              nextBefore={chat.nextBefore} loadOlder={chat.loadOlder} reload={chat.reload}
+              onManageAgents={openAgents}
+            />}
+            {activeTab === 'office3d' && (
               <Suspense fallback={<div className="workspace-loading" role="status">{t('loadingOffice')}</div>}>
-                <OfficeScene />
+                <OfficeScene onDraft={(prompt) => {
+                  setDraft(prompt);
+                  promptRef.current?.focus();
+                }} />
               </Suspense>
-            ) : (
-              <WorkspaceWelcome onDraft={(prompt) => {
-                setDraft(prompt);
-                promptRef.current?.focus();
-              }} />
-            ))}
+            )}
             {activeTab === 'pipeline' && <PipelineView />}
             {activeTab === 'audit' && (
               <AuditDashboard
@@ -331,6 +485,7 @@ export function App() {
         </div>
 
         <PromptComposer
+          key={scope}
           draft={draft}
           setDraft={setDraft}
           inputRef={promptRef}
@@ -344,16 +499,28 @@ export function App() {
           onStartFresh={startFresh}
           pickingProject={pickingProject}
           projectError={projectError}
+          historyLoading={activeConversationId !== null && !chat.recent && !chat.failure}
+          connectingAgents={Object.values(agentSetup).some((agent) => agent.pending)}
+          updatingAgent={updatingAgent !== null}
+          retryTurn={retryTurn}
+          onRefreshAgents={async () => { await refreshCLIs(); }}
         />
       </div>
 
       <CliSetupModal
         open={cliModalOpen}
         onClose={() => setCliModalOpen(false)}
-        onRefresh={refreshCLIs}
-        onInstallAdapter={async (id) => {
-          await getAppBridge().InstallAdapter?.(id);
-          await refreshCLIs();
+        setup={agentSetup}
+        onConnect={connectAgents}
+        onUpdate={updateAgent}
+        updatingAgent={updatingAgent}
+        onUseAgent={(id) => {
+          const state = useKabinStore.getState();
+          if (state.activeConversationId || state.composerMode !== 'single') startNewConversation();
+          useKabinStore.getState().toggleComposerCli(id);
+          setActiveTab('chat');
+          setCliModalOpen(false);
+          requestAnimationFrame(() => promptRef.current?.focus());
         }}
       />
     </div>

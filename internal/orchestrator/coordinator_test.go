@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +35,23 @@ type mockWorkerRunner struct {
 	editFile string
 	content  string
 	block    bool
+}
+
+type failOnceWorker struct {
+	mu    sync.Mutex
+	calls map[string]int
+}
+
+func (f *failOnceWorker) RunWorker(_ context.Context, _ string, spec WorkerSpec, _ string, cb WorkerCallbacks) error {
+	f.mu.Lock()
+	f.calls[spec.CLIID]++
+	first := f.calls[spec.CLIID] == 1
+	f.mu.Unlock()
+	if spec.CLIID == "codex" && first {
+		return errors.New("connection unavailable")
+	}
+	cb.OnStream("acp_update", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Worker finished"}}`)
+	return nil
 }
 
 func (m *mockWorkerRunner) RunWorker(ctx context.Context, _ string, spec WorkerSpec, wtPath string, cb WorkerCallbacks) error {
@@ -201,7 +219,7 @@ func TestPersistentConversationFollowUpAndApply(t *testing.T) {
 	emitter := &recordingEmitter{}
 	runner := &mockWorkerRunner{editFile: "shared.go", content: "package main\n// multi-turn edit\n"}
 	coord := NewCoordinator(st, wtMgr, nil, emitter, runner)
-	defer coord.Close()
+	defer func() { coord.Close() }()
 
 	// Turn 1: creates conversation + worktree.
 	res1, err := coord.SendPrompt(context.Background(), SendPromptReq{
@@ -217,7 +235,9 @@ func TestPersistentConversationFollowUpAndApply(t *testing.T) {
 	}
 	time.Sleep(300 * time.Millisecond)
 
-	// Turn 2: follow-up reuses same conversationId.
+	coord.Close()
+	coord = NewCoordinator(st, wtMgr, nil, emitter, runner)
+	// Turn 2 restores the same conversation and worktree after a restart.
 	res2, err := coord.SendPrompt(context.Background(), SendPromptReq{
 		ConversationID: res1.ConversationID,
 		Prompt:         "second turn",
@@ -247,5 +267,54 @@ func TestPersistentConversationFollowUpAndApply(t *testing.T) {
 		Prompt:         "stale follow-up",
 	}); err == nil {
 		t.Fatal("an old conversation ID must not silently start a new conversation")
+	}
+}
+
+func TestConversationRetryKeepsSuccessfulFanoutWorker(t *testing.T) {
+	ctx := context.Background()
+	repoDir := initTempRepo(t)
+	st, err := store.Open(filepath.Join(t.TempDir(), "chat.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertProject(ctx, store.ProjectRecord{ID: "proj-1", Name: "repo", RepoDir: repoDir, Pinned: true}); err != nil {
+		t.Fatal(err)
+	}
+	worktrees, err := worktree.NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &failOnceWorker{calls: make(map[string]int)}
+	coord := NewCoordinator(st, worktrees, nil, nil, runner)
+	defer coord.Close()
+	wait := func(turn SendPromptResult, status RunStatus) store.ChatPage {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+			page, err := st.ChatHistory(ctx, turn.ConversationID, 0, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Turns) > 0 && page.Turns[0].RunID == turn.RunID && page.Turns[0].Status == string(status) {
+				return page
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("run %s did not finish with status %s", turn.RunID, status)
+		return store.ChatPage{}
+	}
+	first, err := coord.SendPrompt(ctx, SendPromptReq{ProjectID: "proj-1", RepoDir: repoDir, CLIIDs: []string{"gemini", "codex"}, Prompt: "check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(first, RunFailed)
+	retry, err := coord.SendPrompt(ctx, SendPromptReq{ConversationID: first.ConversationID, RetryRunID: first.RunID, Prompt: "check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := wait(retry, RunReadyForApply)
+	if len(page.Turns) != 2 || len(page.Turns[0].Replies) != 1 || page.Turns[0].Replies[0].CLIID != "codex" ||
+		len(page.Turns[1].Replies) != 2 || page.Turns[0].Replies[0].Text != "Worker finished" {
+		t.Fatalf("unexpected retry history: %+v", page)
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"kabin/internal/winproc"
 )
@@ -23,7 +25,11 @@ func AdaptersDir() (string, error) {
 	return filepath.Join(base, "Kabin", "adapters"), nil
 }
 
-// InstallAdapter installs the pinned npm adapter package for id into %LOCALAPPDATA%\Kabin\adapters.
+func (m *Manager) managedAdapterDir(spec AdapterSpec) string {
+	return filepath.Join(m.adaptersDir, "managed", spec.ID, spec.PinnedVersion)
+}
+
+// InstallAdapter prepares a pinned connector for an installed CLI in Kabin's local directory.
 func (m *Manager) InstallAdapter(ctx context.Context, id string, job *winproc.ProcessGroup) error {
 	spec, ok := m.FindSpec(id)
 	if !ok {
@@ -32,30 +38,47 @@ func (m *Manager) InstallAdapter(ctx context.Context, id string, job *winproc.Pr
 	if spec.AdapterPkg == "" || spec.PinnedVersion == "" {
 		return fmt.Errorf("cli %q does not use an external npm adapter", id)
 	}
-
-	if err := os.MkdirAll(m.adaptersDir, 0o755); err != nil {
-		return fmt.Errorf("create adapters dir: %w", err)
+	m.installMu.Lock()
+	defer m.installMu.Unlock()
+	if _, err := m.runner.LookPath(spec.Binary); err != nil {
+		return fmt.Errorf("%s is not installed", spec.Name)
 	}
-	manifest, err := os.OpenFile(filepath.Join(m.adaptersDir, "package.json"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err == nil {
-		_, writeErr := manifest.WriteString("{\"private\":true}\n")
-		closeErr := manifest.Close()
-		if writeErr != nil {
-			return writeErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-	} else if !os.IsExist(err) {
+	if _, _, status, _ := m.adapterCommand(spec); status == StatusReady {
+		return nil
+	}
+	node, err := m.nodeForAdapter(ctx)
+	if err != nil {
+		return err
+	}
+	npmEntry, err := m.npmEntry(node)
+	if err != nil {
+		return err
+	}
+
+	target := m.managedAdapterDir(spec)
+	parent := filepath.Dir(target)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(parent, "setup-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err := os.WriteFile(filepath.Join(stage, "package.json"), []byte(`{"private":true}`), 0o644); err != nil {
 		return err
 	}
 
 	pkgRef := fmt.Sprintf("%s@%s", spec.AdapterPkg, spec.PinnedVersion)
+	installCtx, cancel := context.WithTimeout(ctx, 75*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(installCtx, func() { _ = job.Close() })
+	defer stop()
 	sp, err := winproc.SpawnAttached(
-		ctx,
-		"npm",
-		[]string{"install", "--prefix", m.adaptersDir, "--save-exact", pkgRef},
-		m.adaptersDir,
+		nil,
+		node,
+		[]string{npmEntry, "install", "--no-audit", "--no-fund", "--ignore-scripts", "--engine-strict", "--fetch-retries=1", "--save-exact", pkgRef},
+		stage,
 		nil,
 		job,
 	)
@@ -70,7 +93,8 @@ func (m *Manager) InstallAdapter(ctx context.Context, id string, job *winproc.Pr
 		defer close(drained)
 		_, _ = io.Copy(io.Discard, sp.Stdout)
 	}()
-	errOut, _ := io.ReadAll(sp.Stderr)
+	errOut, _ := io.ReadAll(io.LimitReader(sp.Stderr, 4096))
+	_, _ = io.Copy(io.Discard, sp.Stderr)
 	<-drained
 
 	code, err := sp.Wait()
@@ -78,7 +102,44 @@ func (m *Manager) InstallAdapter(ctx context.Context, id string, job *winproc.Pr
 		return fmt.Errorf("wait npm install for %s: %w", pkgRef, err)
 	}
 	if code != 0 {
-		return fmt.Errorf("npm install %s failed (exit %d): %s", pkgRef, code, string(errOut))
+		if installCtx.Err() != nil {
+			return fmt.Errorf("setup timed out for %s: %w", spec.Name, installCtx.Err())
+		}
+		return fmt.Errorf("npm install %s failed (exit %d): %s", pkgRef, code, strings.TrimSpace(string(errOut)))
 	}
+	if _, err := adapterEntry(stage, spec); err != nil {
+		return err
+	}
+	if _, err := adapterEntry(target, spec); err == nil {
+		return nil
+	}
+	backup := filepath.Join(parent, filepath.Base(stage)+"-previous")
+	if _, err := os.Stat(target); err == nil {
+		if err := os.Rename(target, backup); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(stage, target); err != nil {
+		_ = os.Rename(backup, target)
+		if _, exists := adapterEntry(target, spec); exists == nil {
+			return nil
+		}
+		return err
+	}
+	_ = os.RemoveAll(backup)
 	return nil
+}
+
+func (m *Manager) npmEntry(node string) (string, error) {
+	dirs := []string{filepath.Dir(node)}
+	if npm, err := m.runner.LookPath("npm"); err == nil {
+		dirs = append(dirs, filepath.Dir(npm))
+	}
+	for _, dir := range dirs {
+		entry := filepath.Join(dir, "node_modules", "npm", "bin", "npm-cli.js")
+		if info, err := os.Stat(entry); err == nil && info.Mode().IsRegular() {
+			return entry, nil
+		}
+	}
+	return "", fmt.Errorf("npm is required; install Node.js with npm")
 }

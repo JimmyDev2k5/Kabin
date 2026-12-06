@@ -9,10 +9,12 @@ interface PermissionBannerProps {
 
 export const PermissionBanner: React.FC<PermissionBannerProps> = ({ onRespond }) => {
   const t = useText();
-  const pending = useKabinStore((s) => s.pendingPermissions);
+  const requests = useKabinStore((s) => s.pendingPermissions);
+  const activeRunId = useKabinStore((s) => s.activeRunId);
   const setSelectedAgentId = useKabinStore((s) => s.setSelectedAgentId);
   const setActiveTab = useKabinStore((s) => s.setActiveTab);
 
+  const pending = requests.filter((request) => request.runId === activeRunId);
   if (pending.length === 0) {
     return null;
   }

@@ -1,5 +1,5 @@
 import {
-  Activity, ArrowRight, ArrowUp, Bot, Box, Bug, Check, ChevronDown, CodeXml, FileDiff,
+  Activity, ArrowDown, ArrowRight, ArrowUp, Bot, Box, Bug, Check, ChevronDown, CodeXml, Copy, FileDiff,
   FlaskConical, Folder, GitFork, Languages, MessageSquare, PanelLeft, Pause, Play, Plus,
   RefreshCw, ShieldCheck, SlidersHorizontal, Square, SquareTerminal, X,
   type LucideProps,
@@ -7,6 +7,7 @@ import {
 
 const icons = {
   activity: Activity,
+  arrowDown: ArrowDown,
   arrowRight: ArrowRight,
   arrowUp: ArrowUp,
   audit: FileDiff,
@@ -17,6 +18,7 @@ const icons = {
   chevron: ChevronDown,
   close: X,
   code: CodeXml,
+  copy: Copy,
   cube: Box,
   flask: FlaskConical,
   folder: Folder,

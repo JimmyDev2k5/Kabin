@@ -9,14 +9,12 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 )
 
 // Client speaks newline-delimited JSON-RPC 2.0 over stdio to an ACP agent.
 type Client struct {
-	runID   string
 	agentID string
 
 	stdin   io.WriteCloser
@@ -25,11 +23,18 @@ type Client struct {
 	nextID  atomic.Int64
 	pending sync.Map // string(id) -> chan RPCMessage
 
+	turnMu sync.RWMutex
+	turn   clientTurn
+
+	done chan struct{}
+}
+
+type clientTurn struct {
+	ctx      context.Context
+	runID    string
 	broker   *PermissionBroker
 	onUpdate func(SessionUpdateParams)
 	onDiag   func(string)
-
-	done chan struct{}
 }
 
 // NewClient constructs an ACP client and starts its background stdout read loop.
@@ -43,16 +48,26 @@ func NewClient(
 	onDiag func(string),
 ) *Client {
 	c := &Client{
-		runID:    runID,
-		agentID:  agentID,
-		stdin:    stdin,
-		broker:   broker,
-		onUpdate: onUpdate,
-		onDiag:   onDiag,
-		done:     make(chan struct{}),
+		agentID: agentID,
+		stdin:   stdin,
+		turn:    clientTurn{ctx, runID, broker, onUpdate, onDiag},
+		done:    make(chan struct{}),
 	}
-	go c.readLoop(ctx, stdout)
+	go c.readLoop(stdout)
 	return c
+}
+
+// BindTurn routes messages and permission requests from this persistent session to its current run.
+func (c *Client) BindTurn(ctx context.Context, runID string, broker *PermissionBroker, update func(SessionUpdateParams), diag func(string)) {
+	c.turnMu.Lock()
+	c.turn = clientTurn{ctx, runID, broker, update, diag}
+	c.turnMu.Unlock()
+}
+
+func (c *Client) currentTurn() clientTurn {
+	c.turnMu.RLock()
+	defer c.turnMu.RUnlock()
+	return c.turn
 }
 
 // Done returns a channel closed when the stdout read loop exits.
@@ -60,25 +75,26 @@ func (c *Client) Done() <-chan struct{} {
 	return c.done
 }
 
-func (c *Client) readLoop(ctx context.Context, stdout io.Reader) {
+func (c *Client) readLoop(stdout io.Reader) {
 	defer close(c.done)
 	reader := bufio.NewReaderSize(stdout, 64*1024)
 
 	for {
 		lineBytes, err := reader.ReadBytes('\n')
 		if len(lineBytes) > 0 {
-			c.handleLine(ctx, lineBytes)
+			c.handleLine(lineBytes)
 		}
 		if err != nil {
-			if !errors.Is(err, io.EOF) && c.onDiag != nil {
-				c.onDiag(fmt.Sprintf("stdout read error: %v", err))
+			if diag := c.currentTurn().onDiag; !errors.Is(err, io.EOF) && diag != nil {
+				diag(fmt.Sprintf("stdout read error: %v", err))
 			}
 			return
 		}
 	}
 }
 
-func (c *Client) handleLine(ctx context.Context, raw []byte) {
+func (c *Client) handleLine(raw []byte) {
+	turn := c.currentTurn()
 	trimmed := bytes.TrimSpace(raw)
 	// Strip UTF-8 BOM if emitted by Windows CLIs.
 	trimmed = bytes.TrimPrefix(trimmed, []byte{0xEF, 0xBB, 0xBF})
@@ -86,16 +102,16 @@ func (c *Client) handleLine(ctx context.Context, raw []byte) {
 		return
 	}
 	if trimmed[0] != '{' {
-		if c.onDiag != nil {
-			c.onDiag(string(trimmed))
+		if turn.onDiag != nil {
+			turn.onDiag(string(trimmed))
 		}
 		return
 	}
 
 	var msg RPCMessage
 	if err := json.Unmarshal(trimmed, &msg); err != nil {
-		if c.onDiag != nil {
-			c.onDiag(fmt.Sprintf("invalid json-rpc line: %s", string(trimmed)))
+		if turn.onDiag != nil {
+			turn.onDiag(fmt.Sprintf("invalid json-rpc line: %s", string(trimmed)))
 		}
 		return
 	}
@@ -113,40 +129,37 @@ func (c *Client) handleLine(ctx context.Context, raw []byte) {
 	// Inbound notification or server-initiated request.
 	switch msg.Method {
 	case "session/update":
-		if c.onUpdate != nil {
+		if turn.onUpdate != nil && turn.ctx.Err() == nil {
 			var params SessionUpdateParams
 			if err := json.Unmarshal(msg.Params, &params); err == nil {
-				c.onUpdate(params)
+				turn.onUpdate(params)
 			}
 		}
 	case "session/request_permission":
 		// Decouple permission wait from readLoop so stdout reading never stalls.
-		go c.handlePermissionRequest(ctx, msg)
+		go c.handlePermissionRequest(turn, msg)
 	default:
-		if c.onDiag != nil && msg.Method != "" {
-			c.onDiag(fmt.Sprintf("unhandled method %s", msg.Method))
+		if turn.onDiag != nil && msg.Method != "" {
+			turn.onDiag(fmt.Sprintf("unhandled method %s", msg.Method))
 		}
 	}
 }
 
-func (c *Client) handlePermissionRequest(ctx context.Context, msg RPCMessage) {
+func (c *Client) handlePermissionRequest(turn clientTurn, msg RPCMessage) {
 	var params PermissionRequestParams
 	if err := json.Unmarshal(msg.Params, &params); err != nil {
 		_ = c.sendErrorResponse(msg.ID, -32602, "invalid permission params")
 		return
 	}
 
-	reqID := fmt.Sprintf("%s-%s-%d", c.runID, c.agentID, c.nextID.Add(1))
-	if msg.ID != nil {
-		reqID = strings.Trim(string(*msg.ID), `"`)
-	}
+	reqID := fmt.Sprintf("%s-%s-%d", turn.runID, c.agentID, c.nextID.Add(1))
 
 	decision := DecisionDeny
-	if c.broker != nil {
+	if turn.broker != nil {
 		var err error
-		decision, err = c.broker.EvaluateOrRequest(ctx, PendingPermission{
+		decision, err = turn.broker.EvaluateOrRequest(turn.ctx, PendingPermission{
 			ID:         reqID,
-			RunID:      c.runID,
+			RunID:      turn.runID,
 			AgentID:    c.agentID,
 			SessionID:  params.SessionID,
 			ToolClass:  params.ToolClass,
@@ -198,7 +211,7 @@ func (c *Client) Call(ctx context.Context, method string, params any, resultOut 
 	select {
 	case resp := <-respCh:
 		if resp.Error != nil {
-			return fmt.Errorf("rpc error %d: %s", resp.Error.Code, resp.Error.Message)
+			return resp.Error
 		}
 		if resultOut != nil && len(resp.Result) > 0 {
 			if err := json.Unmarshal(resp.Result, resultOut); err != nil {
@@ -224,7 +237,7 @@ func (c *Client) Initialize(ctx context.Context) error {
 // NewSession starts a new ACP session in cwd and returns its session ID.
 func (c *Client) NewSession(ctx context.Context, cwd string) (string, error) {
 	var res SessionNewResult
-	if err := c.Call(ctx, "session/new", SessionNewParams{Cwd: cwd}, &res); err != nil {
+	if err := c.Call(ctx, "session/new", SessionNewParams{Cwd: cwd, MCPServers: []any{}}, &res); err != nil {
 		return "", err
 	}
 	return res.SessionID, nil
@@ -232,10 +245,17 @@ func (c *Client) NewSession(ctx context.Context, cwd string) (string, error) {
 
 // Prompt sends a prompt turn to sessionID.
 func (c *Client) Prompt(ctx context.Context, sessionID, text string) error {
-	return c.Call(ctx, "session/prompt", SessionPromptParams{
+	var result struct {
+		StopReason string `json:"stopReason"`
+	}
+	err := c.Call(ctx, "session/prompt", SessionPromptParams{
 		SessionID: sessionID,
 		Prompt:    []ContentBlock{{Type: "text", Text: text}},
-	}, nil)
+	}, &result)
+	if err == nil && result.StopReason != "" && result.StopReason != "end_turn" {
+		return fmt.Errorf("agent stopped: %s", result.StopReason)
+	}
+	return err
 }
 
 // Cancel sends a session/cancel notification.

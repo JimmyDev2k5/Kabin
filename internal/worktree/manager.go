@@ -55,6 +55,34 @@ func (m *Manager) Root() string {
 	return m.wtRoot
 }
 
+// VerifyConversationWorktree checks an existing binding before Kabin starts a process in it.
+func (m *Manager) VerifyConversationWorktree(ctx context.Context, repoDir, baseRef, path, branch string) error {
+	root, rootErr := filepath.EvalSymlinks(m.wtRoot)
+	resolved, pathErr := filepath.EvalSymlinks(path)
+	if rootErr != nil || pathErr != nil {
+		return fmt.Errorf("saved worktree is missing")
+	}
+	if rel, err := filepath.Rel(root, resolved); err != nil || !filepath.IsLocal(rel) || filepath.Dir(rel) != "." || rel == "." {
+		return fmt.Errorf("saved worktree is outside the Kabin workspace")
+	}
+	repoGit, err := runGit(ctx, repoDir, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return fmt.Errorf("project repository is unavailable")
+	}
+	workerGit, err := runGit(ctx, resolved, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil || filepath.Clean(strings.TrimSpace(repoGit)) != filepath.Clean(strings.TrimSpace(workerGit)) {
+		return fmt.Errorf("saved worktree belongs to a different repository")
+	}
+	actual, err := runGit(ctx, resolved, nil, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || strings.TrimSpace(actual) != "refs/heads/"+branch {
+		return fmt.Errorf("saved worktree branch has changed")
+	}
+	if _, err := runGit(ctx, resolved, nil, "merge-base", "--is-ancestor", baseRef, "HEAD"); err != nil {
+		return fmt.Errorf("saved worktree no longer matches its base snapshot")
+	}
+	return nil
+}
+
 // CreateSnapshotRef captures tracked and untracked (non-ignored) working-tree
 // changes using a temporary GIT_INDEX_FILE without altering the user's index,
 // and pins the commit at refs/kabin/base/<runID>.

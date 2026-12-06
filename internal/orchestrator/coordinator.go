@@ -69,11 +69,11 @@ func (d *defaultWorkerRunner) RunWorker(
 	worktreePath string,
 	cb WorkerCallbacks,
 ) error {
-	command, args, err := d.drivers.LaunchCommand(spec.CLIID)
+	command, err := d.drivers.LaunchCommand(spec.CLIID)
 	if err != nil {
 		return err
 	}
-	sp, err := winproc.SpawnAttached(ctx, command, args, worktreePath, nil, d.job)
+	sp, err := winproc.SpawnAttached(ctx, command.Program, command.Args, worktreePath, command.Env, d.job)
 	if err != nil {
 		return err
 	}
@@ -122,31 +122,39 @@ func (d *defaultWorkerRunner) RunWorker(
 }
 
 type activeRun struct {
-	id        string
-	repoDir   string
-	baseRef   string
-	status    RunStatus
-	cancel    context.CancelFunc
-	job       *winproc.ProcessGroup
-	agents    map[string]TelemetryAgentState
-	worktrees map[string]string
-	brokers   map[string]*acp.PermissionBroker
-	diffs     map[string][]worktree.FileDiff
-	overlaps  []string
-	mu        sync.Mutex
+	id             string
+	conversationID string
+	repoDir        string
+	baseRef        string
+	status         RunStatus
+	cancel         context.CancelFunc
+	job            *winproc.ProcessGroup
+	agents         map[string]TelemetryAgentState
+	worktrees      map[string]string
+	brokers        map[string]*acp.PermissionBroker
+	diffs          map[string][]worktree.FileDiff
+	overlaps       []string
+	mu             sync.Mutex
 }
 
 // Coordinator manages parallel Fan-Out runs, worktree isolation, and overlap checks.
 type Coordinator struct {
-	store    *store.SQLiteStore
-	wtMgr    *worktree.Manager
-	drivers  *drivers.Manager
-	batcher  *Batcher
-	runner   WorkerRunner
-	mu       sync.Mutex
-	runs     map[string]*activeRun
-	convs    map[string]*activeConversation
-	permMeta map[string]acp.PendingPermission
+	store          *store.SQLiteStore
+	wtMgr          *worktree.Manager
+	drivers        *drivers.Manager
+	batcher        *Batcher
+	runner         WorkerRunner
+	mu             sync.Mutex
+	conversationMu sync.Mutex
+	runs           map[string]*activeRun
+	convs          map[string]*activeConversation
+	permMeta       map[string]acp.PendingPermission
+}
+
+func (c *Coordinator) OwnsRun(runID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.runs[runID] != nil
 }
 
 // NewCoordinator constructs a RunCoordinator. If runner is nil, the default ACP runner is used.
@@ -181,6 +189,17 @@ func (c *Coordinator) Close() {
 	for _, id := range ids {
 		_ = c.CancelRun(id)
 	}
+	c.mu.Lock()
+	for _, conversation := range c.convs {
+		conversation.mu.Lock()
+		for id, session := range conversation.liveACP {
+			session.cancelSess()
+			_ = session.job.Close()
+			delete(conversation.liveACP, id)
+		}
+		conversation.mu.Unlock()
+	}
+	c.mu.Unlock()
 	c.batcher.Close()
 }
 
@@ -319,18 +338,7 @@ func (c *Coordinator) executeWorkers(ctx context.Context, ar *activeRun, spec Ru
 					c.emitRunTelemetry(ar)
 				},
 				OnStream: func(kind, payloadJSON string) {
-					_, _ = c.store.AppendAuditEvent(context.Background(), store.AuditEvent{
-						RunID:       ar.id,
-						AgentID:     worker.AgentID,
-						Kind:        kind,
-						PayloadJSON: payloadJSON,
-					})
-					c.batcher.EmitStream(StreamDelta{
-						RunID:       ar.id,
-						AgentID:     worker.AgentID,
-						Kind:        kind,
-						PayloadJSON: payloadJSON,
-					})
+					c.recordStream(ar.id, worker.AgentID, kind, payloadJSON)
 				},
 			}
 
@@ -388,16 +396,26 @@ func (c *Coordinator) executeWorkers(ctx context.Context, ar *activeRun, spec Ru
 	c.emitRunTelemetry(ar)
 }
 
+func (c *Coordinator) recordStream(runID, agentID, kind, payload string) {
+	id, _ := c.store.AppendAuditEvent(context.Background(), store.AuditEvent{
+		RunID: runID, AgentID: agentID, Kind: kind, PayloadJSON: payload,
+	})
+	c.batcher.EmitStream(StreamDelta{
+		RunID: runID, AgentID: agentID, Kind: kind, AuditID: id, PayloadJSON: store.RedactSecrets(payload),
+	})
+}
+
 func (c *Coordinator) emitRunTelemetry(ar *activeRun) {
 	ar.mu.Lock()
 	snap := TelemetrySnapshot{
 		RunID:            ar.id,
+		ConversationID:   ar.conversationID,
 		RunStatus:        string(ar.status),
 		Agents:           ar.agents,
 		OverlappingFiles: ar.overlaps,
 	}
-	ar.mu.Unlock()
 	c.batcher.MarkDirty(snap)
+	ar.mu.Unlock()
 }
 
 // RespondPermission routes a user's permission decision to the waiting agent broker.

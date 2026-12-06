@@ -58,13 +58,11 @@ func (a *App) startup(ctx context.Context) {
 	}
 	if wt, err := worktree.NewManager(""); err == nil {
 		a.wtMgr = wt
-		keep := map[string]bool{}
 		if a.store != nil {
-			if activePaths, listErr := a.store.ListActiveWorktreePaths(ctx); listErr == nil {
-				keep = activePaths
+			if keep, listErr := a.store.ListActiveWorktreePaths(ctx); listErr == nil {
+				_ = wt.PruneOrphans(ctx, "", keep)
 			}
 		}
-		_ = wt.PruneOrphans(ctx, "", keep)
 	}
 	if a.store != nil && a.wtMgr != nil && a.drivers != nil {
 		a.coord = orchestrator.NewCoordinator(a.store, a.wtMgr, a.drivers, a.emitter, nil)
@@ -99,6 +97,25 @@ func (a *App) InstallAdapter(id string) error {
 	}
 	defer job.Close()
 	return a.drivers.InstallAdapter(a.ctx, id, job)
+}
+
+// UpdateAgent updates an installed CLI with its provider's updater.
+func (a *App) UpdateAgent(id string) error {
+	if a.drivers == nil {
+		return fmt.Errorf("drivers manager not initialized")
+	}
+	update := func() error {
+		job, err := winproc.NewProcessGroup()
+		if err != nil {
+			return err
+		}
+		defer job.Close()
+		return a.drivers.UpdateCLI(a.ctx, id, job)
+	}
+	if a.coord != nil {
+		return a.coord.UpdateAgent(id, update)
+	}
+	return update()
 }
 
 // StartRun launches a Fan-Out parallel run across isolated worktrees.
@@ -202,9 +219,24 @@ func (a *App) ListConversations(projectID string) ([]store.ConversationRecord, e
 	}
 	for i := range conversations {
 		conv := &conversations[i]
-		conv.CanContinue = conv.Status == "active" && a.coord != nil && a.coord.CanContinueConversation(conv.ID)
+		conv.CanContinue = conv.Status == "active" && a.coord != nil
 	}
 	return conversations, nil
+}
+
+// GetChatHistory returns locally saved user prompts and agent replies.
+func (a *App) GetChatHistory(conversationID string, before int64) (store.ChatPage, error) {
+	if a.store == nil {
+		return store.ChatPage{}, fmt.Errorf("store not initialized")
+	}
+	page, err := a.store.ChatHistory(a.ctx, conversationID, before, 24)
+	for i := range page.Turns {
+		turn := &page.Turns[i]
+		if turn.Status == string(orchestrator.RunWaitingWorkers) && (a.coord == nil || !a.coord.OwnsRun(turn.RunID)) {
+			turn.Status = "Interrupted"
+		}
+	}
+	return page, err
 }
 
 // SendPrompt starts a conversation or sends a follow-up prompt into an active one.

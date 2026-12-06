@@ -27,6 +27,7 @@ describe('useKabinStore', () => {
       overlappingFiles: [],
       streamsByAgent: {},
       lastSeq: 0,
+      snapshots: [],
       pendingPermissions: [],
       clis: [],
       agentScan: 'scanning',
@@ -58,6 +59,7 @@ describe('useKabinStore', () => {
 
   it('deduplicates stream deltas by monotonic seq and manages permission queue', () => {
     const store = useKabinStore.getState();
+    store.setActiveTurn('conversation-1', 'run-1');
     store.appendStreamDelta({
       runId: 'run-1',
       agentId: 'a1',
@@ -90,7 +92,8 @@ describe('useKabinStore', () => {
 
   it('keeps completed telemetry when the send acknowledgement arrives late', () => {
     const store = useKabinStore.getState();
-    store.applyTelemetry({ runId: 'run-1', runStatus: 'ReadyForApply', agents: {} });
+    store.applyTelemetry({ runId: 'run-1', conversationId: 'conversation-1', runStatus: 'ReadyForApply', agents: {} });
+    expect(useKabinStore.getState().activeRunId).toBeNull();
 
     store.setActiveTurn('conversation-1', 'run-1');
 
@@ -145,6 +148,9 @@ describe('useKabinStore', () => {
     store.setCLIs([agent('gemini', 'Ready'), agent('codex', 'NotInstalled')]);
     store.setConversations([{ ...conversation, canContinue: true }]);
     store.selectConversation(conversation);
+    expect(useKabinStore.getState().activeTab).toBe('chat');
+    expect(composerAgentIssue(useKabinStore.getState())).toBe('selectedAgentUnavailable');
+    store.setCLIs([agent('gemini', 'Ready'), agent('codex', 'Ready')]);
     expect(composerAgentIssue(useKabinStore.getState())).toBe(null);
     store.setConversations([{ ...conversation, canContinue: false }]);
     expect(composerAgentIssue(useKabinStore.getState())).toBe('historicalConversation');

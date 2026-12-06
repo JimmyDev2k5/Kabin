@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { availabilityText, useText } from '../i18n';
 import { composerAgentIssue, maxFanOutAgents, useKabinStore } from '../stores/useKabinStore';
-import type { AvailabilityStatus } from '../types/kabin';
+import type { AvailabilityStatus, ChatTurn } from '../types/kabin';
 import { Icon } from './Icon';
 
 interface PromptComposerProps {
@@ -16,6 +16,11 @@ interface PromptComposerProps {
   onStartFresh: () => void;
   pickingProject: boolean;
   projectError: string | null;
+  historyLoading: boolean;
+  connectingAgents: boolean;
+  updatingAgent: boolean;
+  retryTurn?: ChatTurn;
+  onRefreshAgents: () => Promise<void>;
 }
 
 const runningStatuses = ['Snapshotting', 'FanOut', 'WaitingWorkers', 'OverlapCheck'];
@@ -24,11 +29,13 @@ type Action = 'send' | 'stop' | 'apply';
 export function PromptComposer({
   draft, setDraft, inputRef, onSend, onCancel, onApply, onSelectProject,
   onManageAgents, onStartFresh, pickingProject, projectError,
+  historyLoading, connectingAgents, updatingAgent, retryTurn, onRefreshAgents,
 }: PromptComposerProps) {
   const t = useText();
   const [pending, setPending] = useState<Action | null>(null);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState(false);
   const [panel, setPanel] = useState<'agent' | 'advanced' | null>(null);
   const controls = useRef<HTMLDivElement>(null);
   const agentTrigger = useRef<HTMLButtonElement>(null);
@@ -41,7 +48,8 @@ export function PromptComposer({
   const preset = useKabinStore((s) => s.composerPreset);
   const clis = useKabinStore((s) => s.clis);
   const scan = useKabinStore((s) => s.agentScan);
-  const agentIssue = useKabinStore(composerAgentIssue);
+  const retryCLIs = retryTurn?.replies.filter((reply) => reply.status !== 'Done').map((reply) => reply.cliId);
+  const agentIssue = useKabinStore((state) => composerAgentIssue(state, retryCLIs));
   const setMode = useKabinStore((s) => s.setComposerMode);
   const toggleCli = useKabinStore((s) => s.toggleComposerCli);
   const setPreset = useKabinStore((s) => s.setComposerPreset);
@@ -49,7 +57,7 @@ export function PromptComposer({
   const isRunning = runningStatuses.includes(runStatus);
   const locked = Boolean(activeConversationId);
   const isFanOut = mode === 'fanout';
-  const canSend = Boolean(project && draft.trim() && !pending && !isRunning && !agentIssue);
+  const canSend = Boolean(project && draft.trim() && !pending && !isRunning && !agentIssue && !historyLoading && !updatingAgent);
   const canStartFresh = agentIssue === 'historicalConversation' || agentIssue === 'savedAgentInvalid';
   const canManageAgents = agentIssue === 'noReadyAgents' || agentIssue === 'selectedAgentUnavailable' || agentIssue === 'scanFailed';
   const selected = cliIds.map((id) => clis.find((cli) => cli.id === id) ?? {
@@ -89,11 +97,13 @@ export function PromptComposer({
     pendingRef.current = true;
     setPending(action);
     setError(null);
+    setSendError(false);
     setPanel(null);
     try {
       await invoke();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      setSendError(action === 'send');
     } finally {
       pendingRef.current = false;
       setPending(null);
@@ -105,8 +115,12 @@ export function PromptComposer({
     if (canSend) void runAction('send', () => onSend(draft.trim()));
   };
 
-  const issue = !isRunning && (agentIssue || (draft.trim() && !project ? 'repositoryRequired' : null));
+  const issue = !isRunning && (updatingAgent ? 'agentUpdating' : agentIssue || (draft.trim() && !project ? 'repositoryRequired' : null));
   const displayedError = error ?? projectError;
+  const hasRetry = Boolean((retryTurn || sendError || activeConversationId && canManageAgents) &&
+    draft.trim() && project && !isRunning && !canStartFresh);
+  const retryAfterDispatch = retryTurn?.status !== 'Failed' || retryTurn.replies.some((reply) =>
+    reply.status === 'Done' || reply.errorStage === 'session/prompt');
 
   return (
     <div className="composer-dock">
@@ -127,10 +141,11 @@ export function PromptComposer({
           ref={inputRef}
           rows={2}
           value={draft}
-          readOnly={pending === 'send'}
+          readOnly={pending === 'send' || isRunning}
           onChange={(event) => {
             setDraft(event.target.value);
             setError(null);
+            setSendError(false);
           }}
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -142,9 +157,18 @@ export function PromptComposer({
         />
 
         {displayedError && <p className="composer-error" role="alert">{displayedError}</p>}
+        {hasRetry && (
+          <div className="composer-availability">
+            <span role="status">{t(retryTurn && retryAfterDispatch ? 'retryAfterDispatch' : 'draftReadyToRetry')}</span>
+            <button type="button" disabled={Boolean(pending) || updatingAgent} onClick={() => void runAction('send', async () => {
+              if (composerAgentIssue(useKabinStore.getState(), retryCLIs)) await onRefreshAgents();
+              if (!composerAgentIssue(useKabinStore.getState(), retryCLIs)) await onSend(draft.trim());
+            })}>{t('retry')}</button>
+          </div>
+        )}
         {issue && (
           <div className="composer-availability">
-            <span id="composer-availability" role="status">{t(issue)}</span>
+            <span id="composer-availability" role="status">{t(issue === 'noReadyAgents' && connectingAgents ? 'connectingAgents' : issue)}</span>
             {canManageAgents && <button type="button" onClick={onManageAgents}>{t('manageAgents')}</button>}
             {canStartFresh && <button type="button" onClick={() => { setError(null); onStartFresh(); }}>{t('newConversation')}</button>}
           </div>

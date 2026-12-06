@@ -1,6 +1,9 @@
 package acp
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // PermissionDecision represents the user's or policy's choice for an ACP permission prompt.
 type PermissionDecision string
@@ -24,6 +27,10 @@ type RPCError struct {
 	Code    int             `json:"code"`
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+func (e *RPCError) Error() string {
+	return fmt.Sprintf("rpc error %d: %s", e.Code, e.Message)
 }
 
 // RPCMessage represents a JSON-RPC 2.0 request, notification, or response.
@@ -52,7 +59,7 @@ type InitializeParams struct {
 // SessionNewParams creates a new ACP session inside a working directory.
 type SessionNewParams struct {
 	Cwd        string `json:"cwd"`
-	MCPServers []any  `json:"mcpServers,omitempty"`
+	MCPServers []any  `json:"mcpServers"`
 }
 
 // SessionNewResult is returned by session/new.

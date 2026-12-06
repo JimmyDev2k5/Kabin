@@ -26,6 +26,7 @@ const maxIdleLiveSessions = 4
 // SendPromptReq starts a new conversation or sends a follow-up prompt in an existing one.
 type SendPromptReq struct {
 	ConversationID   string               `json:"conversationId,omitempty"`
+	RetryRunID       string               `json:"retryRunId,omitempty"`
 	ProjectID        string               `json:"projectId"`
 	RepoDir          string               `json:"repoDir"`
 	Mode             ConversationMode     `json:"mode"`
@@ -75,21 +76,68 @@ func (c *Coordinator) CanContinueConversation(id string) bool {
 	return c.convs[id] != nil
 }
 
+// UpdateAgent lets the updater replace the CLI after any Kabin-owned idle sessions close.
+func (c *Coordinator) UpdateAgent(cliID string, update func() error) error {
+	c.conversationMu.Lock()
+	defer c.conversationMu.Unlock()
+	c.mu.Lock()
+	for _, run := range c.runs {
+		run.mu.Lock()
+		running := run.status == RunSnapshotting || run.status == RunFanOut || run.status == RunWaitingWorkers
+		usesCLI := false
+		for _, agent := range run.agents {
+			usesCLI = usesCLI || agent.CLIID == cliID
+		}
+		run.mu.Unlock()
+		if running && usesCLI {
+			c.mu.Unlock()
+			return fmt.Errorf("stop the current %s turn before updating", cliID)
+		}
+	}
+	for _, conv := range c.convs {
+		conv.mu.Lock()
+		if conv.turnCancel == nil {
+			for id, session := range conv.liveACP {
+				if session.cliID == cliID {
+					session.cancelSess()
+					_ = session.job.Close()
+					_, _ = session.sp.Wait()
+					delete(conv.liveACP, id)
+				}
+			}
+		}
+		conv.mu.Unlock()
+	}
+	c.mu.Unlock()
+	return update()
+}
+
 // SendPrompt creates a conversation on the first turn (or reuses the existing
 // conversation's worktree & persistent ACP session on follow-up turns).
 func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPromptResult, error) {
 	if req.Prompt == "" {
 		return SendPromptResult{}, fmt.Errorf("prompt cannot be empty")
 	}
+	if req.RetryRunID != "" && req.ConversationID == "" {
+		return SendPromptResult{}, fmt.Errorf("a retry requires its original conversation")
+	}
 
-	c.mu.Lock()
-	conv := c.convs[req.ConversationID]
-	c.mu.Unlock()
+	c.conversationMu.Lock()
+	defer c.conversationMu.Unlock()
+	var conv *activeConversation
+	var create *store.ConversationRecord
+	if req.ConversationID != "" {
+		var err error
+		conv, err = c.restoreConversation(ctx, req.ConversationID)
+		if err != nil {
+			return SendPromptResult{}, err
+		}
+		if req.ProjectID != "" && req.ProjectID != conv.projectID {
+			return SendPromptResult{}, fmt.Errorf("conversation belongs to a different project")
+		}
+	}
 
 	if conv == nil {
-		if req.ConversationID != "" {
-			return SendPromptResult{}, fmt.Errorf("conversation %q is no longer open; start a new conversation", req.ConversationID)
-		}
 		if req.RepoDir == "" || len(req.CLIIDs) == 0 {
 			return SendPromptResult{}, fmt.Errorf("repoDir and at least one CLI are required for a new conversation")
 		}
@@ -116,7 +164,7 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 			}
 			seen[id] = true
 			if c.runner == nil {
-				if _, _, err := c.drivers.LaunchCommand(id); err != nil {
+				if _, err := c.drivers.LaunchCommand(id); err != nil {
 					return SendPromptResult{}, fmt.Errorf("cannot launch %s: %w", id, err)
 				}
 			}
@@ -136,7 +184,7 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 		if chars := []rune(title); len(chars) > 60 {
 			title = string(chars[:60]) + "..."
 		}
-		if err := c.store.CreateConversation(ctx, store.ConversationRecord{
+		create = &store.ConversationRecord{
 			ID:               convID,
 			ProjectID:        req.ProjectID,
 			Title:            title,
@@ -144,8 +192,6 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 			CLIIDsJSON:       string(cliJSON),
 			CapabilityPreset: string(req.CapabilityPreset),
 			Status:           "active",
-		}); err != nil {
-			return SendPromptResult{}, err
 		}
 
 		conv = &activeConversation{
@@ -166,15 +212,39 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 			branch := fmt.Sprintf("kabin/%s/%s", convID, agentID)
 			wtPath, err := c.wtMgr.ProvisionWorktree(ctx, req.RepoDir, baseRef, shortID, branch)
 			if err != nil {
-				_ = c.CloseConversation(ctx, convID)
+				for _, existing := range conv.worktrees {
+					_ = c.wtMgr.RemoveWorktree(ctx, conv.repoDir, existing)
+				}
 				return SendPromptResult{}, err
 			}
 			conv.worktrees[agentID] = wtPath
 		}
 
-		c.mu.Lock()
-		c.convs[convID] = conv
-		c.mu.Unlock()
+	}
+
+	var retryAgents map[string]bool
+	if req.RetryRunID != "" {
+		page, err := c.store.ChatHistory(ctx, conv.id, 0, 1)
+		if err != nil {
+			return SendPromptResult{}, err
+		}
+		if len(page.Turns) == 0 || page.Turns[0].RunID != req.RetryRunID || page.Turns[0].Prompt != store.RedactSecrets(req.Prompt) {
+			return SendPromptResult{}, fmt.Errorf("this attempt can no longer be retried")
+		}
+		turn := page.Turns[0]
+		if turn.Status != string(RunFailed) && turn.Status != string(RunCancelled) &&
+			(turn.Status != string(RunWaitingWorkers) || c.OwnsRun(turn.RunID)) {
+			return SendPromptResult{}, fmt.Errorf("this attempt is still running or has already completed")
+		}
+		retryAgents = make(map[string]bool)
+		for _, reply := range turn.Replies {
+			if reply.Status != "Done" {
+				retryAgents[reply.AgentID] = true
+			}
+		}
+		if len(retryAgents) == 0 {
+			return SendPromptResult{}, fmt.Errorf("all agents completed this prompt")
+		}
 	}
 
 	// Each prompt creates a new turn (run_id) linked to the persistent conversation.
@@ -183,42 +253,47 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 
 	conv.mu.Lock()
 	if conv.turnCancel != nil {
-		conv.turnCancel()
+		conv.mu.Unlock()
+		turnCancel()
+		return SendPromptResult{}, fmt.Errorf("this conversation already has a running turn")
 	}
 	conv.turnCancel = turnCancel
 	conv.mu.Unlock()
 
-	if err := c.store.CreateRun(ctx, store.RunRecord{
+	run := store.RunRecord{
 		ID:             runID,
 		ConversationID: conv.id,
 		RepoDir:        conv.repoDir,
 		BaseRef:        conv.baseRef,
 		Status:         string(RunWaitingWorkers),
-	}); err != nil {
-		turnCancel()
-		return SendPromptResult{}, err
 	}
 
 	ar := &activeRun{
-		id:        runID,
-		repoDir:   conv.repoDir,
-		baseRef:   conv.baseRef,
-		status:    RunWaitingWorkers,
-		cancel:    turnCancel,
-		agents:    make(map[string]TelemetryAgentState, len(conv.cliIDs)),
-		worktrees: conv.worktrees,
-		brokers:   make(map[string]*acp.PermissionBroker, len(conv.cliIDs)),
-		diffs:     make(map[string][]worktree.FileDiff, len(conv.cliIDs)),
+		id:             runID,
+		conversationID: conv.id,
+		repoDir:        conv.repoDir,
+		baseRef:        conv.baseRef,
+		status:         RunWaitingWorkers,
+		cancel:         turnCancel,
+		agents:         make(map[string]TelemetryAgentState, len(conv.cliIDs)),
+		worktrees:      make(map[string]string, len(conv.worktrees)),
+		brokers:        make(map[string]*acp.PermissionBroker, len(conv.cliIDs)),
+		diffs:          make(map[string][]worktree.FileDiff, len(conv.cliIDs)),
 	}
+	bindings := make([]store.AgentSessionRecord, 0, len(conv.cliIDs))
 	for idx, cliID := range conv.cliIDs {
 		agentID := fmt.Sprintf("%s-%d", cliID, idx+1)
+		if retryAgents != nil && !retryAgents[agentID] {
+			continue
+		}
 		wtPath := conv.worktrees[agentID]
+		ar.worktrees[agentID] = wtPath
 		ar.agents[agentID] = TelemetryAgentState{
 			AgentID: agentID,
 			CLIID:   cliID,
 			Status:  "Thinking",
 		}
-		_ = c.store.CreateAgentSession(ctx, store.AgentSessionRecord{
+		bindings = append(bindings, store.AgentSessionRecord{
 			ID:           fmt.Sprintf("%s-%s", runID, agentID),
 			RunID:        runID,
 			CLIID:        cliID,
@@ -229,7 +304,20 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 		})
 	}
 
+	if err := c.store.CreateChatTurn(ctx, create, run, bindings); err != nil {
+		turnCancel()
+		conv.mu.Lock()
+		conv.turnCancel = nil
+		conv.mu.Unlock()
+		if create != nil {
+			for _, path := range conv.worktrees {
+				_ = c.wtMgr.RemoveWorktree(ctx, conv.repoDir, path)
+			}
+		}
+		return SendPromptResult{}, err
+	}
 	c.mu.Lock()
+	c.convs[conv.id] = conv
 	c.runs[runID] = ar
 	c.mu.Unlock()
 	c.emitRunTelemetry(ar)
@@ -245,7 +333,10 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 
 	for idx, cliID := range conv.cliIDs {
 		agentID := fmt.Sprintf("%s-%d", cliID, idx+1)
-		wtPath := conv.worktrees[agentID]
+		wtPath, started := ar.worktrees[agentID]
+		if !started {
+			continue
+		}
 
 		wg.Add(1)
 		go func(aID, cID, wt string) {
@@ -269,18 +360,7 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 			ar.mu.Unlock()
 
 			onStream := func(kind, payloadJSON string) {
-				_, _ = c.store.AppendAuditEvent(context.Background(), store.AuditEvent{
-					RunID:       ar.id,
-					AgentID:     aID,
-					Kind:        kind,
-					PayloadJSON: payloadJSON,
-				})
-				c.batcher.EmitStream(StreamDelta{
-					RunID:       ar.id,
-					AgentID:     aID,
-					Kind:        kind,
-					PayloadJSON: payloadJSON,
-				})
+				c.recordStream(ar.id, aID, kind, payloadJSON)
 			}
 
 			var runErr error
@@ -299,7 +379,11 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 				ar.mu.Lock()
 				stage := ar.agents[aID].ActiveTool
 				ar.mu.Unlock()
-				payload, _ := json.Marshal(map[string]string{"agent": cID, "stage": stage})
+				failure := map[string]string{"agent": cID, "stage": stage}
+				if reason := acp.AccessFailure(runErr); reason != "" && (stage == "initialize" || stage == "session/new" || stage == "session/prompt") {
+					failure["reason"] = reason
+				}
+				payload, _ := json.Marshal(failure)
 				onStream("agent_error", string(payload))
 			}
 
@@ -350,7 +434,11 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 	ar.mu.Unlock()
 
 	ended := time.Now().UnixMilli()
+	ar.cancel()
+	conv.mu.Lock()
 	_ = c.store.UpdateRunStatus(context.Background(), ar.id, finalStatus, &ended)
+	conv.turnCancel = nil
+	conv.mu.Unlock()
 	c.emitRunTelemetry(ar)
 }
 
@@ -362,6 +450,11 @@ func (c *Coordinator) runPersistentACP(
 	broker *acp.PermissionBroker,
 	onStream func(string, string),
 ) error {
+	update := func(u acp.SessionUpdateParams) { onStream("acp_update", string(u.Update)) }
+	diagnostic := func(diag string) {
+		b, _ := json.Marshal(map[string]string{"diag": diag})
+		onStream("diag", string(b))
+	}
 	conv.mu.Lock()
 	sess := conv.liveACP[agentID]
 	conv.mu.Unlock()
@@ -377,9 +470,15 @@ func (c *Coordinator) runPersistentACP(
 	}
 
 	if sess == nil {
+		c.setAgentState(ar, agentID, "Thinking", "history")
+		var err error
+		prompt, err = c.resumePrompt(turnCtx, conv.id, ar.id, agentID, prompt)
+		if err != nil {
+			return err
+		}
 		c.evictOldestIdleACP()
 		c.setAgentState(ar, agentID, "Thinking", "launch")
-		command, args, err := c.drivers.LaunchCommand(cliID)
+		command, err := c.drivers.LaunchCommand(cliID)
 		if err != nil {
 			return err
 		}
@@ -388,7 +487,7 @@ func (c *Coordinator) runPersistentACP(
 			return err
 		}
 		sessCtx, cancelSess := context.WithCancel(context.Background())
-		sp, err := winproc.SpawnAttached(sessCtx, command, args, wtPath, nil, job)
+		sp, err := winproc.SpawnAttached(sessCtx, command.Program, command.Args, wtPath, command.Env, job)
 		if err != nil {
 			cancelSess()
 			_ = job.Close()
@@ -401,21 +500,21 @@ func (c *Coordinator) runPersistentACP(
 			sp.Stdin,
 			sp.Stdout,
 			broker,
-			func(u acp.SessionUpdateParams) { onStream("acp_update", string(u.Update)) },
-			func(diag string) {
-				b, _ := json.Marshal(map[string]string{"diag": diag})
-				onStream("diag", string(b))
-			},
+			update,
+			diagnostic,
 		)
+		client.BindTurn(turnCtx, ar.id, broker, update, diagnostic)
+		connectCtx, cancelConnect := context.WithTimeout(turnCtx, 25*time.Second)
+		defer cancelConnect()
 
 		c.setAgentState(ar, agentID, "Thinking", "initialize")
-		if err := client.Initialize(turnCtx); err != nil {
+		if err := client.Initialize(connectCtx); err != nil {
 			cancelSess()
 			_ = job.Close()
 			return fmt.Errorf("acp initialize: %w", err)
 		}
 		c.setAgentState(ar, agentID, "Thinking", "session/new")
-		acpSessID, err := client.NewSession(turnCtx, wtPath)
+		acpSessID, err := client.NewSession(connectCtx, wtPath)
 		if err != nil {
 			cancelSess()
 			_ = job.Close()
@@ -439,7 +538,10 @@ func (c *Coordinator) runPersistentACP(
 		conv.liveACP[agentID] = sess
 		conv.mu.Unlock()
 	} else {
+		conv.mu.Lock()
 		sess.lastUsedAt = time.Now().UnixNano()
+		conv.mu.Unlock()
+		sess.client.BindTurn(turnCtx, ar.id, broker, update, diagnostic)
 	}
 
 	c.setAgentState(ar, agentID, "Coding", "session/prompt")
@@ -447,6 +549,11 @@ func (c *Coordinator) runPersistentACP(
 		if turnCtx.Err() != nil {
 			_ = sess.client.Cancel(sess.sessionID)
 		}
+		conv.mu.Lock()
+		delete(conv.liveACP, agentID)
+		conv.mu.Unlock()
+		sess.cancelSess()
+		_ = sess.job.Close()
 		return err
 	}
 	return nil
@@ -477,7 +584,7 @@ func (c *Coordinator) evictOldestIdleACP() {
 		conv.mu.Lock()
 		for k, sess := range conv.liveACP {
 			total++
-			if oldest == nil || sess.lastUsedAt < oldest.lastUsedAt {
+			if conv.turnCancel == nil && (oldest == nil || sess.lastUsedAt < oldest.lastUsedAt) {
 				oldest = sess
 				oldestConv = conv
 				oldestKey = k
@@ -498,15 +605,19 @@ func (c *Coordinator) evictOldestIdleACP() {
 // ApplyConversation applies all worker diffs in a conversation, closes its ACP processes,
 // and cleans up its worktrees.
 func (c *Coordinator) ApplyConversation(ctx context.Context, convID string) error {
-	c.mu.Lock()
-	conv := c.convs[convID]
-	c.mu.Unlock()
-	if conv == nil {
-		return fmt.Errorf("conversation %q not found", convID)
+	c.conversationMu.Lock()
+	defer c.conversationMu.Unlock()
+	conv, err := c.restoreConversation(ctx, convID)
+	if err != nil {
+		return err
 	}
 
 	// Terminate live ACP handles before removing worktrees to avoid EBUSY locks.
 	conv.mu.Lock()
+	if conv.turnCancel != nil {
+		conv.mu.Unlock()
+		return fmt.Errorf("wait for the current turn before applying changes")
+	}
 	for k, sess := range conv.liveACP {
 		sess.cancelSess()
 		_ = sess.job.Close()
@@ -537,17 +648,26 @@ func (c *Coordinator) ApplyConversation(ctx context.Context, convID string) erro
 
 // CloseConversation kills any live ACP processes and removes worktrees for convID.
 func (c *Coordinator) CloseConversation(ctx context.Context, convID string) error {
+	c.conversationMu.Lock()
+	defer c.conversationMu.Unlock()
 	c.mu.Lock()
 	conv := c.convs[convID]
-	delete(c.convs, convID)
 	c.mu.Unlock()
 	if conv == nil {
-		return nil
+		record, err := c.store.GetConversation(ctx, convID)
+		if err != nil || record.Status != "active" {
+			return err
+		}
+		conv, err = c.restoreConversation(ctx, convID)
+		if err != nil {
+			return err
+		}
 	}
 
 	conv.mu.Lock()
 	if conv.turnCancel != nil {
-		conv.turnCancel()
+		conv.mu.Unlock()
+		return fmt.Errorf("stop the current turn before closing the conversation")
 	}
 	for k, sess := range conv.liveACP {
 		sess.cancelSess()
@@ -563,5 +683,11 @@ func (c *Coordinator) CloseConversation(ctx context.Context, convID string) erro
 	for _, wtPath := range worktrees {
 		_ = c.wtMgr.RemoveWorktree(ctx, conv.repoDir, wtPath)
 	}
-	return c.store.UpdateConversationStatus(ctx, convID, "archived")
+	if err := c.store.UpdateConversationStatus(ctx, convID, "archived"); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	delete(c.convs, convID)
+	c.mu.Unlock()
+	return nil
 }

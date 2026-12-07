@@ -111,6 +111,8 @@ export interface ChatTurn {
   runId: string;
   status: string;
   prompt: string;
+  attachments?: string[];
+  hasAttachmentPreviews?: boolean;
   legacyUncertain?: boolean;
   startedAt?: number;
   endedAt?: number;
@@ -128,6 +130,12 @@ export interface ChatReply {
   thought?: boolean;
   tools?: { id: string; title?: string; kind?: string; status: string; reason?: string }[];
   plan?: { text: string; status: string }[];
+  clarification?: ClarificationQuestion;
+}
+
+export interface ClarificationQuestion {
+  question: string;
+  options: { label: string; description?: string }[];
 }
 
 export interface ChatPage {
@@ -144,6 +152,41 @@ export interface SendPromptReq {
   cliIds: string[];
   capabilityPreset: CapabilityPreset;
   prompt: string;
+  locale?: 'en' | 'vi';
+  selections?: Record<string, PromptSelection>;
+  attachments?: PromptAttachment[];
+}
+
+export interface PromptSelection {
+  model?: string;
+  effort?: string;
+}
+
+export interface PromptPreference extends PromptSelection {
+  modelName?: string;
+  effortName?: string;
+}
+
+export interface PromptSelector {
+  current: string;
+  choices: { value: string; name: string }[];
+}
+
+export interface AgentPromptOptions {
+  model?: PromptSelector;
+  effort?: PromptSelector;
+  images: boolean;
+}
+
+export interface AttachmentPreview {
+  name: string;
+  text?: string;
+  mimeType?: string;
+  data?: string;
+}
+
+export interface PromptAttachment extends AttachmentPreview {
+  size: number;
 }
 
 export interface SendPromptResult {

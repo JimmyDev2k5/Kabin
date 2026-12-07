@@ -5,6 +5,7 @@ import { useKabinStore } from '../../stores/useKabinStore';
 import type { ChatReply, ChatTurn, StreamDelta } from '../../types/kabin';
 import { AgentActivity } from './AgentActivity';
 import { ChatMarkdown, CopyChatText } from './ChatMarkdown';
+import { ClarificationCard } from './ClarificationCard';
 
 interface Props {
   reply: ChatReply;
@@ -14,6 +15,7 @@ interface Props {
   waiting: boolean;
   onInspectActivity: () => void;
   onManageAgents: () => void;
+  onAnswer?: (answer: string) => Promise<void>;
 }
 
 const accessError: Record<string, Message> = {
@@ -42,11 +44,16 @@ export function appendLiveReply(reply: ChatReply, runId: string, deltas?: Stream
   return text;
 }
 
-export function AgentReply({ reply, turn, name, live, waiting, onInspectActivity, onManageAgents }: Props) {
+export function AgentReply({ reply, turn, name, live, waiting, onInspectActivity, onManageAgents, onAnswer }: Props) {
   const t = useText();
   const deltas = useKabinStore((state) => live ? state.streamsByAgent[reply.agentId] : undefined);
   const text = appendLiveReply(reply, turn.runId, deltas);
   const deferredText = useDeferredValue(text);
+  const clarification = reply.clarification;
+  const marker = '```kabin-question';
+  const streamed = deferredText.trimStart();
+  const hasClarificationPrefix = marker.startsWith(streamed) || streamed.startsWith(marker + '\n') ||
+    streamed.startsWith(marker + '\r');
   const tools = reply.tools ?? [];
   const plan = reply.plan ?? [];
   const currentTool = tools.find((tool) => tool.status === 'in_progress') ??
@@ -60,8 +67,10 @@ export function AgentReply({ reply, turn, name, live, waiting, onInspectActivity
       turn.status === 'Interrupted' ? 'chatWorkInterrupted' : 'done';
   const access = reply.errorReason ? accessError[reply.errorReason] : undefined;
   const errorText = access ?? (reply.errorReason === 'tool_failed' || noReplyAfterToolFailure ? 'chatToolFailedWithoutReply'
+    : reply.errorReason === 'prompt_config' ? 'promptConfigFailed'
+    : reply.errorReason === 'image_unsupported' ? 'attachmentImageUnsupported'
     : reply.errorStage === 'session/prompt' ? 'chatReplyFailed' : 'chatConnectionFailed');
-  if (!live && !text && !tools.length && !plan.length && !reply.thought && !failed) return null;
+  if (!live && !text && !clarification && !tools.length && !plan.length && !reply.thought && !failed) return null;
 
   return (
     <div className="chat-reply" data-phase={failed ? 'failed' : active ? waiting ? 'waiting' : 'active' : 'settled'}>
@@ -72,7 +81,8 @@ export function AgentReply({ reply, turn, name, live, waiting, onInspectActivity
       <AgentActivity name={name} phase={phase} active={active} currentTool={currentTool} tools={tools} plan={plan}
         startedAt={turn.replies.length === 1 ? turn.startedAt : undefined} endedAt={turn.endedAt}
         onInspect={onInspectActivity} />
-      {text && (
+      {clarification && <ClarificationCard clarification={clarification} onAnswer={onAnswer} />}
+      {text && !clarification && !(active && hasClarificationPrefix) && (
         <div className="chat-answer" data-streaming={phase === 'chatWriting'}>
           <ChatMarkdown text={active ? deferredText : text} />
         </div>
@@ -83,7 +93,8 @@ export function AgentReply({ reply, turn, name, live, waiting, onInspectActivity
           {t(access === 'chatSignInRequired' ? 'manageAgents' : 'chooseAnotherAgent')}
         </button>}
       </div>}
-      {text && !active && <footer className="chat-reply-actions"><CopyChatText text={text} label="chatCopyReply" /></footer>}
+      {text && !active && !clarification &&
+        <footer className="chat-reply-actions"><CopyChatText text={text} label="chatCopyReply" /></footer>}
     </div>
   );
 }

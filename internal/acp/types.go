@@ -64,13 +64,17 @@ type SessionNewParams struct {
 
 // SessionNewResult is returned by session/new.
 type SessionNewResult struct {
-	SessionID string `json:"sessionId"`
+	SessionID     string                `json:"sessionId"`
+	ConfigOptions []sessionConfigOption `json:"configOptions"`
+	Models        sessionModels         `json:"models"`
 }
 
 // ContentBlock represents a prompt content item.
 type ContentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+	Data     string `json:"data,omitempty"`
 }
 
 // SessionPromptParams sends a prompt turn to an ACP session.

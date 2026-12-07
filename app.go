@@ -239,12 +239,28 @@ func (a *App) GetChatHistory(conversationID string, before int64) (store.ChatPag
 	return page, err
 }
 
+// GetChatAttachmentPreviews returns the saved previews for a chat turn.
+func (a *App) GetChatAttachmentPreviews(runID string) ([]store.AttachmentPreview, error) {
+	if a.store == nil {
+		return nil, fmt.Errorf("store not initialized")
+	}
+	return a.store.GetAttachmentPreviews(a.ctx, runID)
+}
+
 // SendPrompt starts a conversation or sends a follow-up prompt into an active one.
 func (a *App) SendPrompt(req orchestrator.SendPromptReq) (orchestrator.SendPromptResult, error) {
 	if a.coord == nil {
 		return orchestrator.SendPromptResult{}, fmt.Errorf("coordinator not initialized")
 	}
 	return a.coord.SendPrompt(a.ctx, req)
+}
+
+// GetAgentPromptOptions returns the model and effort options advertised by the installed agent.
+func (a *App) GetAgentPromptOptions(cliID, model string) (acp.PromptOptions, error) {
+	if a.coord == nil {
+		return acp.PromptOptions{}, fmt.Errorf("coordinator not initialized")
+	}
+	return a.coord.ProbePromptOptions(a.ctx, cliID, model)
 }
 
 // ApplyConversation applies all worker diffs for convID and cleans up its worktrees.

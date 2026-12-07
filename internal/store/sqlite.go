@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +26,8 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`Bearer\s+[A-Za-z0-9._-]{16,}`),
 	regexp.MustCompile(`(?i)(api_key|secret|token|password)\s*[=:]\s*[^\s"']+`),
 }
+
+var auditJSONString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
 
 // ProjectRecord represents a pinned workspace repository.
 type ProjectRecord struct {
@@ -51,13 +54,16 @@ type ConversationRecord struct {
 
 // RunRecord represents a row in the runs table.
 type RunRecord struct {
-	ID             string `json:"id"`
-	ConversationID string `json:"conversationId,omitempty"`
-	RepoDir        string `json:"repoDir"`
-	BaseRef        string `json:"baseRef"`
-	Status         string `json:"status"`
-	CreatedAt      int64  `json:"createdAt"`
-	EndedAt        *int64 `json:"endedAt,omitempty"`
+	ID                 string              `json:"id"`
+	ConversationID     string              `json:"conversationId,omitempty"`
+	RepoDir            string              `json:"repoDir"`
+	BaseRef            string              `json:"baseRef"`
+	Status             string              `json:"status"`
+	CreatedAt          int64               `json:"createdAt"`
+	EndedAt            *int64              `json:"endedAt,omitempty"`
+	AttachmentNames    []string            `json:"attachmentNames,omitempty"`
+	AttachmentPreviews []AttachmentPreview `json:"-"`
+	CapabilityPreset   string              `json:"capabilityPreset,omitempty"`
 }
 
 // AgentSessionRecord represents a row in the agent_sessions table.
@@ -199,6 +205,20 @@ func migrate(db *sql.DB) error {
 		 PRAGMA user_version = 2`); err != nil {
 			return err
 		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 3 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`ALTER TABLE runs ADD COLUMN chat_attachment_names TEXT NOT NULL DEFAULT '[]';
+		 PRAGMA user_version = 3`); err != nil {
+			return err
+		}
 		return tx.Commit()
 	}
 	return nil
@@ -219,6 +239,26 @@ func RedactSecrets(input string) string {
 		out = re.ReplaceAllString(out, "[REDACTED]")
 	}
 	return out
+}
+
+// RedactAuditPayload preserves JSON escaping when an audit event contains quoted text.
+func RedactAuditPayload(payload string) string {
+	redacted := RedactSecrets(payload)
+	if redacted == payload || json.Valid([]byte(redacted)) || !json.Valid([]byte(payload)) {
+		return redacted
+	}
+	return auditJSONString.ReplaceAllStringFunc(payload, func(literal string) string {
+		var value string
+		if json.Unmarshal([]byte(literal), &value) != nil {
+			return literal
+		}
+		clean := RedactSecrets(value)
+		if clean == value {
+			return literal
+		}
+		encoded, _ := json.Marshal(clean)
+		return string(encoded)
+	})
 }
 
 // CreateRun inserts a new run row.
@@ -325,6 +365,12 @@ func (s *SQLiteStore) ListConversations(ctx context.Context, projectID string) (
 	return out, rows.Err()
 }
 
+// UpdateConversationTitle saves a title without changing the conversation's position in recents.
+func (s *SQLiteStore) UpdateConversationTitle(ctx context.Context, convID, title string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE conversations SET title = ? WHERE id = ?`, RedactSecrets(title), convID)
+	return err
+}
+
 // UpdateConversationStatus updates a conversation's status and updated_at timestamp.
 func (s *SQLiteStore) UpdateConversationStatus(ctx context.Context, convID, status string) error {
 	_, err := s.db.ExecContext(
@@ -402,7 +448,7 @@ func (s *SQLiteStore) AppendAuditEvent(ctx context.Context, ev AuditEvent) (int6
 	res, err := s.db.ExecContext(
 		ctx,
 		`INSERT INTO audit_events (run_id, agent_id, kind, payload_json, created_at) VALUES (?, ?, ?, ?, ?)`,
-		ev.RunID, ev.AgentID, ev.Kind, RedactSecrets(ev.PayloadJSON), ev.CreatedAt,
+		ev.RunID, ev.AgentID, ev.Kind, RedactAuditPayload(ev.PayloadJSON), ev.CreatedAt,
 	)
 	if err != nil {
 		return 0, err

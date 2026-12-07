@@ -23,8 +23,11 @@ type Client struct {
 	nextID  atomic.Int64
 	pending sync.Map // string(id) -> chan RPCMessage
 
-	turnMu sync.RWMutex
-	turn   clientTurn
+	turnMu   sync.RWMutex
+	turn     clientTurn
+	configMu sync.RWMutex
+	config   SessionNewResult
+	images   bool
 
 	done chan struct{}
 }
@@ -129,10 +132,13 @@ func (c *Client) handleLine(raw []byte) {
 	// Inbound notification or server-initiated request.
 	switch msg.Method {
 	case "session/update":
-		if turn.onUpdate != nil && turn.ctx.Err() == nil {
+		if turn.ctx.Err() == nil {
 			var params SessionUpdateParams
 			if err := json.Unmarshal(msg.Params, &params); err == nil {
-				turn.onUpdate(params)
+				c.updateConfig(params.Update)
+				if turn.onUpdate != nil {
+					turn.onUpdate(params)
+				}
 			}
 		}
 	case "session/request_permission":
@@ -233,10 +239,21 @@ func (c *Client) Call(ctx context.Context, method string, params any, resultOut 
 
 // Initialize performs the ACP initialize handshake.
 func (c *Client) Initialize(ctx context.Context) error {
-	return c.Call(ctx, "initialize", InitializeParams{
+	var result struct {
+		AgentCapabilities struct {
+			PromptCapabilities struct {
+				Image bool `json:"image"`
+			} `json:"promptCapabilities"`
+		} `json:"agentCapabilities"`
+	}
+	err := c.Call(ctx, "initialize", InitializeParams{
 		ProtocolVersion: 1,
 		ClientInfo:      ClientInfo{Name: "kabin", Version: "0.1.0"},
-	}, nil)
+	}, &result)
+	if err == nil {
+		c.images = result.AgentCapabilities.PromptCapabilities.Image
+	}
+	return err
 }
 
 // NewSession starts a new ACP session in cwd and returns its session ID.
@@ -245,17 +262,24 @@ func (c *Client) NewSession(ctx context.Context, cwd string) (string, error) {
 	if err := c.Call(ctx, "session/new", SessionNewParams{Cwd: cwd, MCPServers: []any{}}, &res); err != nil {
 		return "", err
 	}
+	c.configMu.Lock()
+	c.config = res
+	c.configMu.Unlock()
 	return res.SessionID, nil
 }
 
 // Prompt sends a prompt turn to sessionID.
 func (c *Client) Prompt(ctx context.Context, sessionID, text string) error {
+	return c.PromptContent(ctx, sessionID, []ContentBlock{{Type: "text", Text: text}})
+}
+
+func (c *Client) PromptContent(ctx context.Context, sessionID string, content []ContentBlock) error {
 	var result struct {
 		StopReason string `json:"stopReason"`
 	}
 	err := c.Call(ctx, "session/prompt", SessionPromptParams{
 		SessionID: sessionID,
-		Prompt:    []ContentBlock{{Type: "text", Text: text}},
+		Prompt:    content,
 	}, &result)
 	if err == nil && result.StopReason != "" && result.StopReason != "end_turn" {
 		return fmt.Errorf("agent stopped: %s", result.StopReason)

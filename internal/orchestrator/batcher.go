@@ -131,6 +131,12 @@ func (b *Batcher) EmitPermission(req acp.PendingPermission) {
 	}
 }
 
+func (b *Batcher) EmitConversationTitleChanged(projectID string) {
+	if b.emitter != nil {
+		b.emitter.Emit("kabin:conversation-title", projectID)
+	}
+}
+
 // EmitStream sends kabin:stream with a monotonic sequence number.
 func (b *Batcher) EmitStream(delta StreamDelta) {
 	delta.Seq = b.seq.Add(1)

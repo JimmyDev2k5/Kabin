@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Icon, type IconName } from '../../components/Icon';
+import { MotionDisclosure } from '../../components/MotionDisclosure';
 import { useText, type Message } from '../../i18n';
 import type { ChatReply } from '../../types/kabin';
 
@@ -98,7 +99,7 @@ export function AgentActivity({ name, phase, active, currentTool, tools, plan, s
         <Icon name={currentTool ? toolIcons.get(currentTool.kind ?? '') ?? 'terminal' : 'listChecks'} />
         <span>{preview}</span>
       </div>}
-      {hasDetails && <div className="chat-activity-details" id={detailsId} hidden={!open}>
+      {hasDetails && <MotionDisclosure id={detailsId} open={open} className="chat-activity-details">
         {plan.length > 0 && <section aria-label={t('chatWorkingPlan')}>
           <div className="chat-activity-heading"><Icon name="listChecks" /><span>{t('chatWorkingPlan')}</span></div>
           <ol className="chat-activity-list" role="list">
@@ -118,7 +119,7 @@ export function AgentActivity({ name, phase, active, currentTool, tools, plan, s
             </li>)}
           </ul>
         </section>}
-      </div>}
+      </MotionDisclosure>}
     </div>
   );
 }

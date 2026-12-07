@@ -1,16 +1,26 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { AttachmentList } from '../features/chat/AttachmentList';
+import { maxAttachmentBytes, maxAttachments, readPromptAttachment } from '../features/chat/attachments';
 import { availabilityText, useText } from '../i18n';
 import { composerAgentIssue, maxFanOutAgents, useKabinStore } from '../stores/useKabinStore';
-import type { AvailabilityStatus, ChatTurn } from '../types/kabin';
+import type { AgentPromptOptions, AvailabilityStatus, CapabilityPreset, ChatTurn, PromptAttachment, PromptPreference } from '../types/kabin';
+import { ChoiceSelect } from './ChoiceSelect';
 import { Icon } from './Icon';
+import { PromptOptionsPanel } from './PromptOptionsPanel';
 
 interface PromptComposerProps {
   draft: string;
   setDraft: (draft: string) => void;
+  attachments: PromptAttachment[];
+  setAttachments: (files: PromptAttachment[]) => void;
+  preferences: Record<string, PromptPreference>;
+  onPreference: (id: string, value: PromptPreference) => void;
+  fetchPromptOptions: (id: string, model: string) => Promise<AgentPromptOptions>;
   inputRef: RefObject<HTMLTextAreaElement>;
   onSend: (prompt: string) => Promise<void>;
   onCancel: () => Promise<void>;
   onApply: () => Promise<void>;
+  allowApply: boolean;
   onSelectProject: () => void;
   onManageAgents: () => void;
   onStartFresh: () => void;
@@ -27,7 +37,8 @@ const runningStatuses = ['Snapshotting', 'FanOut', 'WaitingWorkers', 'OverlapChe
 type Action = 'send' | 'stop' | 'apply';
 
 export function PromptComposer({
-  draft, setDraft, inputRef, onSend, onCancel, onApply, onSelectProject,
+  draft, setDraft, attachments, setAttachments, preferences, onPreference, fetchPromptOptions,
+  inputRef, onSend, onCancel, onApply, allowApply, onSelectProject,
   onManageAgents, onStartFresh, pickingProject, projectError,
   historyLoading, connectingAgents, updatingAgent, retryTurn, onRefreshAgents,
 }: PromptComposerProps) {
@@ -36,10 +47,12 @@ export function PromptComposer({
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [sendError, setSendError] = useState(false);
-  const [panel, setPanel] = useState<'agent' | 'advanced' | null>(null);
+  const [panel, setPanel] = useState<'agent' | 'models' | null>(null);
+  const [readingFiles, setReadingFiles] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const agentTrigger = useRef<HTMLButtonElement>(null);
-  const advancedTrigger = useRef<HTMLButtonElement>(null);
+  const modelsTrigger = useRef<HTMLButtonElement>(null);
   const project = useKabinStore((s) => s.projects.find((p) => p.id === s.selectedProjectId));
   const activeConversationId = useKabinStore((s) => s.activeConversationId);
   const runStatus = useKabinStore((s) => s.runStatus);
@@ -57,7 +70,8 @@ export function PromptComposer({
   const isRunning = runningStatuses.includes(runStatus);
   const locked = Boolean(activeConversationId);
   const isFanOut = mode === 'fanout';
-  const canSend = Boolean(project && draft.trim() && !pending && !isRunning && !agentIssue && !historyLoading && !updatingAgent);
+  const hasContent = Boolean(draft.trim() || attachments.length);
+  const canSend = Boolean(project && hasContent && !pending && !readingFiles && !isRunning && !agentIssue && !historyLoading && !updatingAgent);
   const canStartFresh = agentIssue === 'historicalConversation' || agentIssue === 'savedAgentInvalid';
   const canManageAgents = agentIssue === 'noReadyAgents' || agentIssue === 'selectedAgentUnavailable' || agentIssue === 'scanFailed';
   const selected = cliIds.map((id) => clis.find((cli) => cli.id === id) ?? {
@@ -71,7 +85,9 @@ export function PromptComposer({
   const ready = scan === 'done' && selected.length > 0 && selected.every((cli) => cli.status === 'Ready');
   const pickerLabel = selected.length === 0 ? t(isFanOut ? 'chooseAgents' : 'chooseAgent')
     : isFanOut ? t('agentCount', { count: selected.length }) : selected[0].name;
-  const advancedSummary = [isFanOut && t('fanout'), preset === 'worktree_edits' && t('worktreeEdits')].filter(Boolean).join(' · ');
+  const modelAgents = selected.filter((cli) => cli.status === 'Ready');
+  const preference = cliIds.length === 1 ? preferences[cliIds[0]] : undefined;
+  const modelLabel = [preference?.modelName, preference?.effortName].filter(Boolean).join(' · ') || t('modelAndEffort');
 
   useEffect(() => {
     if (!panel) return;
@@ -115,16 +131,40 @@ export function PromptComposer({
     if (canSend) void runAction('send', () => onSend(draft.trim()));
   };
 
-  const issue = !isRunning && (updatingAgent ? 'agentUpdating' : agentIssue || (draft.trim() && !project ? 'repositoryRequired' : null));
+  const addFiles = async (files: File[]) => {
+    if (!files.length) return;
+    setError(null);
+    setSendError(false);
+    const total = [...attachments, ...files].reduce((size, file) => size + file.size, 0);
+    if (files.length + attachments.length > maxAttachments || total > maxAttachmentBytes) {
+      setError(t('attachmentLimit'));
+      return;
+    }
+    setReadingFiles(true);
+    try {
+      setAttachments([...attachments, ...await Promise.all(files.map(readPromptAttachment))]);
+    } catch {
+      setError(t('attachmentFormatError'));
+    } finally {
+      setReadingFiles(false);
+    }
+  };
+
+  const issue = !isRunning && (updatingAgent ? 'agentUpdating' : agentIssue || (hasContent && !project ? 'repositoryRequired' : null));
   const displayedError = error ?? projectError;
   const hasRetry = Boolean((retryTurn || sendError || activeConversationId && canManageAgents) &&
-    draft.trim() && project && !isRunning && !canStartFresh);
+    hasContent && project && !isRunning && !canStartFresh);
   const retryAfterDispatch = retryTurn?.status !== 'Failed' || retryTurn.replies.some((reply) =>
     reply.status === 'Done' || reply.errorStage === 'session/prompt');
 
   return (
     <div className="composer-dock">
       <form className="composer-frame" onSubmit={submit} aria-label={t('promptComposer')}>
+        <input type="file" ref={fileInput} hidden multiple onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = '';
+          void addFiles(files);
+        }} />
         <div className="composer-context">
           {project ? (
             <span className="context-chip" title={project.repoDir}><Icon name="folder" /><span>{project.name}</span></span>
@@ -134,14 +174,18 @@ export function PromptComposer({
             </button>
           )}
         </div>
+        {attachments.length > 0 && <div className="composer-attachments">
+          <AttachmentList files={attachments} removeDisabled={isRunning || pending === 'send' || readingFiles}
+            onRemove={(index) => setAttachments(attachments.filter((_, item) => item !== index))} />
+        </div>}
 
         <label htmlFor="prompt-input" className="sr-only">{t('prompt')}</label>
         <textarea
           id="prompt-input"
           ref={inputRef}
-          rows={2}
+          rows={1}
           value={draft}
-          readOnly={pending === 'send' || isRunning}
+          readOnly={pending === 'send' || isRunning || readingFiles}
           onChange={(event) => {
             setDraft(event.target.value);
             setError(null);
@@ -160,7 +204,7 @@ export function PromptComposer({
         {hasRetry && (
           <div className="composer-availability">
             <span role="status">{t(retryTurn && retryAfterDispatch ? 'retryAfterDispatch' : 'draftReadyToRetry')}</span>
-            <button type="button" disabled={Boolean(pending) || updatingAgent} onClick={() => void runAction('send', async () => {
+            <button type="button" disabled={Boolean(pending) || readingFiles || updatingAgent} onClick={() => void runAction('send', async () => {
               if (composerAgentIssue(useKabinStore.getState(), retryCLIs)) await onRefreshAgents();
               if (!composerAgentIssue(useKabinStore.getState(), retryCLIs)) await onSend(draft.trim());
             })}>{t('retry')}</button>
@@ -178,110 +222,102 @@ export function PromptComposer({
             if (event.key !== 'Escape' || !panel) return;
             event.stopPropagation();
             setPanel(null);
-            (panel === 'agent' ? agentTrigger : advancedTrigger).current?.focus();
+            (panel === 'agent' ? agentTrigger : modelsTrigger).current?.focus();
           }}>
+            <button type="button" className="composer-control composer-attach" aria-label={t('attachFiles')} title={t('attachFiles')}
+              disabled={isRunning || pending === 'send' || readingFiles} onClick={() => fileInput.current?.click()}>
+              <Icon name="paperclip" />
+            </button>
+            <div className="composer-permission" data-preset={preset}>
+              <ChoiceSelect label={t('permissions')} value={preset} sidebar icon="shield" iconOnly
+                compactLabel={t(preset === 'worktree_edits' ? 'worktreeEditsShort' : 'askAllShort')}
+                disabled={isRunning || pending === 'send'}
+                onChange={(value) => setPreset(value as CapabilityPreset)} options={[
+                  { value: 'ask_all', label: t('askAll'), detail: t('askAllDetail') },
+                  { value: 'worktree_edits', label: t('worktreeEdits'), detail: t('worktreeEditsDetail') },
+                ]} />
+            </div>
             <div className="composer-picker">
               <button type="button" ref={agentTrigger} className="composer-control agent-trigger"
-                aria-expanded={panel === 'agent'} aria-controls={panel === 'agent' ? 'composer-agents' : undefined}
+                aria-expanded={panel === 'agent'} aria-controls="composer-agents"
+                aria-label={ready ? `${pickerLabel} · ${t('ready')}` : pickerLabel} title={pickerLabel}
                 disabled={pending === 'send'} onClick={() => setPanel(panel === 'agent' ? null : 'agent')}>
                 <Icon name="bot" />
-                <span className="agent-trigger-label">{pickerLabel}</span>
-                {ready && <span className="agent-ready"><i />{t('ready')}</span>}
+                <span className="agent-trigger-label">{pickerLabel.replace(/\s+CLI$/i, '')}</span>
+                {ready && <span className="agent-ready" aria-hidden="true"><i /></span>}
                 <Icon name="chevron" className="control-chevron" />
               </button>
-              {panel === 'agent' && (
-                <div id="composer-agents" className="composer-popover menu-surface animate-kabin-enter" role="group" aria-label={t('agentPicker')}>
-                  <h2>{t(isFanOut ? 'chooseAgents' : 'chooseAgent')}</h2>
-                  {locked ? <p>{t('agentLocked')}</p> : isFanOut && <p>{t('fanoutHint')}</p>}
-                  {!locked && scan !== 'done' && <p>{t(scan === 'scanning' ? 'scanningAgents' : 'scanFailed')}</p>}
-                  {choices.length === 0 && scan === 'done' && <p>{t('noAgents')}</p>}
-                  <div className="agent-choices">
-                    {choices.map((cli) => {
-                      const checked = cliIds.includes(cli.id);
-                      const canSelect = !locked && (isFanOut && checked ||
-                        scan === 'done' && cli.status === 'Ready' && (!isFanOut || cliIds.length < maxFanOutAgents));
-                      return (
-                        <button key={cli.id} type="button" className="cli-option menu-row" aria-pressed={checked} disabled={!canSelect}
-                          onClick={() => {
-                            toggleCli(cli.id);
-                            if (!isFanOut) {
-                              setPanel(null);
-                              agentTrigger.current?.focus();
-                            }
-                          }}>
-                          <span className="cli-option-check">{checked && <Icon name="check" />}</span>
-                          <span className="cli-option-name">{cli.name}</span>
-                          <span className="agent-state" data-state={scan === 'done' ? cli.status : undefined}>
-                            <i />{t(scan === 'done' ? availabilityText[cli.status] ?? 'unavailable' : scan === 'scanning' ? 'scanning' : 'probeFailed')}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <button className="agent-manage" type="button" onClick={() => {
-                    agentTrigger.current?.focus();
-                    setPanel(null);
-                    onManageAgents();
-                  }}><Icon name="terminal" />{t('manageAgents')}<Icon name="arrowRight" /></button>
-                </div>
-              )}
-            </div>
-
-            <div className="composer-picker">
-              <button type="button" ref={advancedTrigger} className="composer-control advanced-trigger"
-                disabled={pending === 'send'} aria-expanded={panel === 'advanced'}
-                aria-controls={panel === 'advanced' ? 'composer-advanced' : undefined}
-                onClick={() => setPanel(panel === 'advanced' ? null : 'advanced')}>
-                <Icon name="settings" /><span>{t('advanced')}</span>
-                {advancedSummary && <span className="advanced-summary">{advancedSummary}</span>}
-                <Icon name="chevron" className="control-chevron" />
-              </button>
-              {panel === 'advanced' && (
-                <div id="composer-advanced" className="composer-popover advanced-popover menu-surface animate-kabin-enter" role="group" aria-label={t('advanced')}>
-                  <h2>{t('advanced')}</h2>
-                  {locked && <p>{t('agentLocked')}</p>}
-                  <fieldset className="advanced-group" disabled={locked}>
-                    <legend>{t('mode')}</legend>
-                    <div className="mode-options">
-                      {(['single', 'fanout'] as const).map((option) => (
-                        <label key={option} className="advanced-option menu-row">
-                          <input type="radio" className="sr-only" name="composer-mode" value={option}
-                            checked={mode === option} onChange={() => setMode(option)} />
-                          <Icon name={option === 'single' ? 'bot' : 'branch'} />
-                          <span>{t(option)}</span>
-                          {mode === option && <Icon name="check" className="advanced-check" />}
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
-                  <fieldset className="advanced-group" disabled={locked}>
-                    <legend>{t('permissions')}</legend>
-                    {([
-                      ['ask_all', 'askAll', 'askAllDetail'],
-                      ['worktree_edits', 'worktreeEdits', 'worktreeEditsDetail'],
-                    ] as const).map(([option, label, detail]) => (
-                      <label key={option} className="advanced-option permission-option menu-row">
-                        <input type="radio" className="sr-only" name="composer-permissions" value={option}
-                          checked={preset === option} aria-labelledby={`${option}-label`} aria-describedby={`${option}-detail`}
-                          onChange={() => setPreset(option)} />
-                        <span className="permission-copy">
-                          <span id={`${option}-label`}>{t(label)}</span>
-                          <small id={`${option}-detail`}>{t(detail)}</small>
-                        </span>
-                        {preset === option && <Icon name="check" className="advanced-check" />}
+              <div id="composer-agents" className="composer-popover menu-surface" hidden={panel !== 'agent'}
+                {...(panel !== 'agent' ? { inert: '' } : {})} role="group" aria-label={t('agentPicker')}>
+                <h2><span className="text-accent">{t(isFanOut ? 'chooseAgents' : 'chooseAgent')}</span></h2>
+                {!locked && <fieldset className="agent-mode">
+                  <legend className="sr-only">{t('mode')}</legend>
+                  <div className="mode-options">
+                    {(['single', 'fanout'] as const).map((option) => (
+                      <label key={option} className="agent-mode-option menu-row">
+                        <input type="radio" className="sr-only" name="composer-mode" value={option}
+                          checked={mode === option} disabled={isRunning} onChange={() => setMode(option)} />
+                        <Icon name={option === 'single' ? 'bot' : 'branch'} />
+                        <span>{t(option)}</span>
                       </label>
                     ))}
-                  </fieldset>
+                  </div>
+                </fieldset>}
+                {locked ? <p>{t('agentLocked')}</p> : isFanOut && <p>{t('fanoutHint')}</p>}
+                {!locked && scan !== 'done' && <p>{t(scan === 'scanning' ? 'scanningAgents' : 'scanFailed')}</p>}
+                {choices.length === 0 && scan === 'done' && <p>{t('noAgents')}</p>}
+                <div className="agent-choices">
+                  {choices.map((cli) => {
+                    const checked = cliIds.includes(cli.id);
+                    const canSelect = !locked && (isFanOut && checked ||
+                      scan === 'done' && cli.status === 'Ready' && (!isFanOut || cliIds.length < maxFanOutAgents));
+                    return (
+                      <button key={cli.id} type="button" className="cli-option menu-row" aria-pressed={checked} disabled={!canSelect}
+                        onClick={() => {
+                          toggleCli(cli.id);
+                          if (!isFanOut) {
+                            setPanel(null);
+                            agentTrigger.current?.focus();
+                          }
+                        }}>
+                        <span className="cli-option-check">{checked && <Icon name="check" />}</span>
+                        <span className="cli-option-name">{cli.name}</span>
+                        <span className="agent-state" data-state={scan === 'done' ? cli.status : undefined}>
+                          <i />{t(scan === 'done' ? availabilityText[cli.status] ?? 'unavailable' : scan === 'scanning' ? 'scanning' : 'probeFailed')}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
+                <button className="agent-manage" type="button" onClick={() => {
+                  agentTrigger.current?.focus();
+                  setPanel(null);
+                  onManageAgents();
+                }}><Icon name="terminal" />{t('manageAgents')}<Icon name="arrowRight" /></button>
+              </div>
             </div>
+
+            <div className="composer-picker composer-model-picker">
+              <button type="button" className="composer-control" ref={modelsTrigger} disabled={isRunning || pending === 'send' || modelAgents.length === 0}
+                aria-expanded={panel === 'models'} aria-controls="composer-models"
+                aria-label={modelLabel} title={modelLabel} onClick={() => setPanel(panel === 'models' ? null : 'models')}>
+                <Icon name="sparkles" /><span className="agent-trigger-label">{preference?.modelName ?? t('model')}</span>
+                {preference?.effortName && <span className="composer-effort" aria-hidden="true">{preference.effortName}</span>}
+                <Icon name="chevron" className="control-chevron" />
+              </button>
+              <PromptOptionsPanel open={panel === 'models'} agents={modelAgents} preferences={preferences}
+                onPreference={onPreference} fetchOptions={fetchPromptOptions} />
+            </div>
+
           </div>
 
           <div className="composer-actions">
-            {activeConversationId && runStatus === 'ReadyForApply' && !canStartFresh && (
+            {activeConversationId && allowApply && runStatus === 'ReadyForApply' && !canStartFresh && (
               <button type="button" className="apply-action" disabled={Boolean(pending)}
+                aria-label={t(pending === 'apply' ? 'applying' : 'applyChanges')} title={t('applyChanges')}
                 onClick={() => void runAction('apply', onApply)}>
-                <Icon name="check" /> {t(pending === 'apply' ? 'applying' : 'applyChanges')}
+                {pending === 'apply' ? <span className="action-spinner" /> : <Icon name="check" />}
+                <span className="apply-action-label">{t('applyShort')}</span>
               </button>
             )}
             {isRunning ? (
@@ -298,8 +334,8 @@ export function PromptComposer({
           </div>
         </div>
       </form>
-      <div className="composer-hint" id="prompt-hint">
-        <span><kbd>Enter</kbd> {t('enterToSend')}</span><i /><span><kbd>Shift</kbd> + <kbd>Enter</kbd> {t('enterForNewline')}</span>
+      <div className="sr-only" id="prompt-hint">
+        <span><kbd>Enter</kbd> {t('enterToSend')}.</span>{' '}<span><kbd>Shift</kbd> + <kbd>Enter</kbd> {t('enterForNewline')}.</span>
       </div>
     </div>
   );

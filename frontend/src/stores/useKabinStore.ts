@@ -50,7 +50,7 @@ interface KabinState {
   selectProject: (projectId: string | null) => void;
   setConversations: (conversations: ConversationRecord[]) => void;
   selectConversation: (conv: ConversationRecord | null) => void;
-  startNewConversation: () => void;
+  startNewConversation: (projectId?: string) => void;
   setComposerMode: (mode: ConversationMode) => void;
   toggleComposerCli: (cliId: string) => void;
   setComposerPreset: (preset: CapabilityPreset) => void;
@@ -161,6 +161,7 @@ export const useKabinStore = create<KabinState>((set) => ({
       }
       return {
         activeTab: 'chat',
+        selectedProjectId: conv.projectId,
         activeConversationId: conv.id,
         activeRunId: null,
         runStatus: 'Idle',
@@ -174,9 +175,10 @@ export const useKabinStore = create<KabinState>((set) => ({
       };
     }),
 
-  startNewConversation: () =>
+  startNewConversation: (projectId) =>
     set((state) => ({
       ...freshComposer(state.clis),
+      selectedProjectId: projectId ?? state.selectedProjectId,
       activeConversationId: null,
       activeRunId: null,
       runStatus: 'Idle',

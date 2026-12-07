@@ -19,7 +19,8 @@ func TestChatHistoryProjectsPublicActivityAndMessageCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	conversation := &ConversationRecord{ID: "chat", ProjectID: "project", Title: "Prompt", Mode: "single", CLIIDsJSON: `["agy"]`, CapabilityPreset: "ask_all", Status: "active"}
-	run := RunRecord{ID: "turn", ConversationID: conversation.ID, RepoDir: "/tmp/project", BaseRef: "HEAD", Status: "WaitingWorkers"}
+	run := RunRecord{ID: "turn", ConversationID: conversation.ID, RepoDir: "/tmp/project", BaseRef: "HEAD", Status: "WaitingWorkers",
+		AttachmentNames: []string{"sample.txt"}, CapabilityPreset: "worktree_edits"}
 	agent := AgentSessionRecord{ID: "turn-agy-1", CLIID: "agy", Status: "Coding", Prompt: "Prompt"}
 	if err := db.CreateChatTurn(ctx, conversation, run, []AgentSessionRecord{agent}); err != nil {
 		t.Fatal(err)
@@ -44,6 +45,16 @@ func TestChatHistoryProjectsPublicActivityAndMessageCursor(t *testing.T) {
 		t.Fatalf("chat history %v %v", page, err)
 	}
 	r := page.Turns[0].Replies[0]
+	if names := page.Turns[0].Attachments; len(names) != 1 || names[0] != "sample.txt" {
+		t.Fatalf("unexpected attachment names: %v", names)
+	}
+	if page.Turns[0].HasAttachmentPreviews {
+		t.Fatal("a name-only attachment should not advertise a preview")
+	}
+	saved, err := db.GetConversation(ctx, conversation.ID)
+	if err != nil || saved.CapabilityPreset != "worktree_edits" {
+		t.Fatalf("permission preset was not saved: %+v %v", saved, err)
+	}
 	if !r.Thought || r.Text != "Public answer" || r.LastMessageID != id || page.Turns[0].StartedAt == 0 {
 		t.Fatalf("unexpected reply projection: %+v", r)
 	}
@@ -55,5 +66,52 @@ func TestChatHistoryProjectsPublicActivityAndMessageCursor(t *testing.T) {
 	serialized, _ := json.Marshal(page)
 	if strings.Contains(string(serialized), "sealed") {
 		t.Fatal("chat returned thought text or raw tool output")
+	}
+}
+
+func TestChatAttachmentPreviewsSurviveReopen(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "chat.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	project := ProjectRecord{ID: "project", RepoDir: "/tmp/project", Name: "Test"}
+	if err := db.UpsertProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	conversation := &ConversationRecord{ID: "chat", ProjectID: project.ID, Title: "Previews"}
+	run := RunRecord{ID: "turn", ConversationID: conversation.ID, RepoDir: project.RepoDir, Status: "Done",
+		AttachmentNames: []string{"notes.txt", "image.png"},
+		AttachmentPreviews: []AttachmentPreview{
+			{Name: "notes.txt", Text: "Line 1\npassword=example-value"},
+			{Name: "image.png", MimeType: "image/png", Data: "aW1hZ2U="},
+		},
+	}
+	if err := db.CreateChatTurn(ctx, conversation, run, []AgentSessionRecord{{ID: "turn-agent"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := db.ChatHistory(ctx, conversation.ID, 0, 1)
+	if err != nil || len(page.Turns) != 1 || !page.Turns[0].HasAttachmentPreviews {
+		t.Fatalf("saved preview availability: %+v, %v", page, err)
+	}
+	serialized, err := json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(serialized), "aW1hZ2U=") || strings.Contains(string(serialized), "Line 1") {
+		t.Fatal("attachment contents should be loaded separately from chat history")
+	}
+	previews, err := db.GetAttachmentPreviews(ctx, run.ID)
+	if err != nil || len(previews) != 2 || previews[0].Text != "Line 1\n[REDACTED]" || previews[1] != run.AttachmentPreviews[1] {
+		t.Fatalf("saved preview contents: %+v, %v", previews, err)
 	}
 }

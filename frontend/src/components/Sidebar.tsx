@@ -1,13 +1,16 @@
+import { useId, useState } from 'react';
 import { useKabinStore } from '../stores/useKabinStore';
 import officeMark from '../assets/kabin-office-mark.webp';
 import { useLanguage, useText } from '../i18n';
 import { ChoiceSelect } from './ChoiceSelect';
+import { ConversationTitle, measureConversationTitle } from './ConversationTitle';
 import { Icon } from './Icon';
+import { MotionDisclosure } from './MotionDisclosure';
 
 interface SidebarProps {
   onAddProject: () => void;
   onOpenCLIs: () => void;
-  onNewConversation: () => void;
+  onNewConversation: (projectId?: string) => void;
   pickingProject: boolean;
 }
 
@@ -25,6 +28,13 @@ export function Sidebar({ onAddProject, onOpenCLIs, onNewConversation, pickingPr
   const selectConversation = useKabinStore((s) => s.selectConversation);
   const readyCount = useKabinStore((s) => s.clis.filter((cli) => cli.status === 'Ready').length);
   const scan = useKabinStore((s) => s.agentScan);
+  const groupId = useId();
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
+
+  const startConversation = (projectId: string | null) => {
+    if (projectId) setExpandedProjects((expanded) => ({ ...expanded, [projectId]: true }));
+    onNewConversation(projectId ?? undefined);
+  };
 
   return (
     <aside className="sidebar" aria-label={t('workspaceSidebar')} data-collapsed={!sidebarOpen}>
@@ -41,7 +51,7 @@ export function Sidebar({ onAddProject, onOpenCLIs, onNewConversation, pickingPr
         </button>
       </div>
 
-      <button type="button" className="new-conversation" onClick={onNewConversation}
+      <button type="button" className="new-conversation" onClick={() => startConversation(selectedProjectId)}
         aria-label={t('newConversation')} title={t('newConversation')}>
         <Icon name="plus" /><span>{t('newConversation')}</span>
       </button>
@@ -63,36 +73,47 @@ export function Sidebar({ onAddProject, onOpenCLIs, onNewConversation, pickingPr
             </button>
           ) : (
             <ul className="sidebar-list">
-              {projects.map((project) => (
-                <li key={project.id}>
-                  <button type="button" className="sidebar-item" title={project.repoDir}
-                    aria-current={selectedProjectId === project.id} onClick={() => selectProject(project.id)}>
-                    <Icon name="folder" /><span className="truncate">{project.name}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section aria-labelledby="conversations-heading">
-          <div className="sidebar-section-heading">
-            <h2 id="conversations-heading">{t('conversations')}</h2>
-          </div>
-          {conversations.length === 0 ? (
-            <p className="sidebar-empty">{t('noConversations')}</p>
-          ) : (
-            <ul className="sidebar-list">
-              {conversations.map((conversation) => (
-                <li key={conversation.id}>
-                  <button type="button" className="sidebar-item" title={conversation.title}
-                    aria-current={activeConversationId === conversation.id} onClick={() => selectConversation(conversation)}>
-                    <Icon name="message" />
-                    <span className="truncate">{conversation.title}</span>
-                    {conversation.status === 'applied' && <span className="sidebar-applied">{t('applied')}</span>}
-                  </button>
-                </li>
-              ))}
+              {projects.map((project) => {
+                const selected = selectedProjectId === project.id;
+                const expanded = expandedProjects[project.id] ?? selected;
+                const sessions = conversations.filter((conversation) => conversation.projectId === project.id);
+                const controls = `${groupId}-${project.id}`;
+                return (
+                  <li key={project.id} className="sidebar-project">
+                    <div className="sidebar-project-row" data-selected={selected}>
+                      <button type="button" className="sidebar-item sidebar-project-toggle" title={project.repoDir}
+                        aria-expanded={expanded} aria-controls={controls} aria-current={selected}
+                        onClick={() => {
+                          setExpandedProjects((state) => ({ ...state, [project.id]: !expanded }));
+                          if (!expanded) selectProject(project.id);
+                        }}>
+                        <Icon name="chevron" /><Icon name="folder" /><span className="truncate">{project.name}</span>
+                      </button>
+                      <button type="button" className="icon-button sidebar-project-new"
+                        aria-label={t('newProjectConversation', { project: project.name })}
+                        title={t('newProjectConversation', { project: project.name })}
+                        onClick={() => startConversation(project.id)}><Icon name="plus" /></button>
+                    </div>
+                    <MotionDisclosure id={controls} open={expanded} className="sidebar-project-conversations">
+                      {sessions.length === 0 ? <p className="sidebar-empty">{t('noConversations')}</p> : (
+                        <ul className="sidebar-list" aria-label={t('projectConversations', { project: project.name })}>
+                          {sessions.map((conversation) => (
+                            <li key={conversation.id}>
+                              <button type="button" className="sidebar-item" title={conversation.title}
+                                aria-current={activeConversationId === conversation.id} onClick={() => selectConversation(conversation)}
+                                onPointerEnter={measureConversationTitle} onFocus={measureConversationTitle}>
+                                <Icon name="message" />
+                                <ConversationTitle title={conversation.title} />
+                                {conversation.status === 'applied' && <span className="sidebar-applied">{t('applied')}</span>}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </MotionDisclosure>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

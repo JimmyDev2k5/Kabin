@@ -6,20 +6,23 @@ import { PromptComposer } from './components/PromptComposer';
 import { Sidebar } from './components/Sidebar';
 import { ChatPanel } from './features/chat/ChatPanel';
 import { ConversationView } from './features/chat/ConversationView';
-import { useChatHistory, useDrafts } from './features/chat/useChat';
+import { useChatHistory, useDrafts, usePromptPreferences } from './features/chat/useChat';
 import { AuditDashboard } from './features/dashboard/AuditDashboard';
 import { PipelineView } from './features/workflow/PipelineView';
 import { composerAgentIssue, useKabinStore, type ActiveTab } from './stores/useKabinStore';
 import { runStatusText, translate, useLanguage, useText, type Locale, type Message } from './i18n';
 import type {
   AuditPage,
+  AttachmentPreview,
   AgentStatus,
+  AgentPromptOptions,
   ChatPage,
   CLIStatus,
   ConversationRecord,
   PendingPermission,
   PermissionDecision,
   ProjectRecord,
+  PromptAttachment,
   SendPromptReq,
   SendPromptResult,
   StreamDelta,
@@ -40,7 +43,9 @@ interface WailsAppBridge {
   PinProject?: (repoDir: string) => Promise<ProjectRecord>;
   ListConversations?: (projectId: string) => Promise<ConversationRecord[]>;
   GetChatHistory?: (conversationId: string, before: number) => Promise<ChatPage>;
+  GetChatAttachmentPreviews?: (runId: string) => Promise<AttachmentPreview[] | null>;
   SendPrompt?: (req: SendPromptReq) => Promise<SendPromptResult>;
+  GetAgentPromptOptions?: (cliId: string, model: string) => Promise<AgentPromptOptions>;
   ApplyConversation?: (convId: string) => Promise<void>;
 }
 
@@ -68,6 +73,18 @@ const fetchChat = async (id: string, before: number) => {
   return fetch(id, before);
 };
 
+const fetchChatAttachmentPreviews = async (runId: string) =>
+  await getAppBridge().GetChatAttachmentPreviews?.(runId) ?? [];
+
+const fetchPromptOptions = async (cliId: string, model: string) => {
+  const fetch = getAppBridge().GetAgentPromptOptions;
+  if (!fetch) throw new Error('Agent settings are unavailable');
+  return fetch(cliId, model);
+};
+
+const emptyAttachments: PromptAttachment[] = [];
+const clarificationAnswerStatuses = new Set(['ReadyForApply', 'Done', 'Failed']);
+
 export function App() {
   const locale = useLanguage((s) => s.locale);
   const t = useText();
@@ -77,6 +94,7 @@ export function App() {
   const activeRunId = useKabinStore((s) => s.activeRunId);
   const activeConversationId = useKabinStore((s) => s.activeConversationId);
   const selectedProjectId = useKabinStore((s) => s.selectedProjectId);
+  const hasProjects = useKabinStore((s) => s.projects.length > 0);
   const conversation = useKabinStore((s) => s.conversations.find((c) => c.id === s.activeConversationId));
   const clis = useKabinStore((s) => s.clis);
   const selectConversation = useKabinStore((s) => s.selectConversation);
@@ -100,21 +118,28 @@ export function App() {
   const [agentSetup, setAgentSetup] = useState<Record<string, { pending?: boolean; error?: string }>>({});
   const [updatingAgent, setUpdatingAgent] = useState<string | null>(null);
   const [drafts, setDrafts] = useDrafts();
+  const [preferences, setPreferences] = usePromptPreferences();
   const scope = draftScope(selectedProjectId, activeConversationId);
   const entry = drafts[scope];
   const savedText = entry?.text ?? '';
   const submitted = entry?.submitted;
-  const setDraft = useCallback((text: string) => {
-    setDrafts((saved) => ({ ...saved, [scope]: { text } }));
-  }, [scope, setDrafts]);
   const [initialSelectionLoaded, setInitialSelectionLoaded] = useState(false);
   const restoreSelection = useRef(false);
+  const conversationListRequest = useRef(0);
+  const sendingScopes = useRef(new Set<string>());
   const chat = useChatHistory(activeConversationId, activeRunId, runStatus === 'WaitingWorkers', fetchChat);
   const lastTurn = chat.recent?.turns[0];
-  const retryTurn = submitted && lastTurn?.runId === entry?.runId &&
+  const retryTurn = submitted !== undefined && lastTurn?.runId === entry?.runId &&
     (!savedText || savedText.trim() === submitted) && ['Failed', 'Interrupted', 'Cancelled'].includes(lastTurn?.status ?? '')
     ? lastTurn : undefined;
   const draft = retryTurn ? savedText || submitted || '' : savedText.trim() === submitted ? '' : savedText;
+  const attachments = (retryTurn ? entry?.submittedAttachments : entry?.attachments) ?? emptyAttachments;
+  const setDraft = useCallback((text: string) => {
+    setDrafts((saved) => ({ ...saved, [scope]: { text, attachments } }));
+  }, [attachments, scope, setDrafts]);
+  const setAttachments = (files: PromptAttachment[]) => {
+    setDrafts((saved) => ({ ...saved, [scope]: { text: draft, attachments: files } }));
+  };
   const [pickingProject, setPickingProject] = useState(false);
   const [projectError, setProjectError] = useState<string | null>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
@@ -149,7 +174,7 @@ export function App() {
     setDrafts((saved) => {
       const entry = saved[scope];
       if (entry?.runId !== lastTurn.runId || !['ReadyForApply', 'Done'].includes(lastTurn.status)) return saved;
-      return { ...saved, [scope]: { text: entry.text.trim() === entry.submitted ? '' : entry.text } };
+      return { ...saved, [scope]: { text: entry.text.trim() === entry.submitted ? '' : entry.text, attachments: entry.attachments } };
     });
   }, [activeConversationId, entry?.runId, lastTurn, scope, setDrafts]);
 
@@ -210,18 +235,20 @@ export function App() {
     }
   }, [selectProject, setProjects]);
 
-  const refreshConversations = useCallback(async (projectId: string) => {
+  const refreshConversations = useCallback(async () => {
     const fn = getAppBridge().ListConversations;
     if (!fn) return;
-    const conversations = (await fn(projectId)) ?? [];
-    if (useKabinStore.getState().selectedProjectId !== projectId) return;
+    const request = ++conversationListRequest.current;
+    const conversations = (await fn('')) ?? [];
+    const state = useKabinStore.getState();
+    if (request !== conversationListRequest.current) return;
     setConversations(conversations);
     if (!restoreSelection.current) {
       restoreSelection.current = true;
       try {
         const saved = JSON.parse(localStorage.getItem(chatSelectionKey) ?? '{}');
         const previous = conversations.find((conv) => conv.id === saved.conversationId && conv.projectId === saved.projectId);
-        if (previous) selectConversation(previous);
+        if (previous && previous.projectId === state.selectedProjectId && !state.activeConversationId) selectConversation(previous);
       } catch { /* A malformed selection can be replaced by normal navigation. */ }
       setInitialSelectionLoaded(true);
     }
@@ -250,12 +277,12 @@ export function App() {
   }, [locale]);
 
   useEffect(() => {
-    if (selectedProjectId) {
-      void refreshConversations(selectedProjectId);
+    if (hasProjects) {
+      void refreshConversations().catch(console.error);
     } else {
       setConversations([]);
     }
-  }, [selectedProjectId, refreshConversations, setConversations]);
+  }, [hasProjects, refreshConversations, setConversations]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -286,12 +313,16 @@ export function App() {
     const offPerm = rt.EventsOn('kabin:permission', (d) =>
       enqueuePermission(d as PendingPermission),
     );
+    const offTitle = rt.EventsOn('kabin:conversation-title', () => {
+      void refreshConversations().catch(console.error);
+    });
     return () => {
       offTel?.();
       offStream?.();
       offPerm?.();
+      offTitle?.();
     };
-  }, [applyTelemetry, appendStreamDelta, enqueuePermission]);
+  }, [applyTelemetry, appendStreamDelta, enqueuePermission, refreshConversations]);
 
   const handleAddProject = async () => {
     if (pickingProject) return;
@@ -310,7 +341,7 @@ export function App() {
       setDrafts((saved) => {
         const entry = saved[unassigned];
         const target = draftScope(project.id, null);
-        if (!entry?.text || saved[target]?.text) return saved;
+        if ((!entry?.text && !entry?.attachments?.length) || saved[target]?.text || saved[target]?.attachments?.length) return saved;
         return { ...saved, [unassigned]: { text: '' }, [target]: entry };
       });
       await refreshProjects();
@@ -324,31 +355,51 @@ export function App() {
   };
 
   const handleSendPrompt = useCallback(
-    async (prompt: string) => {
-      const bridge = getAppBridge();
+    async (prompt: string, clarificationRunId?: string) => {
+      const sendPrompt = getAppBridge().SendPrompt;
       const state = useKabinStore.getState();
       const language = useLanguage.getState().locale;
       const { projects, selectedProjectId, activeConversationId, composerMode, composerCliIds, composerPreset } =
         state;
-      if (draftScope(selectedProjectId, activeConversationId) !== scope) return;
+      const currentScope = draftScope(selectedProjectId, activeConversationId);
+      if (clarificationRunId && (currentScope !== scope || !activeConversationId || clarificationRunId !== state.activeRunId ||
+          !clarificationAnswerStatuses.has(state.runStatus))) {
+        throw new Error(translate(language, 'clarificationExpired'));
+      }
+      if (currentScope !== scope) return;
       const proj = projects.find((p) => p.id === selectedProjectId);
       if (!proj) throw new Error(translate(language, 'repositoryRequired'));
-      if (!bridge.SendPrompt) throw new Error(translate(language, 'desktopPrompt'));
-      const retry = retryTurn && retryTurn.runId === state.activeRunId && draft.trim() === prompt ? retryTurn : undefined;
+      if (!sendPrompt) throw new Error(translate(language, 'desktopPrompt'));
+      if (agentUpdateInProgress.current) throw new Error(translate(language, 'agentUpdating'));
+      const retry = !clarificationRunId && retryTurn && retryTurn.runId === state.activeRunId && draft.trim() === prompt
+        ? retryTurn : undefined;
       const retryCLIs = retry?.replies.filter((reply) => reply.status !== 'Done').map((reply) => reply.cliId);
       const issue = composerAgentIssue(state, retryCLIs);
       if (issue) throw new Error(translate(language, issue));
 
-      const res = await bridge.SendPrompt({
-        conversationId: activeConversationId ?? undefined,
-        retryRunId: retry?.runId,
-        projectId: proj.id,
-        repoDir: proj.repoDir,
-        mode: composerMode,
-        cliIds: composerCliIds,
-        capabilityPreset: composerPreset,
-        prompt,
-      });
+      if (sendingScopes.current.has(scope)) throw new Error(translate(language, 'promptSending'));
+      const sentAttachments = clarificationRunId ? emptyAttachments : attachments;
+      sendingScopes.current.add(scope);
+      let res: SendPromptResult;
+      try {
+        res = await sendPrompt({
+          conversationId: activeConversationId ?? undefined,
+          retryRunId: retry?.runId,
+          projectId: proj.id,
+          repoDir: proj.repoDir,
+          mode: composerMode,
+          cliIds: composerCliIds,
+          capabilityPreset: composerPreset,
+          selections: Object.fromEntries(composerCliIds.filter((id) => preferences[id]).map((id) => [id, {
+            model: preferences[id].model, effort: preferences[id].effort,
+          }])),
+          attachments: sentAttachments,
+          prompt,
+          locale: language,
+        });
+      } finally {
+        sendingScopes.current.delete(scope);
+      }
       const current = useKabinStore.getState();
       if (current.selectedProjectId === proj.id && current.activeConversationId === activeConversationId) {
         setActiveTurn(res.conversationId, res.runId);
@@ -358,14 +409,15 @@ export function App() {
         const from = draftScope(proj.id, activeConversationId);
         const to = draftScope(proj.id, res.conversationId);
         const text = saved[from]?.text ?? '';
-        const unsubmitted = text.trim() === prompt ? '' : text;
-        const accepted = { runId: res.runId, submitted: prompt };
-        if (from === to) return { ...saved, [to]: { ...accepted, text: unsubmitted } };
-        return { ...saved, [from]: { text: unsubmitted }, [to]: { ...accepted, text: saved[to]?.text ?? '' } };
+        const unsubmitted = !clarificationRunId && text.trim() === prompt ? '' : text;
+        const accepted = { runId: res.runId, submitted: prompt, submittedAttachments: sentAttachments };
+        const remaining = !clarificationRunId && saved[from]?.attachments === sentAttachments ? undefined : saved[from]?.attachments;
+        if (from === to) return { ...saved, [to]: { ...accepted, text: unsubmitted, attachments: remaining } };
+        return { ...saved, [from]: { text: unsubmitted, attachments: remaining }, [to]: { ...saved[to], ...accepted, text: saved[to]?.text ?? '' } };
       });
-      void refreshConversations(proj.id).catch(console.error);
+      void refreshConversations().catch(console.error);
     },
-    [draft, retryTurn, scope, setActiveTab, setActiveTurn, setDrafts, refreshConversations],
+    [attachments, draft, preferences, retryTurn, scope, setActiveTab, setActiveTurn, setDrafts, refreshConversations],
   );
 
   const handleRespondPermission = useCallback(
@@ -389,13 +441,13 @@ export function App() {
   const handleApplyConversation = useCallback(async () => {
     if (!activeConversationId) return;
     await getAppBridge().ApplyConversation?.(activeConversationId);
-    if (selectedProjectId) {
-      await refreshConversations(selectedProjectId);
-    }
-  }, [activeConversationId, selectedProjectId, refreshConversations]);
+    await refreshConversations();
+  }, [activeConversationId, refreshConversations]);
 
   const showRightDrawer = chatDrawerOpen && activeTab !== 'audit';
-  const statusKey = runStatusText[runStatus];
+  const awaitingClarification = Boolean(lastTurn && lastTurn.runId === activeRunId && conversation?.canContinue !== false &&
+    clarificationAnswerStatuses.has(runStatus) && lastTurn.replies.some((reply) => reply.clarification));
+  const statusKey = awaitingClarification ? 'awaitingClarification' : runStatusText[runStatus];
   const friendlyStatus = statusKey ? t(statusKey) : runStatus;
   const openAgents = () => setCliModalOpen(true);
   const updateAgent = async (id: string) => {
@@ -413,10 +465,10 @@ export function App() {
       setUpdatingAgent(null);
     }
   };
-  const startFresh = () => {
-    startNewConversation();
+  const startFresh = (projectId?: string) => {
+    startNewConversation(projectId);
     setActiveTab('chat');
-    promptRef.current?.focus();
+    requestAnimationFrame(() => promptRef.current?.focus());
   };
 
   return (
@@ -441,7 +493,7 @@ export function App() {
           </nav>
 
           <div className="workspace-actions">
-            <span className="run-status" role="status" data-status={runStatus}>
+            <span className="run-status" role="status" data-status={awaitingClarification ? 'AwaitingClarification' : runStatus}>
               <i />{friendlyStatus}
             </span>
             {activeTab !== 'audit' && (
@@ -464,6 +516,9 @@ export function App() {
               conversation={conversation} hasConversation={activeConversationId !== null} clis={clis}
               recent={chat.recent} archive={chat.archive} failure={chat.failure}
               nextBefore={chat.nextBefore} loadOlder={chat.loadOlder} reload={chat.reload}
+              fetchPreviews={fetchChatAttachmentPreviews}
+              onAnswerClarification={awaitingClarification ? (runId, question, answer) =>
+                handleSendPrompt(t('clarificationPrompt', { question, answer }), runId) : undefined}
               onManageAgents={openAgents}
             />}
             {activeTab === 'office3d' && (
@@ -493,12 +548,18 @@ export function App() {
           key={scope}
           draft={draft}
           setDraft={setDraft}
+          attachments={attachments}
+          setAttachments={setAttachments}
+          preferences={preferences}
+          onPreference={(id, choice) => setPreferences((saved) => ({ ...saved, [id]: choice }))}
+          fetchPromptOptions={fetchPromptOptions}
           inputRef={promptRef}
           onSend={handleSendPrompt}
           onCancel={async () => {
             if (activeRunId) await getAppBridge().CancelRun?.(activeRunId);
           }}
           onApply={handleApplyConversation}
+          allowApply={Boolean(lastTurn && lastTurn.runId === activeRunId && lastTurn.status !== 'WaitingWorkers' && !awaitingClarification)}
           onSelectProject={() => void handleAddProject()}
           onManageAgents={openAgents}
           onStartFresh={startFresh}

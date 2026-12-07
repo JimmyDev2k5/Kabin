@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -26,14 +27,17 @@ const maxIdleLiveSessions = 4
 
 // SendPromptReq starts a new conversation or sends a follow-up prompt in an existing one.
 type SendPromptReq struct {
-	ConversationID   string               `json:"conversationId,omitempty"`
-	RetryRunID       string               `json:"retryRunId,omitempty"`
-	ProjectID        string               `json:"projectId"`
-	RepoDir          string               `json:"repoDir"`
-	Mode             ConversationMode     `json:"mode"`
-	CLIIDs           []string             `json:"cliIds"`
-	CapabilityPreset acp.CapabilityPreset `json:"capabilityPreset"`
-	Prompt           string               `json:"prompt"`
+	ConversationID   string                         `json:"conversationId,omitempty"`
+	RetryRunID       string                         `json:"retryRunId,omitempty"`
+	ProjectID        string                         `json:"projectId"`
+	RepoDir          string                         `json:"repoDir"`
+	Mode             ConversationMode               `json:"mode"`
+	CLIIDs           []string                       `json:"cliIds"`
+	CapabilityPreset acp.CapabilityPreset           `json:"capabilityPreset"`
+	Prompt           string                         `json:"prompt"`
+	Locale           string                         `json:"locale,omitempty"`
+	Selections       map[string]acp.PromptSelection `json:"selections,omitempty"`
+	Attachments      []PromptAttachment             `json:"attachments,omitempty"`
 }
 
 // SendPromptResult returns the conversation ID and turn run ID.
@@ -116,8 +120,15 @@ func (c *Coordinator) UpdateAgent(cliID string, update func() error) error {
 // SendPrompt creates a conversation on the first turn (or reuses the existing
 // conversation's worktree & persistent ACP session on follow-up turns).
 func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPromptResult, error) {
-	if req.Prompt == "" {
+	if req.Prompt == "" && len(req.Attachments) == 0 {
 		return SendPromptResult{}, fmt.Errorf("prompt cannot be empty")
+	}
+	if req.CapabilityPreset != "" && req.CapabilityPreset != acp.PresetAskAll && req.CapabilityPreset != acp.PresetWorktreeEdits {
+		return SendPromptResult{}, fmt.Errorf("unknown permission preset")
+	}
+	attachments, names, err := attachmentContent(req.Attachments)
+	if err != nil {
+		return SendPromptResult{}, err
 	}
 	if req.RetryRunID != "" && req.ConversationID == "" {
 		return SendPromptResult{}, fmt.Errorf("a retry requires its original conversation")
@@ -181,14 +192,10 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 		}
 
 		cliJSON, _ := json.Marshal(req.CLIIDs)
-		title := req.Prompt
-		if chars := []rune(title); len(chars) > 60 {
-			title = string(chars[:60]) + "..."
-		}
 		create = &store.ConversationRecord{
 			ID:               convID,
 			ProjectID:        req.ProjectID,
-			Title:            title,
+			Title:            fallbackConversationTitle(req.Prompt, names),
 			Mode:             string(req.Mode),
 			CLIIDsJSON:       string(cliJSON),
 			CapabilityPreset: string(req.CapabilityPreset),
@@ -223,13 +230,21 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 
 	}
 
+	preset := req.CapabilityPreset
+	if preset == "" {
+		preset = conv.preset
+	}
+	for i, name := range names {
+		names[i] = store.RedactSecrets(name)
+	}
 	var retryAgents map[string]bool
 	if req.RetryRunID != "" {
 		page, err := c.store.ChatHistory(ctx, conv.id, 0, 1)
 		if err != nil {
 			return SendPromptResult{}, err
 		}
-		if len(page.Turns) == 0 || page.Turns[0].RunID != req.RetryRunID || page.Turns[0].Prompt != store.RedactSecrets(req.Prompt) {
+		if len(page.Turns) == 0 || page.Turns[0].RunID != req.RetryRunID || page.Turns[0].Prompt != store.RedactSecrets(req.Prompt) ||
+			!slices.Equal(page.Turns[0].Attachments, names) {
 			return SendPromptResult{}, fmt.Errorf("this attempt can no longer be retried")
 		}
 		turn := page.Turns[0]
@@ -261,12 +276,19 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 	conv.turnCancel = turnCancel
 	conv.mu.Unlock()
 
+	previews := slices.Clone(req.Attachments)
+	for i, name := range names {
+		previews[i].Name = name
+	}
 	run := store.RunRecord{
-		ID:             runID,
-		ConversationID: conv.id,
-		RepoDir:        conv.repoDir,
-		BaseRef:        conv.baseRef,
-		Status:         string(RunWaitingWorkers),
+		ID:                 runID,
+		ConversationID:     conv.id,
+		RepoDir:            conv.repoDir,
+		BaseRef:            conv.baseRef,
+		Status:             string(RunWaitingWorkers),
+		AttachmentNames:    names,
+		AttachmentPreviews: previews,
+		CapabilityPreset:   string(preset),
 	}
 
 	ar := &activeRun{
@@ -321,13 +343,17 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 	c.convs[conv.id] = conv
 	c.runs[runID] = ar
 	c.mu.Unlock()
+	conv.preset = preset
 	c.emitRunTelemetry(ar)
 
-	go c.executeConversationTurn(turnCtx, conv, ar, req.Prompt)
+	go c.executeConversationTurn(turnCtx, conv, ar, req, preset, attachments)
+	if create != nil && c.runner == nil {
+		go c.nameConversation(ctx, *create, req, names)
+	}
 	return SendPromptResult{ConversationID: conv.id, RunID: runID}, nil
 }
 
-func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *activeConversation, ar *activeRun, prompt string) {
+func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *activeConversation, ar *activeRun, req SendPromptReq, preset acp.CapabilityPreset, attachments []acp.ContentBlock) {
 	var wg sync.WaitGroup
 	var errMu sync.Mutex
 	var anyErr bool
@@ -343,7 +369,7 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 		go func(aID, cID, wt string) {
 			defer wg.Done()
 
-			broker := acp.NewPermissionBroker(wt, conv.preset, func(req acp.PendingPermission) {
+			broker := acp.NewPermissionBroker(wt, preset, func(req acp.PendingPermission) {
 				c.mu.Lock()
 				c.permMeta[req.ID] = req
 				c.mu.Unlock()
@@ -366,7 +392,7 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 
 			var runErr error
 			if c.runner != nil {
-				runErr = c.runner.RunWorker(turnCtx, ar.id, WorkerSpec{AgentID: aID, CLIID: cID, Prompt: prompt}, wt, WorkerCallbacks{
+				runErr = c.runner.RunWorker(turnCtx, ar.id, WorkerSpec{AgentID: aID, CLIID: cID, Prompt: req.Prompt}, wt, WorkerCallbacks{
 					Broker: broker,
 					OnStatus: func(status, activeTool string) {
 						c.setAgentState(ar, aID, status, activeTool)
@@ -374,7 +400,7 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 					OnStream: onStream,
 				})
 			} else {
-				runErr = c.runPersistentACP(turnCtx, conv, ar, aID, cID, wt, prompt, broker, onStream)
+				runErr = c.runPersistentACP(turnCtx, conv, ar, aID, cID, wt, req.Prompt, req.Selections[cID], attachments, broker, onStream)
 			}
 			if runErr != nil && turnCtx.Err() == nil {
 				ar.mu.Lock()
@@ -383,6 +409,10 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 				failure := map[string]string{"agent": cID, "stage": stage}
 				if errors.Is(runErr, errToolWithoutReply) {
 					failure["reason"] = "tool_failed"
+				} else if errors.Is(runErr, errPromptConfig) {
+					failure["reason"] = "prompt_config"
+				} else if errors.Is(runErr, errUnsupportedImage) {
+					failure["reason"] = "image_unsupported"
 				} else if reason := acp.AccessFailure(runErr); reason != "" && (stage == "initialize" || stage == "session/new" || stage == "session/prompt") {
 					failure["reason"] = reason
 				}
@@ -450,9 +480,14 @@ func (c *Coordinator) runPersistentACP(
 	conv *activeConversation,
 	ar *activeRun,
 	agentID, cliID, wtPath, prompt string,
+	selection acp.PromptSelection,
+	attachments []acp.ContentBlock,
 	broker *acp.PermissionBroker,
 	onStream func(string, string),
 ) error {
+	if prompt == "" {
+		prompt = "Briefly describe the attached material in the user's language."
+	}
 	var output promptOutput
 	update := func(u acp.SessionUpdateParams) {
 		output.observe(u.Update)
@@ -554,8 +589,23 @@ func (c *Coordinator) runPersistentACP(
 		sess.client.BindTurn(turnCtx, ar.id, broker, update, diagnostic)
 	}
 
+	for _, attachment := range attachments {
+		if attachment.Type == "image" && !sess.client.PromptOptions().Images {
+			return errUnsupportedImage
+		}
+	}
+	if selection != (acp.PromptSelection{}) {
+		c.setAgentState(ar, agentID, "Thinking", "session/set_config_option")
+		configCtx, cancel := context.WithTimeout(turnCtx, 20*time.Second)
+		err := sess.client.ConfigurePrompt(configCtx, sess.sessionID, selection)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("%w: %v", errPromptConfig, err)
+		}
+	}
+	content := append([]acp.ContentBlock{{Type: "text", Text: clarificationInstructions + "\n\n" + prompt}}, attachments...)
 	c.setAgentState(ar, agentID, "Coding", "session/prompt")
-	if err := sess.client.Prompt(turnCtx, sess.sessionID, prompt); err != nil {
+	if err := sess.client.PromptContent(turnCtx, sess.sessionID, content); err != nil {
 		if turnCtx.Err() != nil {
 			_ = sess.client.Cancel(sess.sessionID)
 		}

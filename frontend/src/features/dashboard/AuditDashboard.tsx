@@ -66,7 +66,7 @@ export const AuditDashboard: React.FC<AuditDashboardProps> = ({
     <div className="workspace-detail audit-view">
       <div className="detail-intro flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1>{t('audit')}</h1>
+          <h1 className="text-accent">{t('audit')}</h1>
           <p>{selectedAgentId ? t('showingEvents', { agent: selectedAgentId }) : t('auditDescription')}</p>
         </div>
         {activeRunId && selectedAgentId && agentsById[selectedAgentId]?.diffCount > 0 && (

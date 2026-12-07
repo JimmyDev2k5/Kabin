@@ -1,8 +1,8 @@
 import {
   Activity, ArrowDown, ArrowDownLeft, ArrowRight, ArrowUp, ArrowUpRight, Bot, Box, Bug, Check, ChevronDown,
   CircleAlert, CodeXml, Coffee, Copy, FileDiff, FileText, FlaskConical, Folder, Footprints, GitFork, Globe,
-  Languages, Layers, Lightbulb, ListChecks, MessageSquare, PanelLeft, Pause, Play, Plus, RefreshCw, Search,
-  ShieldCheck, SlidersHorizontal, Square, SquareTerminal, X,
+  Languages, Layers, Lightbulb, ListChecks, MessageSquare, PanelLeft, Paperclip, Pause, Play, Plus, RefreshCw, Search,
+  ShieldCheck, SlidersHorizontal, Sparkles, Square, SquareTerminal, X,
   type LucideProps,
 } from 'lucide-react';
 
@@ -36,6 +36,7 @@ const icons = {
   listChecks: ListChecks,
   message: MessageSquare,
   panel: PanelLeft,
+  paperclip: Paperclip,
   pause: Pause,
   play: Play,
   plus: Plus,
@@ -43,6 +44,7 @@ const icons = {
   search: Search,
   settings: SlidersHorizontal,
   shield: ShieldCheck,
+  sparkles: Sparkles,
   stopsquare: Square,
   terminal: SquareTerminal,
 } as const;

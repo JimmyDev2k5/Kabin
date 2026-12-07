@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS runs (
   ended_at INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS chat_attachment_previews (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  payload_json TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS agent_sessions (
   id TEXT PRIMARY KEY,
   run_id TEXT NOT NULL REFERENCES runs(id),

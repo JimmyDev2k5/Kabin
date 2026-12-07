@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react';
-import type { ChatPage } from '../../types/kabin';
+import type { ChatPage, PromptAttachment, PromptPreference } from '../../types/kabin';
 
-export type Draft = { text: string; runId?: string; submitted?: string };
+export type Draft = {
+  text: string;
+  runId?: string;
+  submitted?: string;
+  attachments?: PromptAttachment[];
+  submittedAttachments?: PromptAttachment[];
+};
 const draftStorage = 'kabin.chat.drafts';
+const preferenceStorage = 'kabin.chat.promptPreferences';
 
 export function useDrafts() {
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() => {
@@ -14,6 +21,18 @@ export function useDrafts() {
     catch { /* The current window still retains its drafts. */ }
   }, [drafts]);
   return [drafts, setDrafts] as const;
+}
+
+export function usePromptPreferences() {
+  const [preferences, setPreferences] = useState<Record<string, PromptPreference>>(() => {
+    try { return JSON.parse(localStorage.getItem(preferenceStorage) ?? '{}') ?? {}; }
+    catch { return {}; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(preferenceStorage, JSON.stringify(preferences)); }
+    catch { /* The choices still apply to this launch. */ }
+  }, [preferences]);
+  return [preferences, setPreferences] as const;
 }
 
 export type FetchChat = (id: string, before: number) => Promise<ChatPage>;

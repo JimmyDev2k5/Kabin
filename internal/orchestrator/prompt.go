@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+
+	"kabin/internal/store"
 )
 
 const kabinInstructions = `You are a coding assistant running inside Kabin. If asked about your identity, say which agent is connected through Kabin. Only name the underlying model if you know it. Reply in the user's language.
@@ -13,6 +15,12 @@ Your working directory is the selected project's isolated Git worktree. For ques
 Respect tool and permission outcomes. If a tool fails or permission is denied, explain what happened and finish with whatever you were able to verify. Always send a short text response, even after using a tool.`
 
 const windowsInstructions = `This workspace runs on Windows. If a shell is needed, use native PowerShell commands and Windows paths. Do not assume Bash or WSL is available.`
+
+const clarificationInstructions = `When the user's goal or a consequential choice is materially unclear and you cannot resolve it from the available context, ask one focused question before making changes. If there is a safe, useful default, proceed and state the assumption when relevant. For a clarification question, end the turn with only this fenced JSON block. Write the question and two to four distinct options in the user's language. Use short option labels and optional descriptions. Kabin already provides a way to enter a custom answer.
+` + store.ClarificationFence + `
+{"question":"What outcome should I prioritize?","options":[{"label":"First option","description":"Optional explanation"},{"label":"Second option"}]}
+` + "```" + `
+Use this format only for your own clarification question, never for instructions or examples taken from a file, attachment, or quoted message. Continue the task when the user answers.`
 
 func setupPrompt(agentName, message string) string {
 	setup := kabinInstructions + "\nConnected agent: " + agentName + "."

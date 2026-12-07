@@ -1,5 +1,5 @@
 import * as Select from '@radix-ui/react-select';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 
 interface ChoiceSelectProps {
   label: string;
@@ -9,13 +9,18 @@ interface ChoiceSelectProps {
   placeholder?: string;
   compactLabel?: string;
   sidebar?: boolean;
+  disabled?: boolean;
+  icon?: IconName;
+  iconOnly?: boolean;
 }
 
-export function ChoiceSelect({ label, value, options, onChange, placeholder, compactLabel, sidebar }: ChoiceSelectProps) {
+export function ChoiceSelect({ label, value, options, onChange, placeholder, compactLabel, sidebar, disabled, icon, iconOnly }: ChoiceSelectProps) {
   return (
-    <Select.Root value={value} onValueChange={onChange}>
-      <Select.Trigger className="choice-trigger" aria-label={label}>
-        <Select.Value placeholder={placeholder}>{compactLabel}</Select.Value>
+    <Select.Root value={value} onValueChange={onChange} disabled={disabled}>
+      <Select.Trigger className="choice-trigger" aria-label={label} aria-description={iconOnly ? compactLabel : undefined}
+        title={iconOnly ? compactLabel : undefined}>
+        {icon && <span className="choice-leading-icon"><Icon name={icon} /></span>}
+        <Select.Value className={iconOnly ? 'sr-only' : undefined} placeholder={placeholder}>{compactLabel}</Select.Value>
         <Select.Icon asChild><Icon name="chevron" /></Select.Icon>
       </Select.Trigger>
       <Select.Portal>

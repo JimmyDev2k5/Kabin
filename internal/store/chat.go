@@ -9,16 +9,17 @@ import (
 )
 
 type ChatReply struct {
-	AgentID       string         `json:"agentId"`
-	CLIID         string         `json:"cliId"`
-	Status        string         `json:"status"`
-	Text          string         `json:"text"`
-	ErrorStage    string         `json:"errorStage,omitempty"`
-	ErrorReason   string         `json:"errorReason,omitempty"`
-	LastMessageID int64          `json:"lastMessageId,omitempty"`
-	Thought       bool           `json:"thought,omitempty"`
-	Tools         []ChatTool     `json:"tools,omitempty"`
-	Plan          []ChatPlanStep `json:"plan,omitempty"`
+	AgentID       string                 `json:"agentId"`
+	CLIID         string                 `json:"cliId"`
+	Status        string                 `json:"status"`
+	Text          string                 `json:"text"`
+	ErrorStage    string                 `json:"errorStage,omitempty"`
+	ErrorReason   string                 `json:"errorReason,omitempty"`
+	LastMessageID int64                  `json:"lastMessageId,omitempty"`
+	Thought       bool                   `json:"thought,omitempty"`
+	Tools         []ChatTool             `json:"tools,omitempty"`
+	Plan          []ChatPlanStep         `json:"plan,omitempty"`
+	Clarification *ClarificationQuestion `json:"clarification,omitempty"`
 }
 
 type ChatTool struct {
@@ -35,13 +36,15 @@ type ChatPlanStep struct {
 }
 
 type ChatTurn struct {
-	RunID           string      `json:"runId"`
-	Status          string      `json:"status"`
-	Prompt          string      `json:"prompt"`
-	Replies         []ChatReply `json:"replies"`
-	LegacyUncertain bool        `json:"legacyUncertain,omitempty"`
-	StartedAt       int64       `json:"startedAt"`
-	EndedAt         *int64      `json:"endedAt,omitempty"`
+	RunID                 string      `json:"runId"`
+	Status                string      `json:"status"`
+	Prompt                string      `json:"prompt"`
+	Attachments           []string    `json:"attachments,omitempty"`
+	HasAttachmentPreviews bool        `json:"hasAttachmentPreviews,omitempty"`
+	Replies               []ChatReply `json:"replies"`
+	LegacyUncertain       bool        `json:"legacyUncertain,omitempty"`
+	StartedAt             int64       `json:"startedAt"`
+	EndedAt               *int64      `json:"endedAt,omitempty"`
 }
 
 type ChatPage struct {
@@ -49,15 +52,40 @@ type ChatPage struct {
 	NextBefore int64      `json:"nextBefore"`
 }
 
+// AttachmentPreview contains the local preview of a file sent in a chat turn.
+type AttachmentPreview struct {
+	Name     string `json:"name"`
+	Text     string `json:"text,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+	Data     string `json:"data,omitempty"`
+}
+
+// GetAttachmentPreviews loads file contents separately from the polled chat history.
+func (s *SQLiteStore) GetAttachmentPreviews(ctx context.Context, runID string) ([]AttachmentPreview, error) {
+	var payload string
+	err := s.db.QueryRowContext(ctx, `SELECT payload_json FROM chat_attachment_previews WHERE run_id = ?`, runID).Scan(&payload)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var previews []AttachmentPreview
+	err = json.Unmarshal([]byte(payload), &previews)
+	return previews, err
+}
+
 // ChatHistory projects the audit log into messages using a stable, newest-first cursor.
 func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, limit int) (ChatPage, error) {
 	page := ChatPage{Turns: []ChatTurn{}}
 	rows, err := s.db.QueryContext(ctx, `WITH recent AS (
-	 SELECT rowid AS cursor, id, status, chat_stream_bound, created_at, ended_at FROM runs
+	 SELECT rowid AS cursor, id, status, chat_stream_bound, created_at, ended_at, chat_attachment_names FROM runs
 	 WHERE conversation_id = ? AND (? = 0 OR rowid < ?)
 	 ORDER BY rowid DESC LIMIT ?
 	)
-	SELECT r.cursor, r.id, r.status, r.created_at, r.ended_at, a.id, a.cli_id, a.status, a.prompt, e.id, e.kind,
+	SELECT r.cursor, r.id, r.status, r.created_at, r.ended_at, r.chat_attachment_names,
+	  EXISTS (SELECT 1 FROM chat_attachment_previews p WHERE p.run_id = r.id),
+	  a.id, a.cli_id, a.status, a.prompt, e.id, e.kind,
 	  CASE WHEN e.kind = 'acp_update' AND json_valid(e.payload_json) THEN
 	    CASE WHEN json_extract(e.payload_json, '$.sessionUpdate') = 'agent_thought_chunk'
 	      THEN '{"sessionUpdate":"agent_thought_chunk"}' ELSE e.payload_json END
@@ -80,7 +108,11 @@ func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, 
 	flush := func() {
 		if prevAgent != "" {
 			turn := &page.Turns[len(page.Turns)-1]
-			turn.Replies[len(turn.Replies)-1].Text = RedactSecrets(text.String())
+			reply := &turn.Replies[len(turn.Replies)-1]
+			reply.Text = RedactSecrets(text.String())
+			if reply.Status == "Done" {
+				reply.Clarification = parseClarification(text.String())
+			}
 			text.Reset()
 		}
 	}
@@ -88,10 +120,10 @@ func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, 
 		var cursor, startedAt int64
 		var endedAt *int64
 		var eventID sql.NullInt64
-		var run, status, agent, cli, agentStatus, prompt string
+		var run, status, agent, cli, agentStatus, prompt, attachmentsJSON string
 		var kind, payload sql.NullString
-		var uncertain bool
-		if err := rows.Scan(&cursor, &run, &status, &startedAt, &endedAt, &agent, &cli, &agentStatus, &prompt, &eventID, &kind, &payload, &uncertain); err != nil {
+		var uncertain, hasPreviews bool
+		if err := rows.Scan(&cursor, &run, &status, &startedAt, &endedAt, &attachmentsJSON, &hasPreviews, &agent, &cli, &agentStatus, &prompt, &eventID, &kind, &payload, &uncertain); err != nil {
 			return page, err
 		}
 		if run != prevRun || agent != prevAgent {
@@ -102,8 +134,10 @@ func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, 
 					page.NextBefore = lastCursor
 					break
 				}
-				page.Turns = append(page.Turns, ChatTurn{RunID: run, Status: status, Prompt: prompt, Replies: []ChatReply{},
-					LegacyUncertain: uncertain, StartedAt: startedAt, EndedAt: endedAt})
+				var attachments []string
+				_ = json.Unmarshal([]byte(attachmentsJSON), &attachments)
+				page.Turns = append(page.Turns, ChatTurn{RunID: run, Status: status, Prompt: prompt, Attachments: attachments, Replies: []ChatReply{},
+					HasAttachmentPreviews: hasPreviews, LegacyUncertain: uncertain, StartedAt: startedAt, EndedAt: endedAt})
 				lastCursor, prevRun = cursor, run
 			}
 			turn := &page.Turns[len(page.Turns)-1]
@@ -244,9 +278,24 @@ func (s *SQLiteStore) CreateChatTurn(ctx context.Context, conversation *Conversa
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, conversation_id, repo_dir, base_ref, status, created_at, chat_stream_bound) VALUES (?, ?, ?, ?, ?, ?, 1)`,
-		run.ID, run.ConversationID, run.RepoDir, run.BaseRef, run.Status, now); err != nil {
+	names, _ := json.Marshal(run.AttachmentNames)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, conversation_id, repo_dir, base_ref, status, created_at, chat_stream_bound, chat_attachment_names) VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+		run.ID, run.ConversationID, run.RepoDir, run.BaseRef, run.Status, now, string(names)); err != nil {
 		return err
+	}
+	if len(run.AttachmentPreviews) > 0 {
+		previews := make([]AttachmentPreview, len(run.AttachmentPreviews))
+		for i, preview := range run.AttachmentPreviews {
+			preview.Text = RedactSecrets(preview.Text)
+			previews[i] = preview
+		}
+		payload, err := json.Marshal(previews)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO chat_attachment_previews (run_id, payload_json) VALUES (?, ?)`, run.ID, string(payload)); err != nil {
+			return err
+		}
 	}
 	for _, a := range agents {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_sessions (id, run_id, cli_id, worktree_path, branch_name, status, prompt, created_at)
@@ -254,7 +303,7 @@ func (s *SQLiteStore) CreateChatTurn(ctx context.Context, conversation *Conversa
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE conversations SET updated_at = ? WHERE id = ?`, now, run.ConversationID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE conversations SET updated_at = ?, capability_preset = COALESCE(NULLIF(?, ''), capability_preset) WHERE id = ?`, now, run.CapabilityPreset, run.ConversationID); err != nil {
 		return err
 	}
 	return tx.Commit()

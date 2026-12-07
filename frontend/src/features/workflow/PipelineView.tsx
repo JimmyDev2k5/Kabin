@@ -16,7 +16,7 @@ export const PipelineView: React.FC = () => {
   return (
     <div className="workspace-detail">
       <div className="detail-intro">
-        <h1>{t('runPipeline')}</h1>
+        <h1 className="text-accent">{t('runPipeline')}</h1>
         <p>{t('pipelineDescription')}</p>
       </div>
       <div className="pipeline-grid">

@@ -407,7 +407,7 @@ func (c *Coordinator) recordStream(runID, agentID, kind, payload string) {
 		RunID: runID, AgentID: agentID, Kind: kind, PayloadJSON: payload,
 	})
 	c.batcher.EmitStream(StreamDelta{
-		RunID: runID, AgentID: agentID, Kind: kind, AuditID: id, PayloadJSON: store.RedactSecrets(payload),
+		RunID: runID, AgentID: agentID, Kind: kind, AuditID: id, PayloadJSON: store.RedactAuditPayload(payload),
 	})
 }
 

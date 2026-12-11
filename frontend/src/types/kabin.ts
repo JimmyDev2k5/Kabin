@@ -37,6 +37,23 @@ export interface ConversationRecord {
   createdAt: number;
   updatedAt: number;
   canContinue?: boolean;
+  agentProfile?: AgentProfile;
+}
+
+export type AgentColor = 'mint' | 'sky' | 'violet' | 'amber';
+
+export interface AgentProfile {
+  id: string;
+  name: string;
+  role: string;
+  cliId: string;
+  instructions: string;
+  color: AgentColor;
+}
+
+export interface OfficeAgentProfile {
+  profile: AgentProfile;
+  assigned: boolean;
 }
 
 export interface CLIStatus {
@@ -56,6 +73,8 @@ export interface CLIStatus {
 
 export interface TelemetryAgentState {
   agentId: string;
+  profileId?: string;
+  displayName?: string;
   cliId: string;
   status: AgentStatus;
   activeTool?: string;
@@ -107,6 +126,18 @@ export interface AuditPage {
   hasMore: boolean;
 }
 
+export interface FileDiffEntry {
+  id: number;
+  agentId: string;
+  filePath: string;
+  status: string;
+}
+
+export interface FileDiffPage {
+  files: FileDiffEntry[];
+  nextAfter: number;
+}
+
 export interface ChatTurn {
   runId: string;
   status: string;
@@ -145,6 +176,7 @@ export interface ChatPage {
 
 export interface SendPromptReq {
   conversationId?: string;
+  agentProfileId?: string;
   retryRunId?: string;
   projectId: string;
   repoDir: string;

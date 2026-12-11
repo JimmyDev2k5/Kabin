@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  AgentProfile,
   CapabilityPreset,
   CLIStatus,
   ConversationMode,
@@ -12,7 +13,7 @@ import type {
   TelemetrySnapshot,
 } from '../types/kabin';
 
-export type ActiveTab = 'chat' | 'office3d' | 'pipeline' | 'audit';
+export type ActiveTab = 'chat' | 'office3d' | 'pipeline' | 'audit' | 'preview' | 'agents';
 export const maxFanOutAgents = 4;
 export type AgentScan = 'scanning' | 'done' | 'error';
 
@@ -30,6 +31,7 @@ interface KabinState {
   composerCliIds: string[];
   composerPreset: CapabilityPreset;
   composerAgentChoiceMade: boolean;
+  composerProfile: Pick<AgentProfile, 'id' | 'name' | 'cliId'> | null;
 
   activeRunId: string | null;
   runStatus: string;
@@ -53,6 +55,7 @@ interface KabinState {
   startNewConversation: (projectId?: string) => void;
   setComposerMode: (mode: ConversationMode) => void;
   toggleComposerCli: (cliId: string) => void;
+  chooseComposerProfile: (profile: AgentProfile) => void;
   setComposerPreset: (preset: CapabilityPreset) => void;
   setSelectedAgentId: (agentId: string | null) => void;
   setCLIs: (clis: CLIStatus[]) => void;
@@ -74,6 +77,7 @@ const freshComposer = (clis: CLIStatus[]) => ({
   composerCliIds: defaultAgents(clis),
   composerPreset: 'ask_all' as const,
   composerAgentChoiceMade: false,
+  composerProfile: null,
 });
 
 export function composerAgentIssue(state: KabinState, retryCLIs?: string[]) {
@@ -146,7 +150,7 @@ export const useKabinStore = create<KabinState>((set) => ({
   selectConversation: (conv) =>
     set(() => {
       if (!conv) {
-        return { activeConversationId: null };
+        return { activeConversationId: null, composerProfile: null };
       }
       let parsedClis: string[] = [];
       try {
@@ -172,6 +176,7 @@ export const useKabinStore = create<KabinState>((set) => ({
         composerMode: conv.mode,
         composerCliIds: parsedClis,
         composerPreset: conv.capabilityPreset,
+        composerProfile: conv.agentProfile ?? null,
       };
     }),
 
@@ -192,13 +197,14 @@ export const useKabinStore = create<KabinState>((set) => ({
   setComposerMode: (mode) =>
     set((s) => ({
       composerMode: mode,
+      composerProfile: mode === 'fanout' ? null : s.composerProfile,
       composerCliIds: mode === 'single' ? s.composerCliIds.slice(0, 1) : s.composerCliIds,
     })),
 
   toggleComposerCli: (cliId) =>
     set((s) => {
       if (s.composerMode === 'single') {
-        return { composerCliIds: [cliId], composerAgentChoiceMade: true };
+        return { composerCliIds: [cliId], composerAgentChoiceMade: true, composerProfile: null };
       }
       const exists = s.composerCliIds.includes(cliId);
       if (exists) {
@@ -208,6 +214,12 @@ export const useKabinStore = create<KabinState>((set) => ({
       return { composerCliIds: [...s.composerCliIds, cliId], composerAgentChoiceMade: true };
     }),
 
+  chooseComposerProfile: ({ id, name, cliId }) => set({
+    composerProfile: { id, name, cliId },
+    composerMode: 'single',
+    composerCliIds: [cliId],
+    composerAgentChoiceMade: true,
+  }),
   setComposerPreset: (preset) => set({ composerPreset: preset }),
   setSelectedAgentId: (agentId) => set({ selectedAgentId: agentId }),
   setCLIs: (clis) => set((state) => ({

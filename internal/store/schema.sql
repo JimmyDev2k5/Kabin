@@ -76,3 +76,23 @@ CREATE TABLE IF NOT EXISTS permission_decisions (
   decision TEXT NOT NULL,
   decided_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS content_demo (
+  slot INTEGER PRIMARY KEY CHECK (slot = 1),
+  snapshot_json BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_profiles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL,
+  cli_id TEXT NOT NULL,
+  instructions TEXT NOT NULL,
+  color TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS office_agents (
+  room_id TEXT NOT NULL,
+  profile_id TEXT NOT NULL REFERENCES agent_profiles(id) ON DELETE CASCADE,
+  PRIMARY KEY (room_id, profile_id)
+);

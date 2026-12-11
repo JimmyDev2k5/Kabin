@@ -8,10 +8,13 @@ import { ChatPanel } from './features/chat/ChatPanel';
 import { ConversationView } from './features/chat/ConversationView';
 import { useChatHistory, useDrafts, usePromptPreferences } from './features/chat/useChat';
 import { AuditDashboard } from './features/dashboard/AuditDashboard';
-import { PipelineView } from './features/workflow/PipelineView';
+import { useAgentProfiles, type AgentProfilesBridge } from './features/agents/useAgentProfiles';
+import type { CodingGraphRun } from './features/workflow/codingGraph';
+import { useContentDemo, type ContentDemoBridge } from './features/workflow/useContentDemo';
 import { composerAgentIssue, useKabinStore, type ActiveTab } from './stores/useKabinStore';
 import { runStatusText, translate, useLanguage, useText, type Locale, type Message } from './i18n';
 import type {
+  AgentProfile,
   AuditPage,
   AttachmentPreview,
   AgentStatus,
@@ -19,6 +22,8 @@ import type {
   ChatPage,
   CLIStatus,
   ConversationRecord,
+  FileDiffPage,
+  OfficeAgentProfile,
   PendingPermission,
   PermissionDecision,
   ProjectRecord,
@@ -29,13 +34,15 @@ import type {
   TelemetrySnapshot,
 } from './types/kabin';
 
-interface WailsAppBridge {
+interface WailsAppBridge extends ContentDemoBridge, AgentProfilesBridge {
   DiscoverCLIs?: () => Promise<CLIStatus[]>;
   InstallAdapter?: (id: string) => Promise<void>;
   UpdateAgent?: (id: string) => Promise<void>;
   CancelRun?: (runId: string) => Promise<void>;
   RespondPermission?: (reqId: string, decision: PermissionDecision) => Promise<void>;
   GetRunAudit?: (runId: string, cursor: number, limit: number) => Promise<AuditPage>;
+  ListRunDiffs?: (runId: string, agentId: string, after: number) => Promise<FileDiffPage>;
+  GetRunDiff?: (runId: string, diffId: number) => Promise<string>;
   ApplyWorkerDiff?: (runId: string, agentId: string) => Promise<void>;
   SelectRepoDir?: () => Promise<string>;
   SelectRepoDirForLanguage?: (locale: Locale) => Promise<string>;
@@ -55,11 +62,31 @@ const getAppBridge = (): WailsAppBridge =>
 const OfficeScene = lazy(() =>
   import('./features/office3d/OfficeScene').then((module) => ({ default: module.OfficeScene })),
 );
+const AgentProfilesView = lazy(() =>
+  import('./features/agents/AgentProfilesView').then((module) => ({ default: module.AgentProfilesView })),
+);
+const PipelineView = lazy(() =>
+  import('./features/workflow/PipelineView').then((module) => ({ default: module.PipelineView })),
+);
+const ContentPipeline = lazy(() =>
+  import('./features/workflow/ContentDemo').then((module) => ({ default: module.ContentPipeline })),
+);
+const ContentPreview = lazy(() =>
+  import('./features/workflow/ContentDemo').then((module) => ({ default: module.ContentPreview })),
+);
+
+interface RunInspection {
+  conversationId: string | null;
+  runId: string;
+  auditAgent?: string | null;
+  auditView?: 'activity' | 'changes';
+}
 
 const workspaceViews: { id: ActiveTab; label: Message; icon: IconName }[] = [
   { id: 'chat', label: 'chat', icon: 'message' },
   { id: 'office3d', label: 'office', icon: 'cube' },
   { id: 'pipeline', label: 'pipeline', icon: 'branch' },
+  { id: 'preview', label: 'preview', icon: 'file' },
   { id: 'audit', label: 'audit', icon: 'audit' },
 ];
 
@@ -89,11 +116,19 @@ export function App() {
   const locale = useLanguage((s) => s.locale);
   const t = useText();
   const activeTab = useKabinStore((s) => s.activeTab);
+  const [pipelineMode, setPipelineMode] = useState<'coding' | 'content'>('coding');
+  const contentDemo = useContentDemo(getAppBridge);
   const chatDrawerOpen = useKabinStore((s) => s.chatDrawerOpen);
   const runStatus = useKabinStore((s) => s.runStatus);
   const activeRunId = useKabinStore((s) => s.activeRunId);
+  const snapshots = useKabinStore((s) => s.snapshots);
+  const activeAgents = useKabinStore((s) => s.agentsById);
+  const selectedAgentId = useKabinStore((s) => s.selectedAgentId);
+  const pendingPermissions = useKabinStore((s) => s.pendingPermissions);
   const activeConversationId = useKabinStore((s) => s.activeConversationId);
   const selectedProjectId = useKabinStore((s) => s.selectedProjectId);
+  const currentProject = useKabinStore((s) => s.projects.find((project) => project.id === s.selectedProjectId));
+  const profiles = useAgentProfiles(getAppBridge, selectedProjectId ?? '');
   const hasProjects = useKabinStore((s) => s.projects.length > 0);
   const conversation = useKabinStore((s) => s.conversations.find((c) => c.id === s.activeConversationId));
   const clis = useKabinStore((s) => s.clis);
@@ -115,9 +150,13 @@ export function App() {
   const resolvePermissionLocally = useKabinStore((s) => s.resolvePermissionLocally);
 
   const [cliModalOpen, setCliModalOpen] = useState(false);
+  const [editableProfile, setEditableProfile] = useState<OfficeAgentProfile>();
   const [agentSetup, setAgentSetup] = useState<Record<string, { pending?: boolean; error?: string }>>({});
   const [updatingAgent, setUpdatingAgent] = useState<string | null>(null);
   const [drafts, setDrafts] = useDrafts();
+  const [inspection, setInspection] = useState<RunInspection>();
+  const [permissionRequest, setPermissionRequest] = useState<{ id: string; conversationId: string | null }>();
+  const [revealChatRun, setRevealChatRun] = useState<string>();
   const [preferences, setPreferences] = usePromptPreferences();
   const scope = draftScope(selectedProjectId, activeConversationId);
   const entry = drafts[scope];
@@ -129,6 +168,23 @@ export function App() {
   const sendingScopes = useRef(new Set<string>());
   const chat = useChatHistory(activeConversationId, activeRunId, runStatus === 'WaitingWorkers', fetchChat);
   const lastTurn = chat.recent?.turns[0];
+  const turnsByRun = new Map([...(chat.archive?.turns ?? []), ...(chat.recent?.turns ?? [])].map((turn) => [turn.runId, turn]));
+  const inspected = inspection?.conversationId === activeConversationId ? inspection : undefined;
+  const runId = inspected?.runId ?? activeRunId ?? lastTurn?.runId;
+  const historicalTurn = runId ? turnsByRun.get(runId) : undefined;
+  const snapshot = snapshots.find((item) => item.runId === runId);
+  const overlaps = snapshot && ['ReadyForApply', 'Done'].includes(snapshot.runStatus)
+    ? (snapshot.overlappingFiles ?? []) : undefined;
+  const shownRun: CodingGraphRun | undefined = runId ? {
+    id: runId,
+    status: runId === activeRunId ? runStatus : historicalTurn?.status ?? snapshot?.runStatus ?? 'Unknown',
+    agents: snapshot ? Object.values(snapshot.agents) : historicalTurn
+      ? historicalTurn.replies.map((reply) => ({ agentId: reply.agentId, cliId: reply.cliId, status: reply.status }))
+      : runId === activeRunId ? Object.values(activeAgents) : [],
+    overlaps,
+  } : undefined;
+  const auditAgent = inspected?.auditAgent === undefined
+    ? (runId === activeRunId ? selectedAgentId : null) : inspected.auditAgent;
   const retryTurn = submitted !== undefined && lastTurn?.runId === entry?.runId &&
     (!savedText || savedText.trim() === submitted) && ['Failed', 'Interrupted', 'Cancelled'].includes(lastTurn?.status ?? '')
     ? lastTurn : undefined;
@@ -163,6 +219,7 @@ export function App() {
     if (!state.activeRunId || (sameRun && state.runStatus !== lastTurn.status)) {
       const agents = Object.fromEntries(lastTurn.replies.map((reply) => [reply.agentId, {
         agentId: reply.agentId, cliId: reply.cliId,
+        profileId: conversation?.agentProfile?.id, displayName: conversation?.agentProfile?.name,
         status: (lastTurn.status === 'Interrupted' ? 'Error' : reply.status) as AgentStatus,
         diffCount: 0, hasPendingPermission: false,
       }]));
@@ -176,7 +233,7 @@ export function App() {
       if (entry?.runId !== lastTurn.runId || !['ReadyForApply', 'Done'].includes(lastTurn.status)) return saved;
       return { ...saved, [scope]: { text: entry.text.trim() === entry.submitted ? '' : entry.text, attachments: entry.attachments } };
     });
-  }, [activeConversationId, entry?.runId, lastTurn, scope, setDrafts]);
+  }, [activeConversationId, conversation?.agentProfile, entry?.runId, lastTurn, scope, setDrafts]);
 
   const refreshCLIs = useCallback(() => {
     if (scanTask.current) return scanTask.current;
@@ -384,6 +441,7 @@ export function App() {
       try {
         res = await sendPrompt({
           conversationId: activeConversationId ?? undefined,
+          agentProfileId: activeConversationId ? undefined : state.composerProfile?.id,
           retryRunId: retry?.runId,
           projectId: proj.id,
           repoDir: proj.repoDir,
@@ -422,7 +480,9 @@ export function App() {
 
   const handleRespondPermission = useCallback(
     async (reqId: string, decision: PermissionDecision) => {
-      await getAppBridge().RespondPermission?.(reqId, decision);
+      const respond = getAppBridge().RespondPermission;
+      if (!respond) throw new Error('Permission controls are unavailable');
+      await respond(reqId, decision);
       resolvePermissionLocally(reqId, decision);
     },
     [resolvePermissionLocally],
@@ -434,6 +494,29 @@ export function App() {
     return fn(runId, cursor, limit);
   }, []);
 
+  const handleListDiffs = useCallback(async (runId: string, agentId: string, after: number) => {
+    const list = getAppBridge().ListRunDiffs;
+    if (!list) throw new Error('Saved changes are unavailable');
+    return list(runId, agentId, after);
+  }, []);
+
+  const handleFetchDiff = useCallback(async (runId: string, diffId: number) => {
+    const get = getAppBridge().GetRunDiff;
+    if (!get) throw new Error('Saved patch is unavailable');
+    return get(runId, diffId);
+  }, []);
+
+  const inspectRun = (id: string, tab: 'pipeline' | 'audit', agent?: string, view?: 'activity' | 'changes') => {
+    if (tab === 'pipeline') setPipelineMode('coding');
+    setInspection({ conversationId: activeConversationId, runId: id, auditAgent: agent ?? null, auditView: view });
+    setActiveTab(tab);
+  };
+
+  const focusPermission = (request: PendingPermission) => {
+    setPermissionRequest({ id: request.id, conversationId: activeConversationId });
+    requestAnimationFrame(() => document.getElementById('kabin-permission-banner')?.focus());
+  };
+
   const handleApplyDiff = useCallback(async (runId: string, agentId: string) => {
     await getAppBridge().ApplyWorkerDiff?.(runId, agentId);
   }, []);
@@ -444,12 +527,22 @@ export function App() {
     await refreshConversations();
   }, [activeConversationId, refreshConversations]);
 
-  const showRightDrawer = chatDrawerOpen && activeTab !== 'audit';
+  const contentScreen = activeTab === 'agents' || activeTab === 'preview' || (activeTab === 'pipeline' && pipelineMode === 'content');
+  const showRightDrawer = chatDrawerOpen && activeTab !== 'audit' && !contentScreen;
   const awaitingClarification = Boolean(lastTurn && lastTurn.runId === activeRunId && conversation?.canContinue !== false &&
     clarificationAnswerStatuses.has(runStatus) && lastTurn.replies.some((reply) => reply.clarification));
   const statusKey = awaitingClarification ? 'awaitingClarification' : runStatusText[runStatus];
   const friendlyStatus = statusKey ? t(statusKey) : runStatus;
-  const openAgents = () => setCliModalOpen(true);
+  const openAgents = (profile?: OfficeAgentProfile) => {
+    setEditableProfile(profile);
+    setActiveTab('agents');
+  };
+  const chatWithProfile = (profile: AgentProfile) => {
+    startNewConversation();
+    useKabinStore.getState().chooseComposerProfile(profile);
+    setActiveTab('chat');
+    requestAnimationFrame(() => promptRef.current?.focus());
+  };
   const updateAgent = async (id: string) => {
     const update = getAppBridge().UpdateAgent;
     if (agentUpdateInProgress.current || !update) {
@@ -473,7 +566,7 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <Sidebar onAddProject={() => void handleAddProject()} onOpenCLIs={openAgents}
+      <Sidebar onAddProject={() => void handleAddProject()} onOpenCLIs={() => openAgents()}
         pickingProject={pickingProject} onNewConversation={startFresh} />
 
       <div className="workspace-shell">
@@ -493,10 +586,10 @@ export function App() {
           </nav>
 
           <div className="workspace-actions">
-            <span className="run-status" role="status" data-status={awaitingClarification ? 'AwaitingClarification' : runStatus}>
+            {!contentScreen && <span className="run-status" role="status" data-status={awaitingClarification ? 'AwaitingClarification' : runStatus}>
               <i />{friendlyStatus}
-            </span>
-            {activeTab !== 'audit' && (
+            </span>}
+            {activeTab !== 'audit' && !contentScreen && (
               <button
                 type="button" ref={activityTrigger} onClick={toggleChatDrawer}
                 className="activity-toggle" aria-label={t('activity')} aria-expanded={showRightDrawer}
@@ -508,7 +601,9 @@ export function App() {
           </div>
         </header>
 
-        <PermissionBanner onRespond={handleRespondPermission} />
+        <PermissionBanner requestId={permissionRequest?.conversationId === activeConversationId ? permissionRequest.id : undefined}
+          onRespond={handleRespondPermission}
+          onInspect={(request) => inspectRun(request.runId, 'audit', request.agentId, 'activity')} />
 
         <div className="workspace-body">
           <main className="workspace-main" aria-label={t('workspace')}>
@@ -519,21 +614,78 @@ export function App() {
               fetchPreviews={fetchChatAttachmentPreviews}
               onAnswerClarification={awaitingClarification ? (runId, question, answer) =>
                 handleSendPrompt(t('clarificationPrompt', { question, answer }), runId) : undefined}
-              onManageAgents={openAgents}
+              onManageAgents={() => openAgents()}
+              onInspectRun={(id) => inspectRun(id, 'pipeline')}
+              onPermission={focusPermission}
+              revealRunId={revealChatRun}
+              onRunRevealed={() => setRevealChatRun(undefined)}
             />}
             {activeTab === 'office3d' && (
               <Suspense fallback={<div className="workspace-loading" role="status">{t('loadingOffice')}</div>}>
-                <OfficeScene onDraft={(prompt) => {
+                <OfficeScene key={selectedProjectId ?? ''} members={profiles.items?.filter((item) => item.assigned) ?? []}
+                  onManage={openAgents} onChat={currentProject ? chatWithProfile : undefined} onDraft={(prompt) => {
                   setDraft(prompt);
                   promptRef.current?.focus();
                 }} />
               </Suspense>
             )}
-            {activeTab === 'pipeline' && <PipelineView />}
+            {activeTab === 'pipeline' && (
+              <div className="pipeline-workspace">
+                <div className="audit-switches pipeline-switch" role="group" aria-label={t('pipeline')}>
+                  <button type="button" aria-pressed={pipelineMode === 'coding'} onClick={() => setPipelineMode('coding')}>
+                    <Icon name="code" />{t('demoCoding')}
+                  </button>
+                  <button type="button" aria-pressed={pipelineMode === 'content'} onClick={() => setPipelineMode('content')}>
+                    <Icon name="listChecks" />{t('demoMode')}
+                  </button>
+                </div>
+                <div className="pipeline-surface">
+                  <Suspense fallback={<div className="workspace-loading" role="status">{t('pipeline')}</div>}>
+                    {pipelineMode === 'content' ? (
+                      <ContentPipeline demo={contentDemo} onPreview={() => setActiveTab('preview')} />
+                    ) : (
+                      <PipelineView run={shownRun} runs={Array.from(turnsByRun.values()).sort((a, b) =>
+                        (b.startedAt ?? 0) - (a.startedAt ?? 0))} selectedRunId={inspected?.runId ?? ''}
+                        clis={clis} permissions={pendingPermissions}
+                        onSelectRun={(id) => setInspection(id ? { runId: id, conversationId: activeConversationId } : undefined)}
+                        onOpenChat={() => {
+                          setRevealChatRun(historicalTurn?.runId);
+                          setActiveTab('chat');
+                          if (!historicalTurn) requestAnimationFrame(() => promptRef.current?.focus());
+                        }}
+                        onStop={shownRun && runId === activeRunId && ['Snapshotting', 'FanOut', 'WaitingWorkers', 'OverlapCheck'].includes(shownRun.status)
+                          ? async () => { await getAppBridge().CancelRun?.(shownRun.id); } : undefined}
+                        onPermission={focusPermission} onReview={(id, agent) => inspectRun(id, 'audit', agent, 'changes')} />
+                    )}
+                  </Suspense>
+                </div>
+              </div>
+            )}
+            {activeTab === 'preview' && (
+              <Suspense fallback={<div className="workspace-loading" role="status">{t('preview')}</div>}>
+                <ContentPreview demo={contentDemo} onPipeline={() => { setPipelineMode('content'); setActiveTab('pipeline'); }} />
+              </Suspense>
+            )}
+            {activeTab === 'agents' && (
+              <Suspense fallback={<div className="workspace-loading" role="status">{t('profileLoading')}</div>}>
+                <AgentProfilesView key={selectedProjectId ?? ''} agents={profiles}
+                  initial={profiles.items?.find((item) => item.profile.id === editableProfile?.profile.id)}
+                  roomName={currentProject?.name} clis={clis} canChat={Boolean(currentProject)}
+                  onConnections={() => setCliModalOpen(true)} onOffice={() => setActiveTab('office3d')} onChat={chatWithProfile} />
+              </Suspense>
+            )}
             {activeTab === 'audit' && (
               <AuditDashboard
+                key={`${runId ?? ''}:${auditAgent ?? ''}:${inspected?.auditView ?? ''}`}
+                runId={runId} agentId={auditAgent} overlaps={overlaps ?? []} status={shownRun?.status}
+                historical={Boolean(historicalTurn && (runId !== activeRunId || !snapshot))}
+                initialView={inspected?.auditView ?? 'activity'}
+                canApply={Boolean(snapshot && runId === activeRunId && snapshot.runStatus === 'ReadyForApply' &&
+                  auditAgent && snapshot.agents[auditAgent]?.diffCount > 0)}
                 onFetchAudit={handleFetchAudit}
                 onApplyDiff={handleApplyDiff}
+                onListDiffs={handleListDiffs}
+                onFetchDiff={handleFetchDiff}
               />
             )}
           </main>
@@ -546,6 +698,7 @@ export function App() {
 
         <PromptComposer
           key={scope}
+          hidden={activeTab === 'pipeline' || activeTab === 'preview' || activeTab === 'agents'}
           draft={draft}
           setDraft={setDraft}
           attachments={attachments}
@@ -561,7 +714,7 @@ export function App() {
           onApply={handleApplyConversation}
           allowApply={Boolean(lastTurn && lastTurn.runId === activeRunId && lastTurn.status !== 'WaitingWorkers' && !awaitingClarification)}
           onSelectProject={() => void handleAddProject()}
-          onManageAgents={openAgents}
+          onManageAgents={() => openAgents()}
           onStartFresh={startFresh}
           pickingProject={pickingProject}
           projectError={projectError}

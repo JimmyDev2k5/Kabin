@@ -233,10 +233,7 @@ func shortActivityText(s string) string {
 }
 
 func (s *SQLiteStore) GetConversation(ctx context.Context, id string) (ConversationRecord, error) {
-	var c ConversationRecord
-	err := s.db.QueryRowContext(ctx, `SELECT id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at
-	 FROM conversations WHERE id = ?`, id).Scan(&c.ID, &c.ProjectID, &c.Title, &c.Mode, &c.CLIIDsJSON, &c.CapabilityPreset, &c.Status, &c.CreatedAt, &c.UpdatedAt)
-	return c, err
+	return readConversation(s.db.QueryRowContext(ctx, `SELECT `+conversationColumns+` FROM conversations WHERE id = ?`, id))
 }
 
 // ConversationWorkspace returns the original workspace bindings from the earliest saved turn.
@@ -272,9 +269,9 @@ func (s *SQLiteStore) CreateChatTurn(ctx context.Context, conversation *Conversa
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
 	if conversation != nil {
-		c := conversation
-		if _, err := tx.ExecContext(ctx, `INSERT INTO conversations (id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.ProjectID, RedactSecrets(c.Title), c.Mode, c.CLIIDsJSON, c.CapabilityPreset, c.Status, now, now); err != nil {
+		c := *conversation
+		c.CreatedAt, c.UpdatedAt = now, now
+		if err := insertConversation(ctx, tx, c); err != nil {
 			return err
 		}
 	}

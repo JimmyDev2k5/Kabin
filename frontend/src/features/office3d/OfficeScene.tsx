@@ -5,6 +5,8 @@ import { OrthographicCamera } from 'three';
 import { Icon, type IconName } from '../../components/Icon';
 import { agentStatusText, useText, type Message } from '../../i18n';
 import { useKabinStore } from '../../stores/useKabinStore';
+import type { AgentProfile, OfficeAgentProfile, TelemetryAgentState } from '../../types/kabin';
+import { agentColors } from '../agents/useAgentProfiles';
 import { AgentStation, OfficePatrol } from './AgentStation';
 import { desks, OfficeRoom, OfficeStairs } from './OfficeFurniture';
 import { floorHeight, patrolPose, staircase, type Floor, type Point } from './officeLayout';
@@ -27,8 +29,9 @@ function canRenderOffice() {
   }
 }
 
-function FloorPlan({ floor, patrols, animate }: { floor: Floor; patrols: number; animate: boolean }) {
+function FloorPlan({ floor, patrols, seated, animate }: { floor: Floor; patrols: number; seated: number; animate: boolean }) {
   const t = useText();
+  const people = Math.min(patrols + seated, 10);
   return (
     <div className="office-render-fallback" data-floor={floor}>
       <div className="office-floor-plan" aria-label={t(floor === 1 ? 'officeFloorOne' : 'officeFloorTwo')}>
@@ -36,9 +39,9 @@ function FloorPlan({ floor, patrols, animate }: { floor: Floor; patrols: number;
           <div className="office-plan-room" key={title}><Icon name={icon} /><span>{t(title)}</span></div>
         ))}
         <div className="office-plan-hall" aria-hidden="true">
-          {Array.from({ length: patrols }, (_, i) => (
-            <span key={i} className="office-plan-robot" data-moving={animate}
-              style={{ animationDelay: `${i * -4}s`, left: `${12 + i * 18}%` }}><Icon name="bot" /></span>
+          {Array.from({ length: people }, (_, i) => (
+            <span key={i} className="office-plan-robot" data-moving={animate && i < patrols}
+              style={{ animationDelay: `${i * -4}s`, left: `${12 + i * Math.min(18, 72 / people)}%` }}><Icon name="bot" /></span>
           ))}
         </div>
         <span className="office-plan-stairs"><Icon name="layers" />{t('officeStairs')}</span>
@@ -117,11 +120,22 @@ function OfficeViewControls({ floor, reset, animate, motion }: { floor: Floor; r
   );
 }
 
-export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) {
+interface OfficeSceneProps {
+  members: OfficeAgentProfile[];
+  onDraft: (prompt: string) => void;
+  onManage: (profile?: OfficeAgentProfile) => void;
+  onChat?: (profile: AgentProfile) => void;
+}
+
+type OfficeOccupant = TelemetryAgentState & { member?: OfficeAgentProfile };
+
+export function OfficeScene({ members, onDraft, onManage, onChat }: OfficeSceneProps) {
   const t = useText();
   const agentsById = useKabinStore((s) => s.agentsById);
   const selectedAgentId = useKabinStore((s) => s.selectedAgentId);
   const setSelectedAgentId = useKabinStore((s) => s.setSelectedAgentId);
+  const clis = useKabinStore((s) => s.clis);
+  const [officeSelection, setOfficeSelection] = useState<string>();
   const [hidden, setHidden] = useState(() => document.hidden);
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [reset, setReset] = useState(0);
@@ -146,20 +160,45 @@ export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) 
     return () => media.removeEventListener('change', onMotionChange);
   }, []);
 
-  const agents = Object.values(agentsById).sort((a, b) => a.agentId.localeCompare(b.agentId));
+  const profiles = new Map(members.map((item) => [item.profile.id, item]));
+  const live: OfficeOccupant[] = Object.values(agentsById).sort((a, b) => a.agentId.localeCompare(b.agentId))
+    .map((agent) => ({ ...agent, member: agent.profileId ? profiles.get(agent.profileId) : undefined }));
+  const activeProfiles = new Set(live.map((agent) => agent.profileId));
+  const agents: OfficeOccupant[] = [...live, ...members
+    .filter(({ profile }) => !activeProfiles.has(profile.id))
+    .map((member): OfficeOccupant => ({
+      agentId: `profile-${member.profile.id}`, profileId: member.profile.id, displayName: member.profile.name,
+      cliId: member.profile.cliId, status: 'Idle', diffCount: 0, hasPendingPermission: false, member,
+    }))];
   const working = agents.filter((agent) => agent.status === 'Thinking' || agent.status === 'Coding').length;
   const waiting = agents.filter((agent) => agent.status === 'WaitingPermission').length;
   const motion = !reducedMotion && !hidden;
-  const roster = agents.length > 0
-    ? agents.map((agent, index) => ({ index, agent,
-      roaming: agent.status === 'Done' || agent.status === 'Idle' }))
+  const seated = agents.filter((agent) => agent.member || !['Idle', 'Done'].includes(agent.status)).slice(0, desks.length);
+  const seatIds = new Set(seated.map((agent) => agent.agentId));
+  const patrols = agents.length > 0
+    ? agents.filter((agent) => !seatIds.has(agent.agentId)).map((agent, index) => ({ index, agent }))
     : [{ index: 0, agent: undefined, roaming: true }, { index: 1, agent: undefined, roaming: true }];
-  const patrols = roster.filter((slot) => slot.roaming);
   const patrolsOnFloor = patrols.filter(({ index, agent }) =>
     (agent ? agentFloors[agent.agentId] ?? patrolPose(0, index).floor : patrolPose(0, index).floor) === floor);
   const activeAnimation = patrols.length > 0 || (floor === 1 && (working > 0 || waiting > 0));
   const motionLabel = t(paused ? 'resumeAnimation' : 'pauseAnimation');
-  const canvasFallback = <FloorPlan floor={floor} patrols={patrolsOnFloor.length} animate={motion && !paused} />;
+  const canvasFallback = <FloorPlan floor={floor} patrols={patrolsOnFloor.length}
+    seated={floor === 1 ? seated.length : 0} animate={motion && !paused} />;
+  const selection = officeSelection ?? selectedAgentId;
+  const selectedProfile = agents.find((agent) => (agent.profileId ?? agent.agentId) === selection)?.member;
+  const agentFloor = (agent: OfficeOccupant): Floor => {
+    const patrol = patrols.find((item) => item.agent?.agentId === agent.agentId);
+    return patrol ? agentFloors[agent.agentId] ?? patrolPose(0, patrol.index).floor : 1;
+  };
+  const selectOccupant = (id: string) => {
+    const agent = agents.find((item) => item.agentId === id);
+    if (!agent) return;
+    setOfficeSelection(agent.profileId ?? agent.agentId);
+    if (agentsById[id]) setSelectedAgentId(id);
+    setFloor(agentFloor(agent));
+  };
+  const accentFor = (agent: OfficeOccupant | undefined, fallback: string) =>
+    agent?.member ? agentColors[agent.member.profile.color] : fallback;
 
   return (
     <section className="office-page" aria-labelledby="office-title">
@@ -175,6 +214,9 @@ export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) 
             {waiting > 0 && <span data-state="WaitingPermission"><i />{t('officeWaiting', { count: waiting })}</span>}
           </div>
         )}
+        <button type="button" className="activity-toggle office-manage" onClick={() => onManage()}>
+          <Icon name="plus" />{t('profileNew')}
+        </button>
       </header>
 
       <div className="office-floor-toolbar">
@@ -218,17 +260,16 @@ export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) 
               </span>
             </Html>
             {floor === 1 && desks.map(({ position, accent }, index) => {
-              const occupant = agents[index];
-              const agent = roster[index]?.roaming ? undefined : occupant;
+              const occupant = seated[index];
               return (
-                <AgentStation key={index} position={position} accent={accent} agent={agent}
-                  selected={occupant !== undefined && selectedAgentId === occupant.agentId}
-                  onSelect={setSelectedAgentId} animate={motion && !paused} />
+                <AgentStation key={index} position={position} accent={accentFor(occupant, accent)} agent={occupant}
+                  selected={occupant !== undefined && selection === (occupant.profileId ?? occupant.agentId)}
+                  onSelect={selectOccupant} animate={motion && !paused} />
               );
             })}
             {patrols.map(({ index, agent }) => <OfficePatrol key={agent?.agentId ?? index} index={index} floor={floor} agent={agent}
-              accent={desks[index % desks.length].accent} animate={motion && !paused}
-              onFloorChange={recordFloor} onSelect={setSelectedAgentId} />)}
+              accent={accentFor(agent, desks[index % desks.length].accent)} animate={motion && !paused}
+              onFloorChange={recordFloor} onSelect={selectOccupant} />)}
             <OfficeViewControls floor={floor} reset={reset} animate={motion && !paused && activeAnimation} motion={motion && !paused} />
           </Canvas>
         </OfficeCanvasBoundary> : canvasFallback}
@@ -243,16 +284,15 @@ export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) 
 
       {agents.length > 0 ? (
         <div className="office-desk-list" role="group" aria-label={t('workstations')}>
-          {agents.map((agent, index) => {
-            const agentFloor = roster[index]?.roaming ? agentFloors[agent.agentId] ?? patrolPose(0, index).floor : 1;
+          {agents.map((agent) => {
+            const level = agentFloor(agent);
             return <button type="button" key={agent.agentId} className="office-desk" data-state={agent.status}
-              aria-pressed={agent.agentId === selectedAgentId} onClick={() => {
-                setSelectedAgentId(agent.agentId);
-                setFloor(agentFloor);
-              }}>
-              <span className="office-desk-icon"><Icon name="bot" /></span>
-              <span className="office-desk-name">{agent.agentId}</span>
-              <span className="office-desk-floor">{t(agentFloor === 1 ? 'officeFloorOne' : 'officeFloorTwo')}</span>
+              aria-pressed={(agent.profileId ?? agent.agentId) === selection} onClick={() => selectOccupant(agent.agentId)}>
+              <span className="office-desk-icon" style={{ backgroundColor: accentFor(agent, 'transparent') }}><Icon name="bot" /></span>
+              <span className="office-desk-name" title={agent.displayName ?? agent.member?.profile.name ?? agent.agentId}>
+                {agent.displayName ?? agent.member?.profile.name ?? agent.agentId}
+              </span>
+              <span className="office-desk-floor">{t(level === 1 ? 'officeFloorOne' : 'officeFloorTwo')}</span>
               <span className="office-desk-state"><i />{t(agentStatusText[agent.status] ?? 'error')}</span>
             </button>;
           })}
@@ -264,6 +304,15 @@ export function OfficeScene({ onDraft }: { onDraft: (prompt: string) => void }) 
               <Icon name={icon} /><span>{t(title)}</span><Icon name="arrowRight" />
             </button>
           ))}
+        </div>
+      )}
+      {selectedProfile && (
+        <div className="office-profile-summary">
+          <span><strong>{selectedProfile.profile.name}</strong>{selectedProfile.profile.role}</span>
+          <button type="button" className="activity-toggle" onClick={() => onManage(selectedProfile)}><Icon name="settings" />{t('profileEditTitle')}</button>
+          {onChat && <button type="button" className="activity-toggle"
+            disabled={!clis.some((cli) => cli.id === selectedProfile.profile.cliId && cli.status === 'Ready')}
+            onClick={() => onChat(selectedProfile.profile)}><Icon name="message" />{t('profileUseInChat')}</button>}
         </div>
       )}
     </section>

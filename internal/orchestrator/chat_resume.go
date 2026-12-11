@@ -40,6 +40,7 @@ func (c *Coordinator) restoreConversation(ctx context.Context, id string) (*acti
 	conv = &activeConversation{
 		id: id, projectID: record.ProjectID, repoDir: run.RepoDir, baseRef: run.BaseRef,
 		mode: ConversationMode(record.Mode), cliIDs: cliIDs, preset: acp.CapabilityPreset(record.CapabilityPreset),
+		profile:   record.AgentProfile,
 		worktrees: make(map[string]string, len(agents)), liveACP: make(map[string]*persistentACP, len(agents)),
 	}
 	for i, cliID := range cliIDs {

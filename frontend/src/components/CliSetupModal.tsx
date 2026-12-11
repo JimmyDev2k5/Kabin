@@ -151,7 +151,7 @@ export function CliSetupModal({ open, onClose, setup, onConnect, onUpdate, onUse
       onClose();
     }}>
       <header className="cli-dialog-header">
-        <h2 id="cli-dialog-title"><Icon name="bot" /> {t('manageAgents')}</h2>
+        <h2 id="cli-dialog-title"><Icon name="bot" /> {t('profileManageConnections')}</h2>
         <button type="button" className="activity-toggle" disabled={busy || scan === 'scanning'}
           onClick={() => void run()}>
           <Icon name="refresh" />{t(updatingAgent ? 'agentUpdating' : busy ? 'connectingAgents' : scan === 'scanning' ? 'scanning' : 'connectAgents')}

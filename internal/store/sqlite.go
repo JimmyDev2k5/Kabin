@@ -40,16 +40,17 @@ type ProjectRecord struct {
 
 // ConversationRecord represents a persistent Single-Agent or Fan-Out conversation.
 type ConversationRecord struct {
-	ID               string `json:"id"`
-	ProjectID        string `json:"projectId"`
-	Title            string `json:"title"`
-	Mode             string `json:"mode"`
-	CLIIDsJSON       string `json:"cliIdsJson"`
-	CapabilityPreset string `json:"capabilityPreset"`
-	Status           string `json:"status"`
-	CreatedAt        int64  `json:"createdAt"`
-	UpdatedAt        int64  `json:"updatedAt"`
-	CanContinue      bool   `json:"canContinue"` // Populated by the app for the current process.
+	ID               string        `json:"id"`
+	ProjectID        string        `json:"projectId"`
+	Title            string        `json:"title"`
+	Mode             string        `json:"mode"`
+	CLIIDsJSON       string        `json:"cliIdsJson"`
+	CapabilityPreset string        `json:"capabilityPreset"`
+	Status           string        `json:"status"`
+	CreatedAt        int64         `json:"createdAt"`
+	UpdatedAt        int64         `json:"updatedAt"`
+	CanContinue      bool          `json:"canContinue"` // Populated by the app for the current process.
+	AgentProfile     *AgentProfile `json:"agentProfile,omitempty"`
 }
 
 // RunRecord represents a row in the runs table.
@@ -104,6 +105,19 @@ type FileDiffRecord struct {
 	Status    string `json:"status"`
 	Patch     string `json:"patch"`
 	UpdatedAt int64  `json:"updatedAt"`
+}
+
+// FileDiffEntry identifies a recorded patch without loading its contents.
+type FileDiffEntry struct {
+	ID       int64  `json:"id"`
+	AgentID  string `json:"agentId"`
+	FilePath string `json:"filePath"`
+	Status   string `json:"status"`
+}
+
+type FileDiffPage struct {
+	Files     []FileDiffEntry `json:"files"`
+	NextAfter int64           `json:"nextAfter"`
 }
 
 // PermissionDecisionRecord represents an audited permission decision.
@@ -219,6 +233,20 @@ func migrate(db *sql.DB) error {
 		 PRAGMA user_version = 3`); err != nil {
 			return err
 		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 4 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`ALTER TABLE conversations ADD COLUMN agent_profile_json TEXT NOT NULL DEFAULT 'null';
+		 PRAGMA user_version = 4`); err != nil {
+			return err
+		}
 		return tx.Commit()
 	}
 	return nil
@@ -329,18 +357,36 @@ func (s *SQLiteStore) CreateConversation(ctx context.Context, conv ConversationR
 	if conv.UpdatedAt == 0 {
 		conv.UpdatedAt = now
 	}
-	_, err := s.db.ExecContext(
-		ctx,
-		`INSERT INTO conversations (id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		conv.ID, conv.ProjectID, RedactSecrets(conv.Title), conv.Mode, conv.CLIIDsJSON, conv.CapabilityPreset, conv.Status, conv.CreatedAt, conv.UpdatedAt,
-	)
+	return insertConversation(ctx, s.db, conv)
+}
+
+const conversationColumns = `id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at, agent_profile_json`
+
+func insertConversation(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, c ConversationRecord) error {
+	profile, err := json.Marshal(c.AgentProfile)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO conversations (`+conversationColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.ProjectID, RedactSecrets(c.Title), c.Mode, c.CLIIDsJSON, c.CapabilityPreset, c.Status, c.CreatedAt, c.UpdatedAt, string(profile))
 	return err
+}
+
+func readConversation(row interface{ Scan(...any) error }) (ConversationRecord, error) {
+	var c ConversationRecord
+	var profile string
+	if err := row.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Mode, &c.CLIIDsJSON, &c.CapabilityPreset, &c.Status, &c.CreatedAt, &c.UpdatedAt, &profile); err != nil {
+		return c, err
+	}
+	err := json.Unmarshal([]byte(profile), &c.AgentProfile)
+	return c, err
 }
 
 // ListConversations returns conversations for projectID (or all if empty).
 func (s *SQLiteStore) ListConversations(ctx context.Context, projectID string) ([]ConversationRecord, error) {
-	query := `SELECT id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at FROM conversations`
+	query := `SELECT ` + conversationColumns + ` FROM conversations`
 	var args []any
 	if projectID != "" {
 		query += ` WHERE project_id = ?`
@@ -356,8 +402,8 @@ func (s *SQLiteStore) ListConversations(ctx context.Context, projectID string) (
 
 	var out []ConversationRecord
 	for rows.Next() {
-		var c ConversationRecord
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Mode, &c.CLIIDsJSON, &c.CapabilityPreset, &c.Status, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		c, err := readConversation(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -501,6 +547,42 @@ func (s *SQLiteStore) GetRunAudit(ctx context.Context, runID string, cursor int6
 		NextCursor: nextCursor,
 		HasMore:    hasMore,
 	}, nil
+}
+
+// ListRunDiffs lists recorded files for a run, optionally filtered by worker.
+func (s *SQLiteStore) ListRunDiffs(ctx context.Context, runID, agentID string, after int64) (FileDiffPage, error) {
+	const pageSize = 100
+	query := `SELECT id, agent_id, file_path, status FROM file_diffs WHERE run_id = ? AND id > ?`
+	args := []any{runID, after}
+	if agentID != "" {
+		query += ` AND agent_id = ?`
+		args = append(args, agentID)
+	}
+	rows, err := s.db.QueryContext(ctx, query+` ORDER BY id LIMIT ?`, append(args, pageSize+1)...)
+	page := FileDiffPage{Files: make([]FileDiffEntry, 0, pageSize)}
+	if err != nil {
+		return page, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var file FileDiffEntry
+		if err := rows.Scan(&file.ID, &file.AgentID, &file.FilePath, &file.Status); err != nil {
+			return page, err
+		}
+		if len(page.Files) == pageSize {
+			page.NextAfter = page.Files[pageSize-1].ID
+			break
+		}
+		page.Files = append(page.Files, file)
+	}
+	return page, rows.Err()
+}
+
+// GetRunDiff loads one saved patch using both the selected run and file identity.
+func (s *SQLiteStore) GetRunDiff(ctx context.Context, runID string, diffID int64) (string, error) {
+	var patch string
+	err := s.db.QueryRowContext(ctx, `SELECT patch FROM file_diffs WHERE run_id = ? AND id = ?`, runID, diffID).Scan(&patch)
+	return patch, err
 }
 
 // UpsertFileDiff stores or updates a worktree file diff, capping patches at 512KB.

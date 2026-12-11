@@ -15,6 +15,7 @@ describe('appendLiveReply', () => {
       event(12, ' second'),
       event(12, ' second'),
       event(15, ' from a different turn', 'run-old'),
+      { ...event(15, ' from a different agent'), agentId: 'another-1' },
       event(16, ' raw thought', 'run-1', 'agent_thought_chunk'),
     ])).toBe('First second third');
   });

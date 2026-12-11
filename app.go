@@ -9,6 +9,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"kabin/internal/acp"
+	"kabin/internal/contentdemo"
 	"kabin/internal/drivers"
 	"kabin/internal/orchestrator"
 	"kabin/internal/store"
@@ -33,6 +34,7 @@ type App struct {
 	drivers *drivers.Manager
 	wtMgr   *worktree.Manager
 	coord   *orchestrator.Coordinator
+	content *contentdemo.Service
 	emitter *wailsEmitter
 }
 
@@ -66,16 +68,64 @@ func (a *App) startup(ctx context.Context) {
 	}
 	if a.store != nil && a.wtMgr != nil && a.drivers != nil {
 		a.coord = orchestrator.NewCoordinator(a.store, a.wtMgr, a.drivers, a.emitter, nil)
+		a.content = contentdemo.New(a.store, a.coord.AskContentDemo)
 	}
 }
 
 func (a *App) shutdown(_ context.Context) {
+	if a.content != nil {
+		a.content.Close()
+	}
 	if a.coord != nil {
 		a.coord.Close()
 	}
 	if a.store != nil {
 		_ = a.store.Close()
 	}
+}
+
+func (a *App) GetContentDemo() (*contentdemo.Run, error) {
+	if a.content == nil {
+		return nil, fmt.Errorf("content demo not initialized")
+	}
+	return a.content.Latest()
+}
+
+func (a *App) StartContentDemo(topic string) (contentdemo.Run, error) {
+	if a.content == nil {
+		return contentdemo.Run{}, fmt.Errorf("content demo not initialized")
+	}
+	return a.content.Start(topic)
+}
+
+func (a *App) CancelContentDemo(id string) {
+	if a.content != nil {
+		a.content.Cancel(id)
+	}
+}
+
+func (a *App) ListAgentProfiles(roomID string) ([]store.OfficeAgentProfile, error) {
+	if a.store == nil {
+		return nil, fmt.Errorf("store not initialized")
+	}
+	return a.store.ListAgentProfiles(a.ctx, roomID)
+}
+
+func (a *App) SaveAgentProfile(roomID string, profile store.AgentProfile, assigned bool) (store.OfficeAgentProfile, error) {
+	if a.store == nil || a.drivers == nil {
+		return store.OfficeAgentProfile{}, fmt.Errorf("agents not initialized")
+	}
+	if _, found := a.drivers.FindSpec(profile.CLIID); !found {
+		return store.OfficeAgentProfile{}, fmt.Errorf("unknown ACP provider")
+	}
+	return a.store.SaveAgentProfile(a.ctx, roomID, profile, assigned)
+}
+
+func (a *App) SetOfficeAgent(roomID, profileID string, assigned bool) error {
+	if a.store == nil {
+		return fmt.Errorf("store not initialized")
+	}
+	return a.store.SetOfficeAgent(a.ctx, roomID, profileID, assigned)
 }
 
 // DiscoverCLIs scans PATH and probes supported subscription CLIs.
@@ -148,6 +198,22 @@ func (a *App) GetRunAudit(runID string, cursor int64, limit int) (store.AuditPag
 		return store.AuditPage{}, fmt.Errorf("store not initialized")
 	}
 	return a.store.GetRunAudit(a.ctx, runID, cursor, limit)
+}
+
+// ListRunDiffs returns saved patch metadata for live or historical runs.
+func (a *App) ListRunDiffs(runID, agentID string, after int64) (store.FileDiffPage, error) {
+	if a.store == nil {
+		return store.FileDiffPage{}, fmt.Errorf("store is not initialized")
+	}
+	return a.store.ListRunDiffs(a.ctx, runID, agentID, after)
+}
+
+// GetRunDiff returns a recorded patch without touching the worktree.
+func (a *App) GetRunDiff(runID string, diffID int64) (string, error) {
+	if a.store == nil {
+		return "", fmt.Errorf("store is not initialized")
+	}
+	return a.store.GetRunDiff(a.ctx, runID, diffID)
 }
 
 // ApplyWorkerDiff applies a worker's worktree patch onto the target repository.

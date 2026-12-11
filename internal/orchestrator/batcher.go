@@ -15,6 +15,8 @@ type EventEmitter interface {
 
 // TelemetryAgentState holds fixed-size hot state for 3D Office & Pipeline views.
 type TelemetryAgentState struct {
+	ProfileID            string `json:"profileId,omitempty"`
+	DisplayName          string `json:"displayName,omitempty"`
 	AgentID              string `json:"agentId"`
 	CLIID                string `json:"cliId"`
 	Status               string `json:"status"`

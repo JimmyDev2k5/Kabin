@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"kabin/internal/acp"
+	"kabin/internal/drivers"
 	"kabin/internal/store"
 	"kabin/internal/winproc"
 )
@@ -38,6 +39,10 @@ func (c *Coordinator) withTemporaryACPSession(ctx context.Context, cliID string,
 	if err != nil {
 		return err
 	}
+	return runTemporaryACPSession(ctx, cliID, command, onUpdate, use)
+}
+
+func runTemporaryACPSession(ctx context.Context, cliID string, command drivers.AgentCommand, onUpdate func(acp.SessionUpdateParams), use func(*acp.Client, string) error, omitEnv ...string) error {
 	cwd, err := os.MkdirTemp("", "kabin-acp-")
 	if err != nil {
 		return err
@@ -49,7 +54,7 @@ func (c *Coordinator) withTemporaryACPSession(ctx context.Context, cliID string,
 	}
 	stop := context.AfterFunc(ctx, func() { _ = job.Close() })
 	defer stop()
-	sp, err := winproc.SpawnAttached(nil, command.Program, command.Args, cwd, command.Env, job)
+	sp, err := winproc.SpawnAttached(nil, command.Program, command.Args, cwd, command.Env, job, omitEnv...)
 	if err != nil {
 		_ = job.Close()
 		return err

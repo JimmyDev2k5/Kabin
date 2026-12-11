@@ -59,15 +59,17 @@ export function AgentActivity({ name, phase, active, currentTool, tools, plan, s
   const hasDuration = startedAt !== undefined && (active || endedAt !== undefined);
   const showWorkTime = phase === 'done' && hasDuration;
   const phaseIcon = phase === 'failed' ? 'alert' : phase === 'waitingPermission' ? 'shield' :
-    phase === 'done' ? 'check' : phase === 'cancelled' || phase === 'chatWorkInterrupted' ? 'stopsquare' : 'activity';
+    phase === 'awaitingClarification' ? 'message' : phase === 'done' ? 'check' :
+      phase === 'cancelled' || phase === 'chatWorkInterrupted' ? 'stopsquare' :
+        phase === 'chatWriting' ? 'message' : 'activity';
   const toolCount = t(tools.length === 1 ? 'chatSingleTool' : 'chatToolCount', { count: tools.length });
-  const preview = active && !open && phase !== 'chatWriting'
+  const preview = active && !open && phase !== 'chatWriting' && phase !== 'waitingPermission'
     ? currentTool?.title || plan.find((step) => step.status === 'in_progress')?.text
     : undefined;
 
   const label = <>
     <span className="chat-phase-icon"><Icon name={phaseIcon} /></span>
-    <span className="chat-phase-label" data-thinking={phase === 'chatThinking'}>
+    <span className="chat-phase-label">
       {showWorkTime ? <Elapsed since={startedAt} until={endedAt} asSummary /> : t(phase)}
     </span>
     {active && phase !== 'waitingPermission' && <span className="chat-phase-pulse" aria-hidden="true" />}
@@ -75,7 +77,7 @@ export function AgentActivity({ name, phase, active, currentTool, tools, plan, s
   </>;
 
   return (
-    <div className="chat-progress" onKeyDown={(event) => {
+    <div className="chat-progress" data-active={active} onKeyDown={(event) => {
       if (event.key === 'Escape' && open) {
         event.stopPropagation();
         setOpen(false);
@@ -92,7 +94,7 @@ export function AgentActivity({ name, phase, active, currentTool, tools, plan, s
           {label}
           {tools.length > 0 && <span className="chat-tool-count">{toolCount}</span>}
           <Icon name="chevron" className="chat-phase-chevron" />
-          <span className="sr-only">{t('chatAgentActivity')}</span>
+          <span className="sr-only">{t('chatActivityDetails')}</span>
         </button>
       ) : <div className="chat-phase">{label}</div>}
       {preview && <div className="chat-tool-preview" title={preview}>

@@ -209,8 +209,22 @@ func (c *Coordinator) Close() {
 	c.batcher.Close()
 }
 
+func validatePermissionPreset(preset acp.CapabilityPreset) error {
+	switch preset {
+	case "", acp.PresetAskAll, acp.PresetWorktreeEdits:
+		return nil
+	case "full_access":
+		return fmt.Errorf("full access is not verified for the selected providers")
+	default:
+		return fmt.Errorf("unknown permission preset")
+	}
+}
+
 // StartRun snapshots the repo, provisions worker worktrees, and launches workers asynchronously.
 func (c *Coordinator) StartRun(ctx context.Context, spec RunSpec) (string, error) {
+	if err := validatePermissionPreset(spec.CapabilityPreset); err != nil {
+		return "", err
+	}
 	if len(spec.Workers) == 0 {
 		return "", fmt.Errorf("at least one worker is required")
 	}

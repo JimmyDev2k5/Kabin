@@ -6,9 +6,13 @@ Desktop AI Agent Control Center built with **Wails (Go + React)**.
 - **Desktop Shell & Backend:** Wails v2 (Go)
 - **Frontend:** React 18 + TypeScript + Tailwind CSS v3 + Zustand
 - **3D AI Office:** Three.js (`@react-three/fiber` v8, `@react-three/drei` v9)
-- **Pipeline View:** DOM-based Flex/Grid + SVG (`Fan-Out -> Parallel Workers -> Fan-In`)
+- **Coding Pipeline:** React Flow (`@xyflow/react`) shows worktree setup, agent branches, overlap status, and the matching Audit & Diffs view.
 - **Audit Dashboard:** `@tanstack/react-virtual` + SQLite WAL (`modernc.org/sqlite`)
 - **AI Model Harness:** ACP (Agent Client Protocol) over `stdio` + `git worktree` sandboxes (subscription-based, no raw API key required)
+
+## Writing and audit demo
+
+With Antigravity signed in, open **Pipeline → Write & audit** and run **Giới thiệu Kabin**, or edit the topic first. The writer drafts in Vietnamese while the audit agent prepares the checklist. The audit starts once both results arrive. Kabin applies up to two rounds of feedback and shows each version's progress in Pipeline. Open **Preview** to read or copy the result. If the audit still requests changes after the second revision, Preview shows the latest draft and its remaining feedback.
 
 ## Project Structure
 ```text
@@ -32,7 +36,7 @@ kabin/
 │       ├── types/      # Shared TypeScript types
 │       └── features/
 │           ├── office3d/   # 3D AI Office (Three.js / R3F)
-│           ├── workflow/   # Pipeline Status view (Flex/Grid + SVG)
+│           ├── workflow/   # React Flow coding pipeline
 │           ├── chat/       # Streaming chat panel
 │           └── dashboard/  # Virtualized Audit Dashboard & diff apply
 └── docs/

@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ConversationTitle, measureConversationTitle } from '../../components/ConversationTitle';
 import { Icon } from '../../components/Icon';
 import { runStatusText, useText } from '../../i18n';
 import { useKabinStore } from '../../stores/useKabinStore';
-import type { AttachmentPreview, ChatPage, CLIStatus, ConversationRecord } from '../../types/kabin';
+import type { AttachmentPreview, ChatPage, CLIStatus, ConversationRecord, PendingPermission } from '../../types/kabin';
 import { AgentReply } from './AgentReply';
 import { SentAttachments } from './SentAttachments';
 
@@ -19,22 +19,31 @@ interface Props {
   fetchPreviews: (runId: string) => Promise<AttachmentPreview[]>;
   reload: () => void;
   onManageAgents: () => void;
+  onInspectRun: (runId: string) => void;
+  onPermission: (request: PendingPermission) => void;
+  revealRunId?: string;
+  onRunRevealed: () => void;
   onAnswerClarification?: (runId: string, question: string, answer: string) => Promise<void>;
 }
 
 export function ConversationView({ conversation, hasConversation, recent, archive, failure, nextBefore, clis,
-  loadOlder, fetchPreviews, reload, onManageAgents, onAnswerClarification }: Props) {
+  loadOlder, fetchPreviews, reload, onManageAgents, onAnswerClarification, onInspectRun, onPermission, revealRunId, onRunRevealed }: Props) {
   const t = useText();
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
-  const turns = [...(recent?.turns ?? []), ...(archive?.turns ?? [])].reverse();
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const prependAnchor = useRef<{ element: HTMLElement; top: number }>();
+  const turns = Array.from(new Map([...(archive?.turns ?? [])].reverse().concat([...(recent?.turns ?? [])].reverse())
+    .map((turn) => [turn.runId, turn])).values());
+  const firstRunId = turns[0]?.runId;
   const mostRecent = recent?.turns[0];
   const pendingPermissions = useKabinStore((state) => state.pendingPermissions);
 
   useEffect(() => {
     follow.current = true;
+    prependAnchor.current = undefined;
     setShowLatest(false);
   }, [conversation?.id]);
   useEffect(() => {
@@ -49,6 +58,40 @@ export function ConversationView({ conversation, hasConversation, recent, archiv
     if (follow.current) pane.scrollTop = pane.scrollHeight;
     return () => resize.disconnect();
   }, [conversation?.id]);
+
+  useLayoutEffect(() => {
+    const pane = scroller.current;
+    const anchor = prependAnchor.current;
+    if (!pane || !anchor || !pane.contains(anchor.element)) return;
+    pane.scrollTop += anchor.element.getBoundingClientRect().top - anchor.top;
+    prependAnchor.current = undefined;
+  }, [firstRunId]);
+
+  useEffect(() => {
+    if (!revealRunId) return;
+    const article = document.getElementById(`chat-turn-${revealRunId}`);
+    if (!article || !scroller.current?.contains(article)) return;
+    follow.current = false;
+    article.scrollIntoView({ block: 'start' });
+    article.focus({ preventScroll: true });
+    onRunRevealed();
+  }, [revealRunId, firstRunId, onRunRevealed]);
+
+  const showOlder = async () => {
+    const pane = scroller.current;
+    if (!pane || loadingOlder) return;
+    follow.current = false;
+    const viewportTop = pane.getBoundingClientRect().top;
+    const element = Array.from(pane.querySelectorAll<HTMLElement>('.chat-turn')).find((turn) =>
+      turn.getBoundingClientRect().bottom > viewportTop);
+    if (element) prependAnchor.current = { element, top: element.getBoundingClientRect().top };
+    setLoadingOlder(true);
+    try {
+      await loadOlder();
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   return (
     <section className="chat-page" aria-label={t('chat')}>
@@ -69,10 +112,8 @@ export function ConversationView({ conversation, hasConversation, recent, archiv
           {t('chatHistoryError')} <button type="button" onClick={reload}>{t('retry')}</button>
         </div>}
         {hasConversation && !recent && !failure && <p className="chat-notice" role="status">{t('loadingChat')}</p>}
-        {nextBefore > 0 && <button className="chat-load-older" type="button" onClick={() => {
-          follow.current = false;
-          void loadOlder();
-        }}>{t('olderMessages')}</button>}
+        {nextBefore > 0 && <button className="chat-load-older" type="button" disabled={loadingOlder}
+          onClick={() => void showOlder()}>{t('olderMessages')}</button>}
         {turns.length === 0 && !failure && (!hasConversation || recent) && (
           <div className="chat-empty">
             <span><Icon name="message" /></span>
@@ -83,8 +124,14 @@ export function ConversationView({ conversation, hasConversation, recent, archiv
         {turns.map((turn) => {
           const live = turn.runId === mostRecent?.runId && turn.status === 'WaitingWorkers';
           return (
-            <article key={turn.runId} className="chat-turn">
-              <div className="chat-user"><span>{t('chatYou')}</span>{turn.prompt && <p>{turn.prompt}</p>}
+            <article key={turn.runId} id={`chat-turn-${turn.runId}`} tabIndex={-1} className="chat-turn">
+              <div className="chat-user">
+                <div className="chat-user-meta">
+                  <span>{t('chatYou')}</span>
+                  <button type="button" aria-label={t('chatOpenPipeline')} title={t('chatOpenPipeline')}
+                    onClick={() => onInspectRun(turn.runId)}><Icon name="branch" /></button>
+                </div>
+                {turn.prompt && <p>{turn.prompt}</p>}
                 {!!turn.attachments?.length && <SentAttachments runId={turn.runId} names={turn.attachments}
                   hasPreviews={turn.hasAttachmentPreviews} fetchPreviews={fetchPreviews} />}
               </div>
@@ -94,9 +141,11 @@ export function ConversationView({ conversation, hasConversation, recent, archiv
                 const onAnswer = turn === mostRecent && question && onAnswerClarification
                   ? (answer: string) => onAnswerClarification(turn.runId, question, answer) : undefined;
                 return <AgentReply key={reply.agentId} reply={reply} turn={turn}
-                  live={live} name={clis.find((cli) => cli.id === reply.cliId)?.name ?? reply.cliId}
-                  waiting={live && pendingPermissions.some((request) =>
-                    request.runId === turn.runId && request.agentId === reply.agentId)}
+                  live={live} name={conversation?.agentProfile?.name ??
+                    clis.find((cli) => cli.id === reply.cliId)?.name ?? reply.cliId}
+                  permissions={live ? pendingPermissions.filter((request) =>
+                    request.runId === turn.runId && request.agentId === reply.agentId) : []}
+                  onPermission={onPermission}
                   onInspectActivity={() => { follow.current = false; }}
                   onManageAgents={onManageAgents} onAnswer={onAnswer} />;
               })}

@@ -28,6 +28,7 @@ const maxIdleLiveSessions = 4
 // SendPromptReq starts a new conversation or sends a follow-up prompt in an existing one.
 type SendPromptReq struct {
 	ConversationID   string                         `json:"conversationId,omitempty"`
+	AgentProfileID   string                         `json:"agentProfileId,omitempty"`
 	RetryRunID       string                         `json:"retryRunId,omitempty"`
 	ProjectID        string                         `json:"projectId"`
 	RepoDir          string                         `json:"repoDir"`
@@ -68,6 +69,7 @@ type activeConversation struct {
 	mode       ConversationMode
 	cliIDs     []string
 	preset     acp.CapabilityPreset
+	profile    *store.AgentProfile
 	worktrees  map[string]string
 	liveACP    map[string]*persistentACP
 	mu         sync.Mutex
@@ -123,8 +125,8 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 	if req.Prompt == "" && len(req.Attachments) == 0 {
 		return SendPromptResult{}, fmt.Errorf("prompt cannot be empty")
 	}
-	if req.CapabilityPreset != "" && req.CapabilityPreset != acp.PresetAskAll && req.CapabilityPreset != acp.PresetWorktreeEdits {
-		return SendPromptResult{}, fmt.Errorf("unknown permission preset")
+	if err := validatePermissionPreset(req.CapabilityPreset); err != nil {
+		return SendPromptResult{}, err
 	}
 	attachments, names, err := attachmentContent(req.Attachments)
 	if err != nil {
@@ -147,9 +149,23 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 		if req.ProjectID != "" && req.ProjectID != conv.projectID {
 			return SendPromptResult{}, fmt.Errorf("conversation belongs to a different project")
 		}
+		if req.AgentProfileID != "" && (conv.profile == nil || conv.profile.ID != req.AgentProfileID) {
+			return SendPromptResult{}, fmt.Errorf("start a new chat to change its agent profile")
+		}
 	}
 
 	if conv == nil {
+		var profile *store.AgentProfile
+		if req.AgentProfileID != "" {
+			saved, err := c.store.GetAgentProfile(ctx, req.AgentProfileID)
+			if err != nil {
+				return SendPromptResult{}, fmt.Errorf("agent profile is unavailable: %w", err)
+			}
+			if req.Mode == ModeFanOut || len(req.CLIIDs) != 1 || req.CLIIDs[0] != saved.CLIID {
+				return SendPromptResult{}, fmt.Errorf("choose the profile again to use its current provider")
+			}
+			profile = &saved
+		}
 		if req.RepoDir == "" || len(req.CLIIDs) == 0 {
 			return SendPromptResult{}, fmt.Errorf("repoDir and at least one CLI are required for a new conversation")
 		}
@@ -200,6 +216,7 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 			CLIIDsJSON:       string(cliJSON),
 			CapabilityPreset: string(req.CapabilityPreset),
 			Status:           "active",
+			AgentProfile:     profile,
 		}
 
 		conv = &activeConversation{
@@ -210,6 +227,7 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 			mode:      req.Mode,
 			cliIDs:    req.CLIIDs,
 			preset:    req.CapabilityPreset,
+			profile:   profile,
 			worktrees: make(map[string]string, len(req.CLIIDs)),
 			liveACP:   make(map[string]*persistentACP, len(req.CLIIDs)),
 		}
@@ -233,6 +251,9 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 	preset := req.CapabilityPreset
 	if preset == "" {
 		preset = conv.preset
+	}
+	if err := validatePermissionPreset(preset); err != nil {
+		return SendPromptResult{}, err
 	}
 	for i, name := range names {
 		names[i] = store.RedactSecrets(name)
@@ -316,6 +337,11 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 			CLIID:   cliID,
 			Status:  "Thinking",
 		}
+		if conv.profile != nil {
+			agent := ar.agents[agentID]
+			agent.ProfileID, agent.DisplayName = conv.profile.ID, conv.profile.Name
+			ar.agents[agentID] = agent
+		}
 		bindings = append(bindings, store.AgentSessionRecord{
 			ID:           fmt.Sprintf("%s-%s", runID, agentID),
 			RunID:        runID,
@@ -391,8 +417,9 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 			}
 
 			var runErr error
+			prompt := profilePrompt(conv.profile, req.Prompt)
 			if c.runner != nil {
-				runErr = c.runner.RunWorker(turnCtx, ar.id, WorkerSpec{AgentID: aID, CLIID: cID, Prompt: req.Prompt}, wt, WorkerCallbacks{
+				runErr = c.runner.RunWorker(turnCtx, ar.id, WorkerSpec{AgentID: aID, CLIID: cID, Prompt: prompt}, wt, WorkerCallbacks{
 					Broker: broker,
 					OnStatus: func(status, activeTool string) {
 						c.setAgentState(ar, aID, status, activeTool)
@@ -400,7 +427,7 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 					OnStream: onStream,
 				})
 			} else {
-				runErr = c.runPersistentACP(turnCtx, conv, ar, aID, cID, wt, req.Prompt, req.Selections[cID], attachments, broker, onStream)
+				runErr = c.runPersistentACP(turnCtx, conv, ar, aID, cID, wt, prompt, req.Selections[cID], attachments, broker, onStream)
 			}
 			if runErr != nil && turnCtx.Err() == nil {
 				ar.mu.Lock()

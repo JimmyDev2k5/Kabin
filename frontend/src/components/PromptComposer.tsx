@@ -3,12 +3,13 @@ import { AttachmentList } from '../features/chat/AttachmentList';
 import { maxAttachmentBytes, maxAttachments, readPromptAttachment } from '../features/chat/attachments';
 import { availabilityText, useText } from '../i18n';
 import { composerAgentIssue, maxFanOutAgents, useKabinStore } from '../stores/useKabinStore';
-import type { AgentPromptOptions, AvailabilityStatus, CapabilityPreset, ChatTurn, PromptAttachment, PromptPreference } from '../types/kabin';
+import type { AgentPromptOptions, AvailabilityStatus, ChatTurn, PromptAttachment, PromptPreference } from '../types/kabin';
 import { ChoiceSelect } from './ChoiceSelect';
 import { Icon } from './Icon';
 import { PromptOptionsPanel } from './PromptOptionsPanel';
 
 interface PromptComposerProps {
+  hidden?: boolean;
   draft: string;
   setDraft: (draft: string) => void;
   attachments: PromptAttachment[];
@@ -37,7 +38,7 @@ const runningStatuses = ['Snapshotting', 'FanOut', 'WaitingWorkers', 'OverlapChe
 type Action = 'send' | 'stop' | 'apply';
 
 export function PromptComposer({
-  draft, setDraft, attachments, setAttachments, preferences, onPreference, fetchPromptOptions,
+  hidden, draft, setDraft, attachments, setAttachments, preferences, onPreference, fetchPromptOptions,
   inputRef, onSend, onCancel, onApply, allowApply, onSelectProject,
   onManageAgents, onStartFresh, pickingProject, projectError,
   historyLoading, connectingAgents, updatingAgent, retryTurn, onRefreshAgents,
@@ -57,6 +58,7 @@ export function PromptComposer({
   const activeConversationId = useKabinStore((s) => s.activeConversationId);
   const runStatus = useKabinStore((s) => s.runStatus);
   const mode = useKabinStore((s) => s.composerMode);
+  const profile = useKabinStore((s) => s.composerProfile);
   const cliIds = useKabinStore((s) => s.composerCliIds);
   const preset = useKabinStore((s) => s.composerPreset);
   const clis = useKabinStore((s) => s.clis);
@@ -84,7 +86,7 @@ export function PromptComposer({
   ];
   const ready = scan === 'done' && selected.length > 0 && selected.every((cli) => cli.status === 'Ready');
   const pickerLabel = selected.length === 0 ? t(isFanOut ? 'chooseAgents' : 'chooseAgent')
-    : isFanOut ? t('agentCount', { count: selected.length }) : selected[0].name;
+    : isFanOut ? t('agentCount', { count: selected.length }) : profile?.name ?? selected[0].name;
   const modelAgents = selected.filter((cli) => cli.status === 'Ready');
   const preference = cliIds.length === 1 ? preferences[cliIds[0]] : undefined;
   const modelLabel = [preference?.modelName, preference?.effortName].filter(Boolean).join(' · ') || t('modelAndEffort');
@@ -158,7 +160,7 @@ export function PromptComposer({
     reply.status === 'Done' || reply.errorStage === 'session/prompt');
 
   return (
-    <div className="composer-dock">
+    <div className="composer-dock" hidden={hidden}>
       <form className="composer-frame" onSubmit={submit} aria-label={t('promptComposer')}>
         <input type="file" ref={fileInput} hidden multiple onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
@@ -232,9 +234,12 @@ export function PromptComposer({
               <ChoiceSelect label={t('permissions')} value={preset} sidebar icon="shield" iconOnly
                 compactLabel={t(preset === 'worktree_edits' ? 'worktreeEditsShort' : 'askAllShort')}
                 disabled={isRunning || pending === 'send'}
-                onChange={(value) => setPreset(value as CapabilityPreset)} options={[
+                onChange={(value) => {
+                  if (value === 'ask_all' || value === 'worktree_edits') setPreset(value);
+                }} options={[
                   { value: 'ask_all', label: t('askAll'), detail: t('askAllDetail') },
                   { value: 'worktree_edits', label: t('worktreeEdits'), detail: t('worktreeEditsDetail') },
+                  { value: 'full_access', label: t('fullAccess'), detail: t('fullAccessUnavailable'), disabled: true },
                 ]} />
             </div>
             <div className="composer-picker">
@@ -243,7 +248,7 @@ export function PromptComposer({
                 aria-label={ready ? `${pickerLabel} · ${t('ready')}` : pickerLabel} title={pickerLabel}
                 disabled={pending === 'send'} onClick={() => setPanel(panel === 'agent' ? null : 'agent')}>
                 <Icon name="bot" />
-                <span className="agent-trigger-label">{pickerLabel.replace(/\s+CLI$/i, '')}</span>
+                <span className="agent-trigger-label">{profile ? pickerLabel : pickerLabel.replace(/\s+CLI$/i, '')}</span>
                 {ready && <span className="agent-ready" aria-hidden="true"><i /></span>}
                 <Icon name="chevron" className="control-chevron" />
               </button>
@@ -264,11 +269,12 @@ export function PromptComposer({
                   </div>
                 </fieldset>}
                 {locked ? <p>{t('agentLocked')}</p> : isFanOut && <p>{t('fanoutHint')}</p>}
+                {profile && <p>{t('profileChatSelection', { name: profile.name })}</p>}
                 {!locked && scan !== 'done' && <p>{t(scan === 'scanning' ? 'scanningAgents' : 'scanFailed')}</p>}
                 {choices.length === 0 && scan === 'done' && <p>{t('noAgents')}</p>}
                 <div className="agent-choices">
                   {choices.map((cli) => {
-                    const checked = cliIds.includes(cli.id);
+                    const checked = cliIds.includes(cli.id) && !profile;
                     const canSelect = !locked && (isFanOut && checked ||
                       scan === 'done' && cli.status === 'Ready' && (!isFanOut || cliIds.length < maxFanOutAgents));
                     return (

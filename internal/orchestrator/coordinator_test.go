@@ -22,6 +22,18 @@ type recordingEmitter struct {
 	snaps  []TelemetrySnapshot
 }
 
+func TestCodingEntryPointsRejectUnverifiedFullAccess(t *testing.T) {
+	var c Coordinator
+	ctx := context.Background()
+	_, convErr := c.SendPrompt(ctx, SendPromptReq{Prompt: "Inspect the repo", CapabilityPreset: "full_access"})
+	_, runErr := c.StartRun(ctx, RunSpec{CapabilityPreset: "full_access"})
+	for _, err := range []error{convErr, runErr} {
+		if err == nil || !strings.Contains(err.Error(), "full access is not verified") {
+			t.Fatalf("expected unsupported full access, got %v", err)
+		}
+	}
+}
+
 func (r *recordingEmitter) Emit(eventName string, payload any) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -129,3 +129,36 @@ func TestUpsertFileDiffTruncationAndPermissionRecord(t *testing.T) {
 		t.Fatalf("RecordPermissionDecision: %v", err)
 	}
 }
+
+func TestSavedDiffsAreScopedToTheRunAndWorker(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "review.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	for _, runID := range []string{"older", "active"} {
+		if err := st.CreateRun(ctx, RunRecord{ID: runID, RepoDir: "repo", BaseRef: "HEAD", Status: "Done"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, agent := range []string{"agy-1", "claude-2"} {
+			if err := st.UpsertFileDiff(ctx, FileDiffRecord{
+				RunID: runID, AgentID: agent, FilePath: "main.go", Status: "M", Patch: runID + " " + agent,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	page, err := st.ListRunDiffs(ctx, "older", "agy-1", 0)
+	if err != nil || len(page.Files) != 1 || page.Files[0].AgentID != "agy-1" {
+		t.Fatalf("unexpected patch list %+v, %v", page, err)
+	}
+	id := page.Files[0].ID
+	if patch, err := st.GetRunDiff(ctx, "older", id); err != nil || patch != "older agy-1" {
+		t.Fatalf("unexpected patch %q, %v", patch, err)
+	}
+	if _, err := st.GetRunDiff(ctx, "active", id); err == nil {
+		t.Fatal("patch lookup accepted an ID from another run")
+	}
+}

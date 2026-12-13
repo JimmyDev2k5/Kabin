@@ -6,7 +6,7 @@ export const maxAttachmentBytes = 1024 * 1024;
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 export function attachmentImageSource({ mimeType, data }: AttachmentPreview) {
-  if (data && mimeType && imageTypes.has(mimeType)) return `data:${mimeType};base64,${data}`;
+  if (data && mimeType && (imageTypes.has(mimeType) || mimeType === 'image/bmp')) return `data:${mimeType};base64,${data}`;
 }
 
 export async function readPromptAttachment(file: File): Promise<PromptAttachment> {

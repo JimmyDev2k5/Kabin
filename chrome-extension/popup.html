@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="vi" translate="no">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Kabin Browser Use</title>
+    <link rel="stylesheet" href="popup.css">
+    <script type="module" src="popup.js"></script>
+  </head>
+  <body>
+    <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="website-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.2 2.5 3.4 5.5 3.4 9S14.2 18.5 12 21c-2.2-2.5-3.4-5.5-3.4-9S9.8 5.5 12 3Z"/></symbol>
+      <symbol id="shield-icon" viewBox="0 0 24 24"><path d="M12 22s7-3.6 7-9.6V5l-7-3-7 3v7.4c0 6 7 9.6 7 9.6Z"/><path d="m9 12 2 2 4-4"/></symbol>
+      <symbol id="cursor-icon" viewBox="0 0 24 24"><path d="M4 4l6.3 15.1 2.4-6.4 6.4-2.4L4 4Z"/><path d="m13 13 6 6m-2-15v3m-1.5-1.5h3"/></symbol>
+      <symbol id="prompt-icon" viewBox="0 0 24 24"><path d="M5 11l4 4-4 4m7 0h6M14 4l1 2.5L18 8l-3 1.5L14 12l-1-2.5L10 8l3-1.5L14 4Z"/></symbol>
+      <symbol id="read-icon" viewBox="0 0 24 24"><path d="M4 9V6a2 2 0 0 1 2-2h3m6 0h3a2 2 0 0 1 2 2v3m0 6v3a2 2 0 0 1-2 2h-3m-6 0H6a2 2 0 0 1-2-2v-3m4-6h8m-8 4h8m-8 4h4"/></symbol>
+      <symbol id="send-icon" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    </svg>
+    <header class="masthead">
+      <img class="brand-image" src="icons/kabin-128.png" alt="">
+      <div class="brand-name"><h1>Kabin</h1><p>Browser Use</p></div>
+      <p id="connection" class="connection" data-state="checking" role="status"><span></span>Đang kết nối</p>
+    </header>
+    <main>
+      <section class="controls" aria-label="Quyền và con trỏ">
+        <div class="website">
+          <div class="feature-icon"><svg aria-hidden="true"><use href="#website-icon"/></svg></div>
+          <div class="row-text">
+            <h2 id="site">Tab hiện tại</h2>
+            <p id="scope">Đang kiểm tra quyền…</p>
+          </div>
+          <button id="access" class="button access-button" type="button" hidden>
+            <svg aria-hidden="true"><use href="#shield-icon"/></svg><span>Cấp quyền</span>
+          </button>
+        </div>
+        <label class="cursor">
+          <span class="feature-icon"><svg aria-hidden="true"><use href="#cursor-icon"/></svg></span>
+          <span class="row-text"><strong>Con trỏ Kabin</strong><span id="cursor-hint">Hiện con trỏ và viền sáng khi chạy</span></span>
+          <input id="cursor" type="checkbox" role="switch" aria-describedby="cursor-hint" aria-label="Con trỏ Kabin" disabled>
+        </label>
+        <label class="cursor">
+          <span class="feature-icon"><svg aria-hidden="true"><use href="#prompt-icon"/></svg></span>
+          <span class="row-text"><strong>Nút prompt trên trang</strong><span id="page-prompt-hint">Giao việc từ góc dưới của tab</span></span>
+          <input id="page-prompt" type="checkbox" role="switch" aria-describedby="page-prompt-hint" aria-label="Nút prompt trên trang" disabled>
+        </label>
+      </section>
+      <form id="composer">
+        <label for="prompt">Gửi yêu cầu cho Kabin</label>
+        <textarea id="prompt" name="prompt" rows="2" maxlength="2400" placeholder="Ví dụ tìm video hướng dẫn pha cà phê" spellcheck="false" disabled></textarea>
+        <div class="actions">
+          <button id="read" class="button" type="button" disabled><svg aria-hidden="true"><use href="#read-icon"/></svg>Đọc trang</button>
+          <button id="send" class="button primary" type="submit" disabled><svg aria-hidden="true"><use href="#send-icon"/></svg>Gửi vào Chat</button>
+        </div>
+      </form>
+      <p id="feedback" role="status" hidden></p>
+      <section id="reading" aria-labelledby="reading-title" hidden>
+        <h2 id="reading-title"></h2>
+        <p id="reading-text" tabindex="0"></p>
+      </section>
+    </main>
+  </body>
+</html>

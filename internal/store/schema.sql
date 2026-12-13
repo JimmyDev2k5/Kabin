@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS projects (
 
 CREATE TABLE IF NOT EXISTS conversations (
   id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL REFERENCES projects(id),
+  project_id TEXT REFERENCES projects(id),
   title TEXT NOT NULL,
   mode TEXT NOT NULL,
   cli_ids_json TEXT NOT NULL,
@@ -37,10 +37,41 @@ CREATE TABLE IF NOT EXISTS agent_sessions (
   id TEXT PRIMARY KEY,
   run_id TEXT NOT NULL REFERENCES runs(id),
   cli_id TEXT NOT NULL,
+  agent_profile_id TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  effort TEXT NOT NULL DEFAULT '',
   worktree_path TEXT NOT NULL,
   branch_name TEXT NOT NULL,
   status TEXT NOT NULL,
   prompt TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_generated_files (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  mime_type TEXT NOT NULL,
+  preview_text TEXT NOT NULL,
+  preview_data BLOB,
+  truncated INTEGER NOT NULL,
+  PRIMARY KEY (run_id, agent_id, position)
+);
+
+CREATE TABLE IF NOT EXISTS browser_image_imports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  download_id INTEGER NOT NULL,
+  UNIQUE (run_id, download_id)
+);
+
+CREATE TABLE IF NOT EXISTS browser_chat_attachments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  source_url TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
 
@@ -95,4 +126,9 @@ CREATE TABLE IF NOT EXISTS office_agents (
   room_id TEXT NOT NULL,
   profile_id TEXT NOT NULL REFERENCES agent_profiles(id) ON DELETE CASCADE,
   PRIMARY KEY (room_id, profile_id)
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL
 );

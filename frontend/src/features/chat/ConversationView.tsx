@@ -17,6 +17,7 @@ interface Props {
   clis: CLIStatus[];
   loadOlder: () => Promise<void>;
   fetchPreviews: (runId: string) => Promise<AttachmentPreview[]>;
+  fetchGeneratedFile: (runId: string, agentId: string, id: number) => Promise<AttachmentPreview>;
   reload: () => void;
   onManageAgents: () => void;
   onInspectRun: (runId: string) => void;
@@ -27,7 +28,7 @@ interface Props {
 }
 
 export function ConversationView({ conversation, hasConversation, recent, archive, failure, nextBefore, clis,
-  loadOlder, fetchPreviews, reload, onManageAgents, onAnswerClarification, onInspectRun, onPermission, revealRunId, onRunRevealed }: Props) {
+  loadOlder, fetchPreviews, fetchGeneratedFile, reload, onManageAgents, onAnswerClarification, onInspectRun, onPermission, revealRunId, onRunRevealed }: Props) {
   const t = useText();
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -142,10 +143,11 @@ export function ConversationView({ conversation, hasConversation, recent, archiv
                   ? (answer: string) => onAnswerClarification(turn.runId, question, answer) : undefined;
                 return <AgentReply key={reply.agentId} reply={reply} turn={turn}
                   live={live} name={conversation?.agentProfile?.name ??
-                    clis.find((cli) => cli.id === reply.cliId)?.name ?? reply.cliId}
+                    (reply.cliId === 'browser' ? 'Kabin' : clis.find((cli) => cli.id === reply.cliId)?.name ?? reply.cliId)}
                   permissions={live ? pendingPermissions.filter((request) =>
                     request.runId === turn.runId && request.agentId === reply.agentId) : []}
                   onPermission={onPermission}
+                  fetchGeneratedFile={fetchGeneratedFile}
                   onInspectActivity={() => { follow.current = false; }}
                   onManageAgents={onManageAgents} onAnswer={onAnswer} />;
               })}

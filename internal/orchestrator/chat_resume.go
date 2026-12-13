@@ -34,7 +34,7 @@ func (c *Coordinator) restoreConversation(ctx context.Context, id string) (*acti
 	if err := json.Unmarshal([]byte(record.CLIIDsJSON), &cliIDs); err != nil || len(cliIDs) != len(agents) || len(agents) == 0 {
 		return nil, fmt.Errorf("saved conversation has incomplete agent bindings")
 	}
-	if run.BaseRef != "refs/kabin/base/"+id {
+	if run.RepoDir != "" && run.BaseRef != "refs/kabin/base/"+id {
 		return nil, fmt.Errorf("saved workspace has an invalid base snapshot")
 	}
 	conv = &activeConversation{
@@ -43,20 +43,51 @@ func (c *Coordinator) restoreConversation(ctx context.Context, id string) (*acti
 		profile:   record.AgentProfile,
 		worktrees: make(map[string]string, len(agents)), liveACP: make(map[string]*persistentACP, len(agents)),
 	}
-	for i, cliID := range cliIDs {
-		agentID := fmt.Sprintf("%s-%d", cliID, i+1)
-		branch := fmt.Sprintf("kabin/%s/%s", id, agentID)
-		index := slices.IndexFunc(agents, func(a store.AgentSessionRecord) bool {
-			return a.ID == run.ID+"-"+agentID && a.CLIID == cliID && a.BranchName == branch
-		})
-		if index < 0 {
-			return nil, fmt.Errorf("saved worktree binding for %s is missing", cliID)
+	if conv.mode == ModeSingle {
+		if len(agents) == 0 {
+			return nil, fmt.Errorf("saved conversation has incomplete agent bindings")
 		}
-		path := agents[index].WorktreePath
-		if err := c.wtMgr.VerifyConversationWorktree(ctx, run.RepoDir, run.BaseRef, path, branch); err != nil {
-			return nil, fmt.Errorf("could not reconnect %s: %w", cliID, err)
+		primary := agents[0]
+		if run.RepoDir == "" {
+			wtPath := primary.WorktreePath
+			if wtPath == "" {
+				wtPath, _ = ensureGeneralChatDir(id)
+			}
+			conv.worktrees["primary"] = wtPath
+			conv.primaryBranch = ""
+		} else {
+			if err := c.wtMgr.VerifyConversationWorktree(ctx, run.RepoDir, run.BaseRef, primary.WorktreePath, primary.BranchName); err != nil {
+				return nil, fmt.Errorf("could not reconnect %s: %w", primary.CLIID, err)
+			}
+			conv.worktrees["primary"] = primary.WorktreePath
+			conv.primaryBranch = primary.BranchName
 		}
-		conv.worktrees[agentID] = path
+		if latest, err := c.store.LatestConversationAgents(ctx, id); err == nil && len(latest) > 0 {
+			conv.cliIDs = []string{latest[0].CLIID}
+			if latest[0].AgentProfileID != "" {
+				if prof, err := c.store.GetAgentProfile(ctx, latest[0].AgentProfileID); err == nil {
+					conv.profile = &prof
+				}
+			} else if conv.profile != nil && conv.profile.CLIID != latest[0].CLIID {
+				conv.profile = nil
+			}
+		}
+	} else {
+		for i, cliID := range cliIDs {
+			agentID := fmt.Sprintf("%s-%d", cliID, i+1)
+			branch := fmt.Sprintf("kabin/%s/%s", id, agentID)
+			index := slices.IndexFunc(agents, func(a store.AgentSessionRecord) bool {
+				return a.ID == run.ID+"-"+agentID && a.CLIID == cliID && a.BranchName == branch
+			})
+			if index < 0 {
+				return nil, fmt.Errorf("saved worktree binding for %s is missing", cliID)
+			}
+			path := agents[index].WorktreePath
+			if err := c.wtMgr.VerifyConversationWorktree(ctx, run.RepoDir, run.BaseRef, path, branch); err != nil {
+				return nil, fmt.Errorf("could not reconnect %s: %w", cliID, err)
+			}
+			conv.worktrees[agentID] = path
+		}
 	}
 	c.mu.Lock()
 	c.convs[id] = conv
@@ -65,7 +96,7 @@ func (c *Coordinator) restoreConversation(ctx context.Context, id string) (*acti
 }
 
 // resumePrompt adds recent completed exchanges as inert background for a cold ACP session.
-func (c *Coordinator) resumePrompt(ctx context.Context, convID, runID, agentID, prompt string) (string, error) {
+func (c *Coordinator) resumePrompt(ctx context.Context, convID, runID, agentID string, mode ConversationMode, prompt string) (string, error) {
 	const contextBudget = 24_000
 	page, err := c.store.ChatHistory(ctx, convID, 0, 16)
 	if err != nil {
@@ -82,7 +113,7 @@ func (c *Coordinator) resumePrompt(ctx context.Context, convID, runID, agentID, 
 			continue
 		}
 		for _, reply := range turn.Replies {
-			if reply.AgentID != agentID || reply.Status != "Done" || strings.TrimSpace(reply.Text) == "" {
+			if (mode != ModeSingle && reply.AgentID != agentID) || reply.Status != "Done" || strings.TrimSpace(reply.Text) == "" {
 				continue
 			}
 			pair, _ := json.Marshal(exchange{recentText(turn.Prompt, 4_000), recentText(reply.Text, 8_000)})

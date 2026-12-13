@@ -145,6 +145,12 @@ button:focus-visible, select:focus-visible, summary:focus-visible {
 .sidebar-project-new { width: 30px; height: 32px; margin-inline-end: 3px; }
 .sidebar-project-conversations { margin: 4px 0 6px 12px; padding-inline: 6px 4px; border-inline-start: 1px solid var(--sidebar-border); }
 .sidebar-project-conversations .sidebar-item { min-height: 34px; }
+.sidebar-conversation-row { display: flex; align-items: center; gap: 2px; border-radius: 9px; }
+.sidebar-conversation-row .sidebar-item { flex: 1; min-width: 0; }
+.sidebar-conversation-delete { width: 28px; height: 28px; flex: none; opacity: 0; transition: opacity var(--motion-fast) var(--ease-out); }
+.sidebar-conversation-row:is(:hover, :focus-within) .sidebar-conversation-delete,
+.sidebar-conversation-delete:focus-visible { opacity: 1; }
+.sidebar-section-actions { display: flex; align-items: center; gap: 2px; }
 .sidebar-add { border: 1px dashed var(--sidebar-border); padding-left: 10px; }
 .sidebar-add:hover { background: var(--sidebar-hover); border-color: var(--sidebar-action); color: var(--sidebar-ink); }
 .sidebar-empty { margin: 4px 0 4px 7px; color: var(--sidebar-muted); font-size: 12px; }
@@ -354,6 +360,13 @@ button.chat-phase:is(:hover, [aria-expanded="true"]) { color: var(--color-primar
   transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
 }
 .composer-frame:focus-within { border-color: var(--color-ring); box-shadow: 0 0 0 2px var(--color-tint), 0 8px 30px rgb(var(--shadow-ink) / 8%); }
+.browser-task-status {
+  display: flex; align-items: center; gap: 8px; margin: 9px 12px 0; padding: 7px 9px;
+  background: var(--color-tint); color: var(--color-primary); border-radius: 8px; font-size: 13px; overflow-wrap: anywhere;
+}
+.browser-task-status svg { flex: none; width: 16px; height: 16px; }
+.browser-task-status span { flex: 1; }
+.browser-task-status button { flex: none; }
 .composer-context { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 9px 12px 0; }
 .context-chip {
   display: inline-flex; min-width: 0; max-width: 100%; min-height: 29px; gap: 6px; align-items: center;
@@ -388,6 +401,8 @@ button.chat-phase:is(:hover, [aria-expanded="true"]) { color: var(--color-primar
 .composer-attach svg { width: 18px; height: 18px; }
 .composer-attachments { margin: 4px 8px 0; padding: 4px; max-height: min(152px, 26vh); overflow-y: auto; }
 .sent-attachments { margin-block-start: 8px; }
+.chat-generated-files { display: grid; gap: 6px; min-width: 0; }
+.chat-generated-files h2 { font-size: .8125rem; font-weight: 700; }
 .attachment-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .attachment-card {
   display: flex; align-items: center; min-width: 0; max-width: min(100%, 232px);

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -62,18 +64,19 @@ type persistentACP struct {
 }
 
 type activeConversation struct {
-	id         string
-	projectID  string
-	repoDir    string
-	baseRef    string
-	mode       ConversationMode
-	cliIDs     []string
-	preset     acp.CapabilityPreset
-	profile    *store.AgentProfile
-	worktrees  map[string]string
-	liveACP    map[string]*persistentACP
-	mu         sync.Mutex
-	turnCancel context.CancelFunc
+	id            string
+	projectID     string
+	repoDir       string
+	baseRef       string
+	mode          ConversationMode
+	cliIDs        []string
+	preset        acp.CapabilityPreset
+	profile       *store.AgentProfile
+	worktrees     map[string]string
+	primaryBranch string
+	liveACP       map[string]*persistentACP
+	mu            sync.Mutex
+	turnCancel    context.CancelFunc
 }
 
 // CanContinueConversation reports whether this process still owns the conversation.
@@ -149,8 +152,14 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 		if req.ProjectID != "" && req.ProjectID != conv.projectID {
 			return SendPromptResult{}, fmt.Errorf("conversation belongs to a different project")
 		}
-		if req.AgentProfileID != "" && (conv.profile == nil || conv.profile.ID != req.AgentProfileID) {
-			return SendPromptResult{}, fmt.Errorf("start a new chat to change its agent profile")
+		if conv.mode != ModeSingle {
+			if req.AgentProfileID != "" && (conv.profile == nil || conv.profile.ID != req.AgentProfileID) {
+				return SendPromptResult{}, fmt.Errorf("start a new chat to change its agent profile")
+			}
+		} else {
+			if err := c.applySingleModeSwitch(ctx, conv, req); err != nil {
+				return SendPromptResult{}, err
+			}
 		}
 	}
 
@@ -166,8 +175,8 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 			}
 			profile = &saved
 		}
-		if req.RepoDir == "" || len(req.CLIIDs) == 0 {
-			return SendPromptResult{}, fmt.Errorf("repoDir and at least one CLI are required for a new conversation")
+		if len(req.CLIIDs) == 0 {
+			return SendPromptResult{}, fmt.Errorf("at least one CLI is required for a new conversation")
 		}
 		if req.Mode == "" {
 			if len(req.CLIIDs) > 1 {
@@ -175,6 +184,9 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 			} else {
 				req.Mode = ModeSingle
 			}
+		}
+		if req.RepoDir == "" && req.Mode != ModeSingle {
+			return SendPromptResult{}, fmt.Errorf("a repository folder is required for fan-out mode")
 		}
 		if req.Mode == ModeFanOut && len(req.CLIIDs) > maxParallelWorkers {
 			return SendPromptResult{}, fmt.Errorf("max %d parallel workers allowed", maxParallelWorkers)
@@ -202,9 +214,13 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 		}
 
 		convID := fmt.Sprintf("conv-%d", time.Now().UnixNano())
-		baseRef, err := c.wtMgr.CreateSnapshotRef(ctx, req.RepoDir, convID)
-		if err != nil {
-			return SendPromptResult{}, err
+		var baseRef string
+		if req.RepoDir != "" {
+			var err error
+			baseRef, err = c.wtMgr.CreateSnapshotRef(ctx, req.RepoDir, convID)
+			if err != nil {
+				return SendPromptResult{}, err
+			}
 		}
 
 		cliJSON, _ := json.Marshal(req.CLIIDs)
@@ -234,16 +250,34 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 
 		for idx, cliID := range req.CLIIDs {
 			agentID := fmt.Sprintf("%s-%d", cliID, idx+1)
-			shortID := fmt.Sprintf("%s-%d", convID[len(convID)-5:], idx+1)
+			wtKey := agentID
 			branch := fmt.Sprintf("kabin/%s/%s", convID, agentID)
-			wtPath, err := c.wtMgr.ProvisionWorktree(ctx, req.RepoDir, baseRef, shortID, branch)
+			if req.Mode == ModeSingle {
+				wtKey = "primary"
+				if req.RepoDir != "" {
+					branch = fmt.Sprintf("kabin/%s/primary", convID)
+				} else {
+					branch = ""
+				}
+				conv.primaryBranch = branch
+			}
+			var wtPath string
+			var err error
+			if req.RepoDir == "" {
+				wtPath, err = ensureGeneralChatDir(convID)
+			} else {
+				shortID := fmt.Sprintf("%s-%d", convID[len(convID)-5:], idx+1)
+				wtPath, err = c.wtMgr.ProvisionWorktree(ctx, req.RepoDir, baseRef, shortID, branch)
+			}
 			if err != nil {
-				for _, existing := range conv.worktrees {
-					_ = c.wtMgr.RemoveWorktree(ctx, conv.repoDir, existing)
+				if req.RepoDir != "" {
+					for _, existing := range conv.worktrees {
+						_ = c.wtMgr.RemoveWorktree(ctx, conv.repoDir, existing)
+					}
 				}
 				return SendPromptResult{}, err
 			}
-			conv.worktrees[agentID] = wtPath
+			conv.worktrees[wtKey] = wtPath
 		}
 
 	}
@@ -327,10 +361,21 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 	bindings := make([]store.AgentSessionRecord, 0, len(conv.cliIDs))
 	for idx, cliID := range conv.cliIDs {
 		agentID := fmt.Sprintf("%s-%d", cliID, idx+1)
-		if retryAgents != nil && !retryAgents[agentID] {
+		if conv.mode != ModeSingle && retryAgents != nil && !retryAgents[agentID] {
 			continue
 		}
 		wtPath := conv.worktrees[agentID]
+		branch := fmt.Sprintf("kabin/%s/%s", conv.id, agentID)
+		if conv.mode == ModeSingle {
+			if p, ok := conv.worktrees["primary"]; ok && p != "" {
+				wtPath = p
+			}
+			if conv.repoDir == "" {
+				branch = ""
+			} else if conv.primaryBranch != "" {
+				branch = conv.primaryBranch
+			}
+		}
 		ar.worktrees[agentID] = wtPath
 		ar.agents[agentID] = TelemetryAgentState{
 			AgentID: agentID,
@@ -342,14 +387,22 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 			agent.ProfileID, agent.DisplayName = conv.profile.ID, conv.profile.Name
 			ar.agents[agentID] = agent
 		}
+		sel := req.Selections[cliID]
+		profileID := ""
+		if conv.profile != nil {
+			profileID = conv.profile.ID
+		}
 		bindings = append(bindings, store.AgentSessionRecord{
-			ID:           fmt.Sprintf("%s-%s", runID, agentID),
-			RunID:        runID,
-			CLIID:        cliID,
-			WorktreePath: wtPath,
-			BranchName:   fmt.Sprintf("kabin/%s/%s", conv.id, agentID),
-			Status:       "Thinking",
-			Prompt:       req.Prompt,
+			ID:             fmt.Sprintf("%s-%s", runID, agentID),
+			RunID:          runID,
+			CLIID:          cliID,
+			AgentProfileID: profileID,
+			Model:          sel.Model,
+			Effort:         sel.Effort,
+			WorktreePath:   wtPath,
+			BranchName:     branch,
+			Status:         "Thinking",
+			Prompt:         req.Prompt,
 		})
 	}
 
@@ -377,6 +430,51 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 		go c.nameConversation(ctx, *create, req, names)
 	}
 	return SendPromptResult{ConversationID: conv.id, RunID: runID}, nil
+}
+
+// applySingleModeSwitch updates the active CLI and profile on a ModeSingle conversation
+// and closes any previous live ACP process to prevent Windows EBUSY worktree locks.
+func (c *Coordinator) applySingleModeSwitch(ctx context.Context, conv *activeConversation, req SendPromptReq) error {
+	targetCLI := ""
+	if len(req.CLIIDs) == 1 && req.CLIIDs[0] != "" {
+		targetCLI = req.CLIIDs[0]
+	} else if len(conv.cliIDs) > 0 {
+		targetCLI = conv.cliIDs[0]
+	}
+
+	var nextProfile *store.AgentProfile
+	if req.AgentProfileID != "" {
+		if conv.profile != nil && conv.profile.ID == req.AgentProfileID {
+			nextProfile = conv.profile
+		} else {
+			saved, err := c.store.GetAgentProfile(ctx, req.AgentProfileID)
+			if err != nil {
+				return fmt.Errorf("agent profile is unavailable: %w", err)
+			}
+			if targetCLI != "" && targetCLI != saved.CLIID {
+				return fmt.Errorf("choose the profile again to use its current provider")
+			}
+			targetCLI = saved.CLIID
+			nextProfile = &saved
+		}
+	} else if conv.profile != nil && targetCLI == conv.profile.CLIID {
+		nextProfile = conv.profile
+	}
+
+	cliChanged := targetCLI != "" && (len(conv.cliIDs) == 0 || conv.cliIDs[0] != targetCLI)
+	if cliChanged {
+		conv.cliIDs = []string{targetCLI}
+		conv.mu.Lock()
+		for id, sess := range conv.liveACP {
+			sess.cancelSess()
+			_ = sess.job.Close()
+			_, _ = sess.sp.Wait()
+			delete(conv.liveACP, id)
+		}
+		conv.mu.Unlock()
+	}
+	conv.profile = nextProfile
+	return nil
 }
 
 func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *activeConversation, ar *activeRun, req SendPromptReq, preset acp.CapabilityPreset, attachments []acp.ContentBlock) {
@@ -412,7 +510,12 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 			ar.brokers[aID] = broker
 			ar.mu.Unlock()
 
+			before, snapshotErr := existingTurnFiles(turnCtx, wt)
+			var returned returnedFiles
 			onStream := func(kind, payloadJSON string) {
+				if kind == "acp_update" && returned.capture(payloadJSON) {
+					return
+				}
 				c.recordStream(ar.id, aID, kind, payloadJSON)
 			}
 
@@ -429,6 +532,7 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 			} else {
 				runErr = c.runPersistentACP(turnCtx, conv, ar, aID, cID, wt, prompt, req.Selections[cID], attachments, broker, onStream)
 			}
+			results := returned.take()
 			if runErr != nil && turnCtx.Err() == nil {
 				ar.mu.Lock()
 				stage := ar.agents[aID].ActiveTool
@@ -447,7 +551,21 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 				onStream("agent_error", string(payload))
 			}
 
-			diffs, _ := worktree.ExtractDiffs(context.Background(), wt)
+			var files []store.GeneratedFilePreview
+			if runErr == nil && turnCtx.Err() == nil {
+				if snapshotErr == nil {
+					files, snapshotErr = generatedWorktreeFiles(turnCtx, wt, before)
+				}
+				if snapshotErr != nil {
+					onStream("diag", `{"diag":"Could not collect generated files from the worktree"}`)
+				}
+				files = mergeGeneratedFiles(files, results)
+			}
+
+			var diffs []worktree.FileDiff
+			if conv.repoDir != "" {
+				diffs, _ = worktree.ExtractDiffs(context.Background(), wt)
+			}
 			for _, d := range diffs {
 				_ = c.store.UpsertFileDiff(context.Background(), store.FileDiffRecord{
 					RunID:    ar.id,
@@ -473,7 +591,13 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 			}
 			ar.agents[aID] = st
 			ar.mu.Unlock()
-			_ = c.store.UpdateAgentStatus(context.Background(), fmt.Sprintf("%s-%s", ar.id, aID), st.Status)
+			if turnCtx.Err() != nil {
+				files = nil
+			}
+			if err := c.store.FinishChatAgent(context.Background(), ar.id, aID, st.Status, files); err != nil {
+				onStream("diag", `{"diag":"Could not save generated file previews"}`)
+				_ = c.store.UpdateAgentStatus(context.Background(), ar.id+"-"+aID, st.Status)
+			}
 			c.emitRunTelemetry(ar)
 		}(agentID, cliID, wtPath)
 	}
@@ -541,7 +665,7 @@ func (c *Coordinator) runPersistentACP(
 	if sess == nil {
 		c.setAgentState(ar, agentID, "Thinking", "history")
 		var err error
-		prompt, err = c.resumePrompt(turnCtx, conv.id, ar.id, agentID, prompt)
+		prompt, err = c.resumePrompt(turnCtx, conv.id, ar.id, agentID, conv.mode, prompt)
 		if err != nil {
 			return err
 		}
@@ -630,7 +754,7 @@ func (c *Coordinator) runPersistentACP(
 			return fmt.Errorf("%w: %v", errPromptConfig, err)
 		}
 	}
-	content := append([]acp.ContentBlock{{Type: "text", Text: clarificationInstructions + "\n\n" + prompt}}, attachments...)
+	content := append([]acp.ContentBlock{{Type: "text", Text: clarificationInstructions + "\n\n" + generatedFileInstructions + "\n\n" + prompt}}, attachments...)
 	c.setAgentState(ar, agentID, "Coding", "session/prompt")
 	if err := sess.client.PromptContent(turnCtx, sess.sessionID, content); err != nil {
 		if turnCtx.Err() != nil {
@@ -697,6 +821,9 @@ func (c *Coordinator) ApplyConversation(ctx context.Context, convID string) erro
 	conv, err := c.restoreConversation(ctx, convID)
 	if err != nil {
 		return err
+	}
+	if conv.repoDir == "" {
+		return fmt.Errorf("general chat has no repository to apply")
 	}
 
 	// Terminate live ACP handles before removing worktrees to avoid EBUSY locks.
@@ -768,7 +895,11 @@ func (c *Coordinator) CloseConversation(ctx context.Context, convID string) erro
 	conv.mu.Unlock()
 
 	for _, wtPath := range worktrees {
-		_ = c.wtMgr.RemoveWorktree(ctx, conv.repoDir, wtPath)
+		if conv.repoDir != "" {
+			_ = c.wtMgr.RemoveWorktree(ctx, conv.repoDir, wtPath)
+		} else if wtPath != "" {
+			_ = os.RemoveAll(wtPath)
+		}
 	}
 	if err := c.store.UpdateConversationStatus(ctx, convID, "archived"); err != nil {
 		return err
@@ -777,4 +908,119 @@ func (c *Coordinator) CloseConversation(ctx context.Context, convID string) erro
 	delete(c.convs, convID)
 	c.mu.Unlock()
 	return nil
+}
+
+// DeleteConversation stops any active turn/ACP process, cleans up worktrees or scratch dirs,
+// and deletes the conversation and its screenshot files.
+func (c *Coordinator) DeleteConversation(ctx context.Context, convID string) error {
+	c.conversationMu.Lock()
+	defer c.conversationMu.Unlock()
+
+	var worktrees map[string]string
+	var repoDir string
+	c.mu.Lock()
+	conv := c.convs[convID]
+	delete(c.convs, convID)
+	c.mu.Unlock()
+
+	if conv != nil {
+		repoDir = conv.repoDir
+		conv.mu.Lock()
+		if conv.turnCancel != nil {
+			conv.turnCancel()
+			conv.turnCancel = nil
+		}
+		for k, sess := range conv.liveACP {
+			sess.cancelSess()
+			_ = sess.job.Close()
+			delete(conv.liveACP, k)
+		}
+		worktrees = conv.worktrees
+		conv.mu.Unlock()
+	} else if run, agents, err := c.store.ConversationWorkspace(ctx, convID); err == nil {
+		repoDir = run.RepoDir
+		worktrees = make(map[string]string, len(agents))
+		for _, a := range agents {
+			if a.WorktreePath != "" {
+				worktrees[a.ID] = a.WorktreePath
+			}
+		}
+	}
+
+	paths, err := c.store.DeleteConversation(ctx, convID)
+	if err != nil {
+		return err
+	}
+	for _, p := range paths {
+		_ = os.Remove(p)
+	}
+	for _, wtPath := range worktrees {
+		if repoDir != "" {
+			_ = c.wtMgr.RemoveWorktree(ctx, repoDir, wtPath)
+		} else if wtPath != "" {
+			_ = os.RemoveAll(wtPath)
+		}
+	}
+	if repoDir == "" {
+		if dir, err := ensureGeneralChatDir(convID); err == nil {
+			_ = os.RemoveAll(dir)
+		}
+	}
+	return nil
+}
+
+// ClearAllChats stops all active conversations and deletes all saved chat history and scratch artifacts.
+func (c *Coordinator) ClearAllChats(ctx context.Context) error {
+	c.conversationMu.Lock()
+	defer c.conversationMu.Unlock()
+
+	c.mu.Lock()
+	convs := make([]*activeConversation, 0, len(c.convs))
+	for id, conv := range c.convs {
+		convs = append(convs, conv)
+		delete(c.convs, id)
+	}
+	c.mu.Unlock()
+
+	for _, conv := range convs {
+		conv.mu.Lock()
+		if conv.turnCancel != nil {
+			conv.turnCancel()
+			conv.turnCancel = nil
+		}
+		for k, sess := range conv.liveACP {
+			sess.cancelSess()
+			_ = sess.job.Close()
+			delete(conv.liveACP, k)
+		}
+		for _, wtPath := range conv.worktrees {
+			if conv.repoDir != "" {
+				_ = c.wtMgr.RemoveWorktree(ctx, conv.repoDir, wtPath)
+			} else if wtPath != "" {
+				_ = os.RemoveAll(wtPath)
+			}
+		}
+		conv.mu.Unlock()
+	}
+
+	paths, err := c.store.ClearAllChats(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range paths {
+		_ = os.Remove(p)
+	}
+	if cacheDir, err := os.UserCacheDir(); err == nil {
+		_ = os.RemoveAll(filepath.Join(cacheDir, "Kabin", "chats"))
+	}
+	return nil
+}
+
+func ensureGeneralChatDir(convID string) (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	dir := filepath.Join(base, "Kabin", "chats", convID)
+	return dir, os.MkdirAll(dir, 0o755)
 }

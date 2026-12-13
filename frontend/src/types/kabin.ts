@@ -162,6 +162,7 @@ export interface ChatReply {
   tools?: { id: string; title?: string; kind?: string; status: string; reason?: string }[];
   plan?: { text: string; status: string }[];
   clarification?: ClarificationQuestion;
+  files?: GeneratedFileCard[];
 }
 
 export interface ClarificationQuestion {
@@ -215,6 +216,15 @@ export interface AttachmentPreview {
   text?: string;
   mimeType?: string;
   data?: string;
+  size?: number;
+  truncated?: boolean;
+}
+
+export interface GeneratedFileCard {
+  id: number;
+  name: string;
+  size: number;
+  mimeType: string;
 }
 
 export interface PromptAttachment extends AttachmentPreview {
@@ -224,4 +234,24 @@ export interface PromptAttachment extends AttachmentPreview {
 export interface SendPromptResult {
   conversationId: string;
   runId: string;
+}
+
+export interface DefaultACPConfig {
+  cliId: string;
+  model?: string;
+  effort?: string;
+}
+
+export interface BrowserTask {
+  id: string;
+  conversationId: string;
+  runId: string;
+  host: string;
+  running: boolean;
+  fromExtension?: boolean;
+  phase: 'connecting' | 'permission' | 'confirm_action' | 'working' | 'done' | 'stopped' | 'error';
+  message?: string;
+  confirmAction?: string;
+  confirmTarget?: string;
+  confirmUrl?: string;
 }

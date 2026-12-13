@@ -2,8 +2,9 @@ import { useDeferredValue } from 'react';
 import { Icon } from '../../components/Icon';
 import { useText, type Message } from '../../i18n';
 import { useKabinStore } from '../../stores/useKabinStore';
-import type { ChatReply, ChatTurn, PendingPermission, StreamDelta } from '../../types/kabin';
+import type { AttachmentPreview, ChatReply, ChatTurn, PendingPermission, StreamDelta } from '../../types/kabin';
 import { AgentActivity } from './AgentActivity';
+import { AttachmentList } from './AttachmentList';
 import { ChatMarkdown, CopyChatText } from './ChatMarkdown';
 import { ClarificationCard } from './ClarificationCard';
 import { ChatResponse } from './ChatResponse';
@@ -15,6 +16,7 @@ interface Props {
   live: boolean;
   permissions: PendingPermission[];
   onPermission: (request: PendingPermission) => void;
+  fetchGeneratedFile: (runId: string, agentId: string, id: number) => Promise<AttachmentPreview>;
   onInspectActivity: () => void;
   onManageAgents: () => void;
   onAnswer?: (answer: string) => Promise<void>;
@@ -47,7 +49,7 @@ export function appendLiveReply(reply: ChatReply, runId: string, deltas?: Stream
   return text;
 }
 
-export function AgentReply({ reply, turn, name, live, permissions, onPermission, onInspectActivity, onManageAgents, onAnswer }: Props) {
+export function AgentReply({ reply, turn, name, live, permissions, onPermission, fetchGeneratedFile, onInspectActivity, onManageAgents, onAnswer }: Props) {
   const t = useText();
   const deltas = useKabinStore((state) => live ? state.streamsByAgent[reply.agentId] : undefined);
   const text = appendLiveReply(reply, turn.runId, deltas);
@@ -59,12 +61,13 @@ export function AgentReply({ reply, turn, name, live, permissions, onPermission,
     streamed.startsWith(marker + '\r');
   const tools = reply.tools ?? [];
   const plan = reply.plan ?? [];
+  const files = reply.files ?? [];
   const latestTools = [...tools].reverse();
   const currentTool = latestTools.find((tool) => tool.status === 'in_progress') ??
     latestTools.find((tool) => tool.status === 'pending');
   const waiting = permissions.length > 0;
   const active = live && reply.status !== 'Error' && reply.status !== 'Done';
-  const noReplyAfterToolFailure = !active && !text.trim() && tools.some((tool) => tool.status === 'failed');
+  const noReplyAfterToolFailure = !active && !text.trim() && !files.length && tools.some((tool) => tool.status === 'failed');
   const failed = (reply.status === 'Error' || noReplyAfterToolFailure) && turn.status !== 'Cancelled' && turn.status !== 'Interrupted';
   let phase: Message = 'done';
   if (waiting) phase = 'waitingPermission';
@@ -78,7 +81,7 @@ export function AgentReply({ reply, turn, name, live, permissions, onPermission,
     : reply.errorReason === 'prompt_config' ? 'promptConfigFailed'
     : reply.errorReason === 'image_unsupported' ? 'attachmentImageUnsupported'
     : reply.errorStage === 'session/prompt' ? 'chatReplyFailed' : 'chatConnectionFailed');
-  if (!live && !text && !clarification && !tools.length && !plan.length && !reply.thought && !failed) return null;
+  if (!live && !text && !clarification && !tools.length && !plan.length && !files.length && !reply.thought && !failed) return null;
 
   return (
     <ChatResponse name={name} phase={waiting || clarification ? 'waiting' : failed ? 'failed' : active ? 'active' : 'settled'}>
@@ -96,6 +99,11 @@ export function AgentReply({ reply, turn, name, live, permissions, onPermission,
           <ChatMarkdown text={active ? deferredText : text} />
         </div>
       )}
+      {!!files.length && <div className="chat-generated-files">
+        <h2>{t('chatGeneratedFiles')}</h2>
+        <AttachmentList files={files} label="chatGeneratedFiles"
+          loadPreview={(index) => fetchGeneratedFile(turn.runId, reply.agentId, files[index].id)} />
+      </div>}
       {failed && <div className="chat-error-note">
         <span>{t(errorText)}</span>
         {access && access !== 'chatRateLimited' && <button type="button" className="cli-info" onClick={onManageAgents}>

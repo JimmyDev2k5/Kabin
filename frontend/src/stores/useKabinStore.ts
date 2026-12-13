@@ -5,6 +5,7 @@ import type {
   CLIStatus,
   ConversationMode,
   ConversationRecord,
+  DefaultACPConfig,
   PendingPermission,
   PermissionDecision,
   ProjectRecord,
@@ -32,6 +33,7 @@ interface KabinState {
   composerPreset: CapabilityPreset;
   composerAgentChoiceMade: boolean;
   composerProfile: Pick<AgentProfile, 'id' | 'name' | 'cliId'> | null;
+  defaultAcp: DefaultACPConfig | null;
 
   activeRunId: string | null;
   runStatus: string;
@@ -52,7 +54,8 @@ interface KabinState {
   selectProject: (projectId: string | null) => void;
   setConversations: (conversations: ConversationRecord[]) => void;
   selectConversation: (conv: ConversationRecord | null) => void;
-  startNewConversation: (projectId?: string) => void;
+  startNewConversation: (projectId?: string | null) => void;
+  setDefaultAcp: (cfg: DefaultACPConfig | null) => void;
   setComposerMode: (mode: ConversationMode) => void;
   toggleComposerCli: (cliId: string) => void;
   chooseComposerProfile: (profile: AgentProfile) => void;
@@ -67,14 +70,17 @@ interface KabinState {
   resolvePermissionLocally: (reqId: string, _decision: PermissionDecision) => void;
 }
 
-const defaultAgents = (clis: CLIStatus[]) => {
+const defaultAgents = (clis: CLIStatus[], defaultAcp?: DefaultACPConfig | null) => {
+  if (defaultAcp?.cliId && clis.some((cli) => cli.id === defaultAcp.cliId && cli.status === 'Ready')) {
+    return [defaultAcp.cliId];
+  }
   const ready = clis.find((cli) => cli.status === 'Ready');
   return ready ? [ready.id] : [];
 };
 
-const freshComposer = (clis: CLIStatus[]) => ({
+const freshComposer = (clis: CLIStatus[], defaultAcp?: DefaultACPConfig | null) => ({
   composerMode: 'single' as const,
-  composerCliIds: defaultAgents(clis),
+  composerCliIds: defaultAgents(clis, defaultAcp),
   composerPreset: 'ask_all' as const,
   composerAgentChoiceMade: false,
   composerProfile: null,
@@ -107,6 +113,7 @@ export const useKabinStore = create<KabinState>((set) => ({
   activeConversationId: null,
 
   ...freshComposer([]),
+  defaultAcp: null,
 
   activeRunId: null,
   runStatus: 'Idle',
@@ -128,14 +135,16 @@ export const useKabinStore = create<KabinState>((set) => ({
     set((s) => ({
       projects,
       selectedProjectId:
-        s.selectedProjectId && projects.some((p) => p.id === s.selectedProjectId)
-          ? s.selectedProjectId
-          : (projects[0]?.id ?? null),
+        s.selectedProjectId === null
+          ? (s.projects.length === 0 && !s.activeConversationId ? (projects[0]?.id ?? null) : null)
+          : projects.some((p) => p.id === s.selectedProjectId)
+            ? s.selectedProjectId
+            : (projects[0]?.id ?? null),
     })),
 
   selectProject: (projectId) =>
     set((state) => state.selectedProjectId === projectId ? state : ({
-      ...freshComposer(state.clis),
+      ...freshComposer(state.clis, state.defaultAcp),
       selectedProjectId: projectId,
       activeConversationId: null,
       activeRunId: null,
@@ -165,7 +174,7 @@ export const useKabinStore = create<KabinState>((set) => ({
       }
       return {
         activeTab: 'chat',
-        selectedProjectId: conv.projectId,
+        selectedProjectId: conv.projectId || null,
         activeConversationId: conv.id,
         activeRunId: null,
         runStatus: 'Idle',
@@ -182,8 +191,8 @@ export const useKabinStore = create<KabinState>((set) => ({
 
   startNewConversation: (projectId) =>
     set((state) => ({
-      ...freshComposer(state.clis),
-      selectedProjectId: projectId ?? state.selectedProjectId,
+      ...freshComposer(state.clis, state.defaultAcp),
+      selectedProjectId: projectId === undefined ? state.selectedProjectId : projectId,
       activeConversationId: null,
       activeRunId: null,
       runStatus: 'Idle',
@@ -222,11 +231,17 @@ export const useKabinStore = create<KabinState>((set) => ({
   }),
   setComposerPreset: (preset) => set({ composerPreset: preset }),
   setSelectedAgentId: (agentId) => set({ selectedAgentId: agentId }),
+  setDefaultAcp: (defaultAcp) => set((state) => ({
+    defaultAcp,
+    composerCliIds: !state.activeConversationId && !state.composerAgentChoiceMade
+      ? defaultAgents(state.clis, defaultAcp)
+      : state.composerCliIds,
+  })),
   setCLIs: (clis) => set((state) => ({
     clis,
     agentScan: 'done',
     composerCliIds: !state.activeConversationId && !state.composerAgentChoiceMade && state.composerCliIds.length === 0
-      ? defaultAgents(clis) : state.composerCliIds,
+      ? defaultAgents(clis, state.defaultAcp) : state.composerCliIds,
   })),
   setAgentScan: (agentScan) => set({ agentScan }),
 

@@ -46,7 +46,7 @@ func (c *Coordinator) AskContentDemo(ctx context.Context, prompt string) (string
 			response.WriteString(message.Content.Text)
 		}
 	}
-	err = runTemporaryACPSession(ctx, cliID, command, onUpdate, func(client *acp.Client, sessionID string) error {
+	err = acp.RunTemporarySession(ctx, cliID, command, onUpdate, func(client *acp.Client, sessionID string) error {
 		return client.Prompt(ctx, sessionID, prompt)
 	}, "GEMINI_API_KEY", "GOOGLE_API_KEY")
 	if rejected.Load() {

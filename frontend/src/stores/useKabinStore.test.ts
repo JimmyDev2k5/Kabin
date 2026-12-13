@@ -160,4 +160,21 @@ describe('useKabinStore', () => {
     store.startNewConversation();
     expect(useKabinStore.getState().composerCliIds).toEqual(['gemini']);
   });
+
+  it('supports General Chat without a project and applies Default ACP', () => {
+    const store = useKabinStore.getState();
+    store.setCLIs([agent('gemini', 'Ready'), agent('codex', 'Ready')]);
+    store.setDefaultAcp({ cliId: 'codex', model: 'gpt-5', effort: 'high' });
+    expect(useKabinStore.getState().composerCliIds).toEqual(['codex']);
+
+    store.setProjects([{ id: 'p1', name: 'Repo', repoDir: 'e:/repo', pinned: false, lastOpenedAt: 1 }]);
+    expect(useKabinStore.getState().selectedProjectId).toBe('p1');
+
+    store.startNewConversation(null);
+    expect(useKabinStore.getState().selectedProjectId).toBeNull();
+    expect(useKabinStore.getState().composerCliIds).toEqual(['codex']);
+
+    store.setProjects([{ id: 'p1', name: 'Repo', repoDir: 'e:/repo', pinned: false, lastOpenedAt: 2 }]);
+    expect(useKabinStore.getState().selectedProjectId).toBeNull();
+  });
 });

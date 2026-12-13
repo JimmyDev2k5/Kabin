@@ -1,0 +1,57 @@
+# Kabin Browser Use
+
+Gửi yêu cầu ngay trong ô chat của Kabin Desktop. Kabin nhận diện lệnh thao tác trên website và yêu cầu tạo ảnh, chọn Codex hoặc Antigravity, rồi mở Chrome để đọc trang và thực hiện các bước phù hợp. Extension chạy nền. Viền sáng quanh vùng trang và con trỏ **Kabin** hiện trong lúc thao tác.
+
+## Dùng popup trên tab đang mở
+
+- **Cấp quyền** lưu quyền cho đúng website của tab hiện tại. Khi đã cấp, nút **Thu hồi** gỡ quyền lưu đó.
+- **Con trỏ Kabin** bật hoặc tắt con trỏ và viền sáng trong các lượt Browser Use.
+- **Nút prompt trên trang** hiện biểu tượng ở góc dưới bên phải để giao việc cho tab. Bấm biểu tượng, nhập yêu cầu rồi chọn **Gửi vào Chat**. Nút chỉ hoạt động trên tab và website đã cấp quyền.
+- **Đọc trang** hiện tiêu đề và văn bản trong vùng đang nhìn thấy ngay trong popup. Chế độ này dùng quyền tạm của tab khi bạn mở tiện ích.
+- Nhập yêu cầu rồi chọn **Gửi vào Chat** để Kabin Desktop thao tác trên tab đang mở và lưu kết quả trong Chat. Chức năng này cần Kabin Desktop đang mở và website đã được cấp quyền.
+
+Thử yêu cầu **Tìm video hướng dẫn pha cà phê trên YouTube**. Con trỏ hiển thị biểu tượng theo từng bước khi Kabin đọc trang, chọn thao tác, nhập từ khóa và bấm tìm kiếm.
+
+## Cài trên Windows
+
+1. Kiểm tra Codex hoặc Antigravity CLI đã đăng nhập và có trạng thái sẵn sàng trong **Quản lý agent** của Kabin. Chạy lệnh bên dưới từ thư mục `E:\Kabin` để build và đăng ký cầu nối cho người dùng Windows hiện tại. Lệnh cần Go đã cài và ghi file vào `%LOCALAPPDATA%\Kabin\browser-host`.
+
+   ```powershell
+   .\chrome-extension\setup-host.ps1
+   ```
+
+2. Mở `chrome://extensions/`, bật **Developer mode** rồi chọn **Load unpacked**. Chọn thư mục `E:\Kabin\chrome-extension`. Nếu bạn đã nạp bộ khung trước đây, kiểm tra thẻ đang dùng có ID `bhmikabbpaageeioobfhhkolcchmlnnh` sau khi bấm **Reload**. Nếu cần, chọn **Load unpacked** lại.
+3. Mở Kabin Desktop, nhập yêu cầu vào ô chat và nhấn Enter. Với website bất kỳ, ghi địa chỉ ngay trong yêu cầu. Với yêu cầu tạo ảnh trực tiếp, Kabin mặc định mở Gemini.
+4. Lệnh chỉ mở trang, như **Mở YouTube**, mở website trực tiếp. Lần đầu yêu cầu đọc hoặc thao tác trên một website, Chrome tự mở trang cấp quyền của extension. Bấm **Cho phép truy cập** rồi xác nhận trong Chrome. Nếu Chrome đang ở phía sau, trong Chat chọn **Mở trang cấp quyền** để đưa tab này lên trước. Kabin tiếp tục lượt đang chờ sau khi được cấp quyền. Bạn có thể thu hồi quyền website trong trang chi tiết của tiện ích trong Chrome.
+
+[Hướng dẫn nạp extension cục bộ](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world) · [Kết nối ứng dụng Windows qua Native Messaging](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging)
+
+## Kiểm thử trên trang mẫu
+
+Từ `E:\Kabin`, chạy server cục bộ bằng Python 3:
+
+```powershell
+python -m http.server 8765 --bind 127.0.0.1 --directory chrome-extension/tests
+```
+
+Gửi prompt này trong ô chat:
+
+> Mở http://127.0.0.1:8765/fixture.html, nhập Chào Kabin vào ô Nội dung thử, bấm Hiển thị nội dung, rồi tải ảnh kiểm thử PNG.
+
+| Ca kiểm thử | Kết quả mong đợi |
+|---|---|
+| Kết nối | App đưa Chrome lên trước. Với website mới, tab cấp quyền của extension hiện nút **Cho phép truy cập** trước khi chuyển sang website. |
+| Đọc trang | Gửi yêu cầu đọc tiêu đề của trang mẫu. Chat trả lại tiêu đề Kabin đọc được. |
+| Theo dõi con trỏ | Viền sáng và con trỏ **Kabin** hiện từ lúc agent bắt đầu làm việc trên website. Con trỏ di chuyển tới nơi agent điền, bấm hoặc cuộn. |
+| Điều phối | Kabin điền ô và bấm **Hiển thị nội dung** theo prompt. Trang hiện `Đã nhận Chào Kabin`. |
+| Dừng | Dùng nút dừng ở ô chat trong lúc Kabin đang chạy. Con trỏ và viền sáng biến mất. |
+| Đổi tab hoặc đóng tab | Trong lúc chạy, đổi sang tab khác trong cửa sổ chính hoặc đóng tab đã chọn. Kabin dừng lượt. |
+| Tải ảnh vào Chat | Chrome tải file gốc. Lượt tương ứng có thẻ `fixture-image.png`. Bấm thẻ để xem ảnh. |
+
+Sau khi sửa mã JavaScript hoặc manifest, bấm **Reload** trên thẻ extension ở `chrome://extensions/`. Sau khi sửa Go, chạy lại `setup-host.ps1` và khởi động lại Kabin Desktop khi không có lượt đang chạy. Nếu không kết nối được, kiểm tra ID extension và đảm bảo bạn chạy script dưới cùng tài khoản Windows đang mở Chrome.
+
+## Thử Gemini
+
+Gửi “Tạo ảnh quán cà phê ở Đà Lạt”. Kabin tự mở tab Gemini, gửi yêu cầu một lần và tìm nút tải ảnh gốc khi có kết quả. Đăng nhập trực tiếp nếu Gemini yêu cầu. Khi Chrome xác nhận ảnh tải từ tab đó, thẻ ảnh xuất hiện dưới đúng lượt.
+
+Bản xem trước được lưu trong Kabin, nên bạn vẫn mở được thẻ khi mở lại Chat. Chrome giữ file gốc trong Downloads. Những giao diện cần đăng nhập hoặc xác minh sẽ cần bạn tiếp quản. [Cách tải ảnh trong Gemini](https://support.google.com/gemini/answer/14286560?co=GENIE.Platform%3DDesktop&hl=en)

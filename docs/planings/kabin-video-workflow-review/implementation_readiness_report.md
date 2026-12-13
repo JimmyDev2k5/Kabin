@@ -1,0 +1,22 @@
+# Stage 9 — Implementation Readiness
+
+Target: [Kabin video workflow](../kabin-video-workflow.md), detailed lines 195–249.  
+Reviewers: Implementation Readiness, Codebase Details, and Style, each in a fresh context.  
+The review used static evidence. No app run, provider invocation, or packaged playback was performed.
+
+| ID | Reviewer | Severity | Target lines | Finding and requested implementation detail |
+| --- | --- | --- | --- | --- |
+| R1 | Readiness | Blocker | 197–200, 215, 241 | The real ACP contract remains unverified. Record callable identity, authorization and scoping, invocation, input and result validation and lookup for each media kind. Gate each capability independently. |
+| R2 | Readiness | Major | 203–206, 215–218, 229–232 | Specify ownership keys, frozen image prompt, the feature schema version independent of coding `PRAGMA user_version`, unlike-kind contention, and transitions at reservation, lost acceptance, move-before-commit, and restart. Test failure at each boundary. |
+| R3 | Readiness | Major | 200, 223–226, 239–241 | The packaged fixture test cannot use a Go test-only adapter in the ordinary Wails app. Define the test-only packaged entry and command with a non-shipping guard. Prove seeking and memory early, with an explicit block or alternative if the candidate fails. |
+| R4 | Readiness | Major | 233, 243 | Add an explicit historical inspection selection independent of the active coding turn. Pass exact run, agent and permission identities through the graph and Audit. Test historical B while live A continues. |
+| R5 | Readiness | Major | 229–232, 235–236, 243 | Persist the video Chat entry and define the project-free reopen path. Specify broker ownership and cleanup independent of the coding coordinator, and define video clarification or stage retry. Add the actual sidebar, view and bridge files affected. |
+| K1 | Codebase | Blocker | 198–200, 209–215 | Current ACP routes generic permission and tool updates and has no media allowlist. Enforce one authorized tool per verified session and operation before execution. Preserve tool-call identity and correlate output. Test wrong, missing and opposite-kind tools and full-access non-bypass. |
+| K2 | Codebase | Blocker for shipping the three-mode feature | 236, 243, with 144–146 | Coding accepts only the two legacy presets. The scoped broker branch is limited to eligible legacy requests, while standard ACP requests carry explicit modes. The picker cannot disable individual options and the options probe does not report permission grants. Specify actual supported scopes, mixed-provider behavior and effective grant checks for new and reused sessions. |
+| K3 | Codebase | Major | 233, 243 | The live cache is volatile and stored history omits diffs. Audit currently displays event JSON, while patches live in separately stored `file_diffs`. Specify the read-only run and agent diff query and display, known-empty versus unavailable overlap, and apply disabled for unowned history. |
+| K4 | Codebase | Major | 209, 229, 233, 235, 243 | The permission UI selects the first request for the active coding run, and coding telemetry performs cleanup. Route by workflow or run, attempt or agent, and request ID. Test two worker requests and video permission without a coding coordinator. |
+| K5 | Codebase | Major | 203–237, 242 | Add a complete Create/Modify/Delete manifest. Name shared session, broker, history, graph, sidebar, audit, store and bridge files that the other findings require. Keep the current tracked manual Wails bridge explicit. Generated `frontend/wailsjs/` remains outside the source change list. |
+| V1 | Style | Major | 199–200, 241 | Label ACP image input separately from image output. An uploaded image can pass the standalone MP4 smoke test. Keep the optional generated-reference journey as the separate combined proof. |
+| V2 | Style | Major | 205, 216, 218 | Use “Cần xác minh” for possible acceptance. Offer refresh only with a lookup path. Reopening a lost-receipt job must result in zero new dispatches. |
+| V3 | Style | Major | 233, 240, 243 | Replace “conservatively” with a named unavailable state. Cover matching run and branch actions through both the graph and keyboard list while a different run is live. |
+| V4 | Style | Major | 235, 243 | Specify first-visible-turn anchoring, Jump to latest, and restoring a persisted workflow card and its exact Preview revision and previous MP4. |

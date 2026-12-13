@@ -1,0 +1,14 @@
+# Stage 8 — Intermediate Zoom Out
+
+Target: [Kabin video workflow](../kabin-video-workflow.md), lines 1–249.  
+The reviewer read the three earlier reports and workspace evidence. No target changes occurred between stages.
+
+| ID | Priority | Target lines | Earlier findings | Minimum change |
+| --- | --- | --- | --- | --- |
+| M1 | Major design fix and independent live gates | 13, 29, 38–40, 80–85, 115–116, 148, 177–180, 186–188, 197–200, 215, 241 | Z1, Z2, C1, C2, D1, D2, S1, T1 | Define the same-sign-in boundary and keep billable tools out of coding and authoring in every mode. Verify each callable tool, exact inputs, and validated output independently. A supported extension must use the same Antigravity sign-in and be restricted before dispatch. Preserve a distinct full Preview acceptance run. |
+| M2 | Major design fix | 26–27, 62–72, 157–167, 198, 203–205, 215–218, 231–232 | Z3, I1, C3–C5, D2, S2, T2 | Initialize an editable image prompt from reviewed visual instructions and capture it with the exact saved revision. Define the scope and recovery of the durable dispatch hold. For the first slice, a workflow-wide lock is simpler if the UI states its effect on both actions. Independent locks require evidence that provider limits and product expectations support them. Refresh needs a lookup key. Keep prior selection, editing, and playback usable. |
+| M3 | Major design fix | 50–54, 113–114, 132–138, 203–205, 209–212, 229–232, 235, 242–243 | Z5, Z6, I2, D5, S4 | Use a stable, project-optional workflow-backed Chat entry and Preview link. Define ordering and restoration without changing the coding history schema. Carry request IDs to owning stages. Stage retry can cover failed video authoring unless a provider clarification-response contract is required. |
+| M4 | Major design fix | 44–48, 113, 121–130, 134, 144–148, 233, 236, 243 | Z4, Z6, C6, D4, S3, T3, T4 | Carry selected run and agent through all surfaces. Let the common review node open run-wide Audit and branch actions open that agent's permission or recorded patch. Reuse the existing audit bridge and stored diff rows. Add a narrow historical read path and only the telemetry required by live states. Verify a historical run while another is active. |
+| M5 | Major playback gate | 27–28, 169–180, 197–200, 223–226, 240–241 | Z7, D3, S2 | Prove playback, seek, audio when present, and bounded memory on packaged Windows using a representative fixture early and using the first real provider MP4 before release. Wails Windows buffers response bodies. Choose the transport from observations. Keep Save As tied to the managed file. |
+
+Resolve tool authorization and plan the early feasibility checks first. Then specify media recovery against observed provider behavior. Coding and fixture-backed Chat and Preview can proceed independently. Fold risk evidence into existing acceptance steps. Record minor journey wording and decision attribution without repeating validation work.

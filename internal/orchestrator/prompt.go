@@ -30,6 +30,17 @@ func setupPrompt(agentName, message string) string {
 	return setup + "\n\n" + message
 }
 
+func profilePrompt(profile *store.AgentProfile, message string) string {
+	if profile == nil {
+		return message
+	}
+	data, _ := json.Marshal(map[string]string{
+		"name": profile.Name, "role": profile.Role, "instructions": profile.Instructions,
+	})
+	return "The user selected this Kabin agent profile. Use its name, role and working instructions while respecting the current request, worktree scope, and tool permissions.\n" +
+		string(data) + "\n\nCurrent user request:\n" + message
+}
+
 var errToolWithoutReply = errors.New("a tool failed and the agent ended without a text reply")
 
 type promptOutput struct {

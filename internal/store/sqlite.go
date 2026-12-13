@@ -40,16 +40,17 @@ type ProjectRecord struct {
 
 // ConversationRecord represents a persistent Single-Agent or Fan-Out conversation.
 type ConversationRecord struct {
-	ID               string `json:"id"`
-	ProjectID        string `json:"projectId"`
-	Title            string `json:"title"`
-	Mode             string `json:"mode"`
-	CLIIDsJSON       string `json:"cliIdsJson"`
-	CapabilityPreset string `json:"capabilityPreset"`
-	Status           string `json:"status"`
-	CreatedAt        int64  `json:"createdAt"`
-	UpdatedAt        int64  `json:"updatedAt"`
-	CanContinue      bool   `json:"canContinue"` // Populated by the app for the current process.
+	ID               string        `json:"id"`
+	ProjectID        string        `json:"projectId"`
+	Title            string        `json:"title"`
+	Mode             string        `json:"mode"`
+	CLIIDsJSON       string        `json:"cliIdsJson"`
+	CapabilityPreset string        `json:"capabilityPreset"`
+	Status           string        `json:"status"`
+	CreatedAt        int64         `json:"createdAt"`
+	UpdatedAt        int64         `json:"updatedAt"`
+	CanContinue      bool          `json:"canContinue"` // Populated by the app for the current process.
+	AgentProfile     *AgentProfile `json:"agentProfile,omitempty"`
 }
 
 // RunRecord represents a row in the runs table.
@@ -68,14 +69,33 @@ type RunRecord struct {
 
 // AgentSessionRecord represents a row in the agent_sessions table.
 type AgentSessionRecord struct {
-	ID           string `json:"id"`
-	RunID        string `json:"runId"`
-	CLIID        string `json:"cliId"`
-	WorktreePath string `json:"worktreePath"`
-	BranchName   string `json:"branchName"`
-	Status       string `json:"status"`
-	Prompt       string `json:"prompt"`
-	CreatedAt    int64  `json:"createdAt"`
+	ID             string `json:"id"`
+	RunID          string `json:"runId"`
+	CLIID          string `json:"cliId"`
+	AgentProfileID string `json:"agentProfileId,omitempty"`
+	Model          string `json:"model,omitempty"`
+	Effort         string `json:"effort,omitempty"`
+	WorktreePath   string `json:"worktreePath"`
+	BranchName     string `json:"branchName"`
+	Status         string `json:"status"`
+	Prompt         string `json:"prompt"`
+	CreatedAt      int64  `json:"createdAt"`
+}
+
+// BrowserChatAttachment represents a captured screenshot or URL reference for a Chat turn.
+type BrowserChatAttachment struct {
+	ID        int64  `json:"id"`
+	RunID     string `json:"runId"`
+	Path      string `json:"path"`
+	SourceURL string `json:"sourceUrl,omitempty"`
+	CreatedAt int64  `json:"createdAt"`
+}
+
+// DefaultACPConfig stores the user's preferred default ACP CLI, model, and effort.
+type DefaultACPConfig struct {
+	CLIID  string `json:"cliId"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 // AuditEvent represents a single persisted audit entry.
@@ -104,6 +124,19 @@ type FileDiffRecord struct {
 	Status    string `json:"status"`
 	Patch     string `json:"patch"`
 	UpdatedAt int64  `json:"updatedAt"`
+}
+
+// FileDiffEntry identifies a recorded patch without loading its contents.
+type FileDiffEntry struct {
+	ID       int64  `json:"id"`
+	AgentID  string `json:"agentId"`
+	FilePath string `json:"filePath"`
+	Status   string `json:"status"`
+}
+
+type FileDiffPage struct {
+	Files     []FileDiffEntry `json:"files"`
+	NextAfter int64           `json:"nextAfter"`
 }
 
 // PermissionDecisionRecord represents an audited permission decision.
@@ -219,7 +252,103 @@ func migrate(db *sql.DB) error {
 		 PRAGMA user_version = 3`); err != nil {
 			return err
 		}
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 4 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`ALTER TABLE conversations ADD COLUMN agent_profile_json TEXT NOT NULL DEFAULT 'null';
+		 PRAGMA user_version = 4`); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 5 {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		for _, col := range []string{"agent_profile_id", "model", "effort"} {
+			var count int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('agent_sessions') WHERE name = ?`, col).Scan(&count); err != nil {
+				return err
+			}
+			if count == 0 {
+				if _, err := tx.Exec(fmt.Sprintf(`ALTER TABLE agent_sessions ADD COLUMN %s TEXT NOT NULL DEFAULT ''`, col)); err != nil {
+					return err
+				}
+			}
+		}
+		if _, err := tx.Exec(`PRAGMA user_version = 5`); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 6 {
+		if _, err := db.Exec(`PRAGMA foreign_keys = OFF;`); err != nil {
+			return err
+		}
+		defer func() { _, _ = db.Exec(`PRAGMA foreign_keys = ON;`) }()
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+
+		// Purge legacy virtual Chrome project and its conversations.
+		for _, table := range []string{"audit_events", "file_diffs", "permission_decisions", "agent_sessions", "chat_attachment_previews", "chat_generated_files", "browser_image_imports", "browser_chat_attachments"} {
+			if _, err := tx.Exec(fmt.Sprintf(`DELETE FROM %s WHERE run_id IN (SELECT id FROM runs WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = 'kabin-chrome' OR id LIKE 'chrome-%%'))`, table)); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM runs WHERE conversation_id IN (SELECT id FROM conversations WHERE project_id = 'kabin-chrome' OR id LIKE 'chrome-%')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM conversations WHERE project_id = 'kabin-chrome' OR id LIKE 'chrome-%'`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM projects WHERE id = 'kabin-chrome'`); err != nil {
+			return err
+		}
+
+		// Rebuild conversations table if project_id is still NOT NULL.
+		var notNull int
+		if err := tx.QueryRow(`SELECT "notnull" FROM pragma_table_info('conversations') WHERE name = 'project_id'`).Scan(&notNull); err == nil && notNull != 0 {
+			if _, err := tx.Exec(`CREATE TABLE conversations_new (
+				id TEXT PRIMARY KEY,
+				project_id TEXT REFERENCES projects(id),
+				title TEXT NOT NULL,
+				mode TEXT NOT NULL,
+				cli_ids_json TEXT NOT NULL,
+				capability_preset TEXT NOT NULL,
+				status TEXT NOT NULL,
+				created_at INTEGER NOT NULL,
+				updated_at INTEGER NOT NULL,
+				agent_profile_json TEXT NOT NULL DEFAULT 'null'
+			);
+			INSERT INTO conversations_new (id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at, agent_profile_json)
+			SELECT id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at, agent_profile_json FROM conversations;
+			DROP TABLE conversations;
+			ALTER TABLE conversations_new RENAME TO conversations;`); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`PRAGMA user_version = 6`); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -329,18 +458,73 @@ func (s *SQLiteStore) CreateConversation(ctx context.Context, conv ConversationR
 	if conv.UpdatedAt == 0 {
 		conv.UpdatedAt = now
 	}
-	_, err := s.db.ExecContext(
-		ctx,
-		`INSERT INTO conversations (id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		conv.ID, conv.ProjectID, RedactSecrets(conv.Title), conv.Mode, conv.CLIIDsJSON, conv.CapabilityPreset, conv.Status, conv.CreatedAt, conv.UpdatedAt,
-	)
+	return insertConversation(ctx, s.db, conv)
+}
+
+const conversationColumns = `id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at, agent_profile_json`
+
+func insertConversation(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, c ConversationRecord) error {
+	profile, err := json.Marshal(c.AgentProfile)
+	if err != nil {
+		return err
+	}
+	var projectID sql.NullString
+	if c.ProjectID != "" {
+		projectID = sql.NullString{String: c.ProjectID, Valid: true}
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO conversations (`+conversationColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, projectID, RedactSecrets(c.Title), c.Mode, c.CLIIDsJSON, c.CapabilityPreset, c.Status, c.CreatedAt, c.UpdatedAt, string(profile))
+	return err
+}
+
+func readConversation(row interface{ Scan(...any) error }) (ConversationRecord, error) {
+	var c ConversationRecord
+	var projectID sql.NullString
+	var profile string
+	if err := row.Scan(&c.ID, &projectID, &c.Title, &c.Mode, &c.CLIIDsJSON, &c.CapabilityPreset, &c.Status, &c.CreatedAt, &c.UpdatedAt, &profile); err != nil {
+		return c, err
+	}
+	c.ProjectID = projectID.String
+	err := json.Unmarshal([]byte(profile), &c.AgentProfile)
+	return c, err
+}
+
+// GetDefaultACP returns the persisted default ACP configuration, or nil if unset.
+func (s *SQLiteStore) GetDefaultACP(ctx context.Context) (*DefaultACPConfig, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, `SELECT value_json FROM app_settings WHERE key = 'default_acp'`).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var cfg DefaultACPConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, err
+	}
+	if cfg.CLIID == "" {
+		return nil, nil
+	}
+	return &cfg, nil
+}
+
+// SetDefaultACP persists the default ACP configuration in app_settings.
+func (s *SQLiteStore) SetDefaultACP(ctx context.Context, cfg DefaultACPConfig) error {
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO app_settings (key, value_json) VALUES ('default_acp', ?)
+		ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`, string(raw))
 	return err
 }
 
 // ListConversations returns conversations for projectID (or all if empty).
 func (s *SQLiteStore) ListConversations(ctx context.Context, projectID string) ([]ConversationRecord, error) {
-	query := `SELECT id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at FROM conversations`
+	query := `SELECT ` + conversationColumns + ` FROM conversations`
 	var args []any
 	if projectID != "" {
 		query += ` WHERE project_id = ?`
@@ -356,8 +540,8 @@ func (s *SQLiteStore) ListConversations(ctx context.Context, projectID string) (
 
 	var out []ConversationRecord
 	for rows.Next() {
-		var c ConversationRecord
-		if err := rows.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Mode, &c.CLIIDsJSON, &c.CapabilityPreset, &c.Status, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		c, err := readConversation(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -427,9 +611,9 @@ func (s *SQLiteStore) CreateAgentSession(ctx context.Context, sess AgentSessionR
 	}
 	_, err := s.db.ExecContext(
 		ctx,
-		`INSERT INTO agent_sessions (id, run_id, cli_id, worktree_path, branch_name, status, prompt, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		sess.ID, sess.RunID, sess.CLIID, sess.WorktreePath, sess.BranchName, sess.Status, RedactSecrets(sess.Prompt), sess.CreatedAt,
+		`INSERT INTO agent_sessions (id, run_id, cli_id, agent_profile_id, model, effort, worktree_path, branch_name, status, prompt, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sess.ID, sess.RunID, sess.CLIID, sess.AgentProfileID, sess.Model, sess.Effort, sess.WorktreePath, sess.BranchName, sess.Status, RedactSecrets(sess.Prompt), sess.CreatedAt,
 	)
 	return err
 }
@@ -501,6 +685,42 @@ func (s *SQLiteStore) GetRunAudit(ctx context.Context, runID string, cursor int6
 		NextCursor: nextCursor,
 		HasMore:    hasMore,
 	}, nil
+}
+
+// ListRunDiffs lists recorded files for a run, optionally filtered by worker.
+func (s *SQLiteStore) ListRunDiffs(ctx context.Context, runID, agentID string, after int64) (FileDiffPage, error) {
+	const pageSize = 100
+	query := `SELECT id, agent_id, file_path, status FROM file_diffs WHERE run_id = ? AND id > ?`
+	args := []any{runID, after}
+	if agentID != "" {
+		query += ` AND agent_id = ?`
+		args = append(args, agentID)
+	}
+	rows, err := s.db.QueryContext(ctx, query+` ORDER BY id LIMIT ?`, append(args, pageSize+1)...)
+	page := FileDiffPage{Files: make([]FileDiffEntry, 0, pageSize)}
+	if err != nil {
+		return page, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var file FileDiffEntry
+		if err := rows.Scan(&file.ID, &file.AgentID, &file.FilePath, &file.Status); err != nil {
+			return page, err
+		}
+		if len(page.Files) == pageSize {
+			page.NextAfter = page.Files[pageSize-1].ID
+			break
+		}
+		page.Files = append(page.Files, file)
+	}
+	return page, rows.Err()
+}
+
+// GetRunDiff loads one saved patch using both the selected run and file identity.
+func (s *SQLiteStore) GetRunDiff(ctx context.Context, runID string, diffID int64) (string, error) {
+	var patch string
+	err := s.db.QueryRowContext(ctx, `SELECT patch FROM file_diffs WHERE run_id = ? AND id = ?`, runID, diffID).Scan(&patch)
+	return patch, err
 }
 
 // UpsertFileDiff stores or updates a worktree file diff, capping patches at 512KB.

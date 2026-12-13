@@ -20,6 +20,7 @@ type ChatReply struct {
 	Tools         []ChatTool             `json:"tools,omitempty"`
 	Plan          []ChatPlanStep         `json:"plan,omitempty"`
 	Clarification *ClarificationQuestion `json:"clarification,omitempty"`
+	Files         []GeneratedFileCard    `json:"files,omitempty"`
 }
 
 type ChatTool struct {
@@ -82,16 +83,23 @@ func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, 
 	 SELECT rowid AS cursor, id, status, chat_stream_bound, created_at, ended_at, chat_attachment_names FROM runs
 	 WHERE conversation_id = ? AND (? = 0 OR rowid < ?)
 	 ORDER BY rowid DESC LIMIT ?
+	), file_cards AS (
+	 SELECT f.run_id, f.agent_id, json_group_array(json_object(
+	   'id', f.position, 'name', f.name, 'size', f.size, 'mimeType', f.mime_type
+	 ) ORDER BY f.position) AS cards
+	 FROM recent r JOIN chat_generated_files f ON f.run_id = r.id
+	 GROUP BY f.run_id, f.agent_id
 	)
 	SELECT r.cursor, r.id, r.status, r.created_at, r.ended_at, r.chat_attachment_names,
 	  EXISTS (SELECT 1 FROM chat_attachment_previews p WHERE p.run_id = r.id),
-	  a.id, a.cli_id, a.status, a.prompt, e.id, e.kind,
+	  a.id, a.cli_id, a.status, a.prompt, f.cards, e.id, e.kind,
 	  CASE WHEN e.kind = 'acp_update' AND json_valid(e.payload_json) THEN
 	    CASE WHEN json_extract(e.payload_json, '$.sessionUpdate') = 'agent_thought_chunk'
 	      THEN '{"sessionUpdate":"agent_thought_chunk"}' ELSE e.payload_json END
 	    ELSE e.payload_json END,
 	  r.chat_stream_bound = 0 AND (SELECT COUNT(*) FROM runs WHERE conversation_id = ? AND chat_stream_bound = 0) > 1
 	FROM recent r JOIN agent_sessions a ON a.run_id = r.id
+	LEFT JOIN file_cards f ON f.run_id = r.id AND a.id = r.id || '-' || f.agent_id
 	LEFT JOIN audit_events e ON e.run_id = r.id AND a.id = r.id || '-' || e.agent_id
 	 AND (e.kind = 'agent_error' OR (e.kind = 'acp_update' AND
 	 CASE WHEN json_valid(e.payload_json) THEN json_extract(e.payload_json, '$.sessionUpdate')
@@ -121,9 +129,9 @@ func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, 
 		var endedAt *int64
 		var eventID sql.NullInt64
 		var run, status, agent, cli, agentStatus, prompt, attachmentsJSON string
-		var kind, payload sql.NullString
+		var cards, kind, payload sql.NullString
 		var uncertain, hasPreviews bool
-		if err := rows.Scan(&cursor, &run, &status, &startedAt, &endedAt, &attachmentsJSON, &hasPreviews, &agent, &cli, &agentStatus, &prompt, &eventID, &kind, &payload, &uncertain); err != nil {
+		if err := rows.Scan(&cursor, &run, &status, &startedAt, &endedAt, &attachmentsJSON, &hasPreviews, &agent, &cli, &agentStatus, &prompt, &cards, &eventID, &kind, &payload, &uncertain); err != nil {
 			return page, err
 		}
 		if run != prevRun || agent != prevAgent {
@@ -141,7 +149,13 @@ func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, 
 				lastCursor, prevRun = cursor, run
 			}
 			turn := &page.Turns[len(page.Turns)-1]
-			turn.Replies = append(turn.Replies, ChatReply{AgentID: strings.TrimPrefix(agent, run+"-"), CLIID: cli, Status: agentStatus})
+			reply := ChatReply{AgentID: strings.TrimPrefix(agent, run+"-"), CLIID: cli, Status: agentStatus}
+			if cards.Valid {
+				if err := json.Unmarshal([]byte(cards.String), &reply.Files); err != nil {
+					return page, err
+				}
+			}
+			turn.Replies = append(turn.Replies, reply)
 			prevAgent = agent
 			clear(toolIndex)
 		}
@@ -233,10 +247,7 @@ func shortActivityText(s string) string {
 }
 
 func (s *SQLiteStore) GetConversation(ctx context.Context, id string) (ConversationRecord, error) {
-	var c ConversationRecord
-	err := s.db.QueryRowContext(ctx, `SELECT id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at
-	 FROM conversations WHERE id = ?`, id).Scan(&c.ID, &c.ProjectID, &c.Title, &c.Mode, &c.CLIIDsJSON, &c.CapabilityPreset, &c.Status, &c.CreatedAt, &c.UpdatedAt)
-	return c, err
+	return readConversation(s.db.QueryRowContext(ctx, `SELECT `+conversationColumns+` FROM conversations WHERE id = ?`, id))
 }
 
 // ConversationWorkspace returns the original workspace bindings from the earliest saved turn.
@@ -247,7 +258,7 @@ func (s *SQLiteStore) ConversationWorkspace(ctx context.Context, id string) (Run
 	if err != nil {
 		return run, nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id, cli_id, worktree_path, branch_name FROM agent_sessions WHERE run_id = ?`, run.ID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, cli_id, agent_profile_id, model, effort, worktree_path, branch_name FROM agent_sessions WHERE run_id = ?`, run.ID)
 	if err != nil {
 		return run, nil, err
 	}
@@ -255,12 +266,36 @@ func (s *SQLiteStore) ConversationWorkspace(ctx context.Context, id string) (Run
 	var agents []AgentSessionRecord
 	for rows.Next() {
 		var a AgentSessionRecord
-		if err := rows.Scan(&a.ID, &a.CLIID, &a.WorktreePath, &a.BranchName); err != nil {
+		if err := rows.Scan(&a.ID, &a.CLIID, &a.AgentProfileID, &a.Model, &a.Effort, &a.WorktreePath, &a.BranchName); err != nil {
 			return run, nil, err
 		}
 		agents = append(agents, a)
 	}
 	return run, agents, rows.Err()
+}
+
+// LatestConversationAgents returns the agent_sessions from the most recent run of a conversation.
+func (s *SQLiteStore) LatestConversationAgents(ctx context.Context, id string) ([]AgentSessionRecord, error) {
+	var runID string
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM runs WHERE conversation_id = ?
+	 AND EXISTS (SELECT 1 FROM agent_sessions WHERE run_id = runs.id) ORDER BY rowid DESC LIMIT 1`, id).Scan(&runID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, cli_id, agent_profile_id, model, effort, worktree_path, branch_name FROM agent_sessions WHERE run_id = ?`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var agents []AgentSessionRecord
+	for rows.Next() {
+		var a AgentSessionRecord
+		if err := rows.Scan(&a.ID, &a.CLIID, &a.AgentProfileID, &a.Model, &a.Effort, &a.WorktreePath, &a.BranchName); err != nil {
+			return nil, err
+		}
+		agents = append(agents, a)
+	}
+	return agents, rows.Err()
 }
 
 // CreateChatTurn commits the conversation, run, and worktree bindings before dispatch.
@@ -272,9 +307,9 @@ func (s *SQLiteStore) CreateChatTurn(ctx context.Context, conversation *Conversa
 	defer tx.Rollback()
 	now := time.Now().UnixMilli()
 	if conversation != nil {
-		c := conversation
-		if _, err := tx.ExecContext(ctx, `INSERT INTO conversations (id, project_id, title, mode, cli_ids_json, capability_preset, status, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.ProjectID, RedactSecrets(c.Title), c.Mode, c.CLIIDsJSON, c.CapabilityPreset, c.Status, now, now); err != nil {
+		c := *conversation
+		c.CreatedAt, c.UpdatedAt = now, now
+		if err := insertConversation(ctx, tx, c); err != nil {
 			return err
 		}
 	}
@@ -298,8 +333,8 @@ func (s *SQLiteStore) CreateChatTurn(ctx context.Context, conversation *Conversa
 		}
 	}
 	for _, a := range agents {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_sessions (id, run_id, cli_id, worktree_path, branch_name, status, prompt, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, a.ID, run.ID, a.CLIID, a.WorktreePath, a.BranchName, a.Status, RedactSecrets(a.Prompt), now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO agent_sessions (id, run_id, cli_id, agent_profile_id, model, effort, worktree_path, branch_name, status, prompt, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, a.ID, run.ID, a.CLIID, a.AgentProfileID, a.Model, a.Effort, a.WorktreePath, a.BranchName, a.Status, RedactSecrets(a.Prompt), now); err != nil {
 			return err
 		}
 	}
@@ -307,4 +342,76 @@ func (s *SQLiteStore) CreateChatTurn(ctx context.Context, conversation *Conversa
 		return err
 	}
 	return tx.Commit()
+}
+
+// DeleteConversation removes a conversation, its runs, and all dependent child rows in a single transaction,
+// returning any browser screenshot paths that should be unlinked from disk.
+func (s *SQLiteStore) DeleteConversation(ctx context.Context, convID string) ([]string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var paths []string
+	rows, err := tx.QueryContext(ctx, `SELECT path FROM browser_chat_attachments WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)`, convID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err == nil && p != "" {
+			paths = append(paths, p)
+		}
+	}
+	_ = rows.Close()
+
+	for _, table := range []string{"audit_events", "file_diffs", "permission_decisions", "agent_sessions"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE run_id IN (SELECT id FROM runs WHERE conversation_id = ?)`, convID); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE conversation_id = ?`, convID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM conversations WHERE id = ?`, convID); err != nil {
+		return nil, err
+	}
+	return paths, tx.Commit()
+}
+
+// ClearAllChats deletes all conversations and their dependent records in a single transaction,
+// returning any browser screenshot paths to unlink from disk.
+func (s *SQLiteStore) ClearAllChats(ctx context.Context) ([]string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var paths []string
+	rows, err := tx.QueryContext(ctx, `SELECT path FROM browser_chat_attachments`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err == nil && p != "" {
+			paths = append(paths, p)
+		}
+	}
+	_ = rows.Close()
+
+	for _, table := range []string{"audit_events", "file_diffs", "permission_decisions", "agent_sessions"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE run_id IN (SELECT id FROM runs WHERE conversation_id IS NOT NULL)`); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE conversation_id IS NOT NULL`); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM conversations`); err != nil {
+		return nil, err
+	}
+	return paths, tx.Commit()
 }

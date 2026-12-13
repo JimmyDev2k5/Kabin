@@ -1,8 +1,8 @@
 import {
   Activity, ArrowDown, ArrowDownLeft, ArrowRight, ArrowUp, ArrowUpRight, Bot, Box, Bug, Check, ChevronDown,
   CircleAlert, CodeXml, Coffee, Copy, FileDiff, FileText, FlaskConical, Folder, Footprints, GitFork, Globe,
-  Languages, Layers, Lightbulb, ListChecks, MessageSquare, PanelLeft, Paperclip, Pause, Play, Plus, RefreshCw, Search,
-  ShieldCheck, SlidersHorizontal, Sparkles, Square, SquareTerminal, X,
+  Image, Languages, Layers, Lightbulb, ListChecks, MessageSquare, PanelLeft, Paperclip, Pause, Play, Plus, RefreshCw, Search,
+  ShieldCheck, SlidersHorizontal, Sparkles, Square, SquareTerminal, Trash2, X,
   type LucideProps,
 } from 'lucide-react';
 
@@ -30,6 +30,7 @@ const icons = {
   folder: Folder,
   footsteps: Footprints,
   globe: Globe,
+  image: Image,
   language: Languages,
   layers: Layers,
   lightbulb: Lightbulb,
@@ -47,6 +48,7 @@ const icons = {
   sparkles: Sparkles,
   stopsquare: Square,
   terminal: SquareTerminal,
+  trash: Trash2,
 } as const;
 
 export type IconName = keyof typeof icons;

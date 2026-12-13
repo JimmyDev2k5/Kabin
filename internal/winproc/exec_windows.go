@@ -43,6 +43,7 @@ func SpawnAttached(
 	dir string,
 	extraEnv map[string]string,
 	job *ProcessGroup,
+	omitEnv ...string,
 ) (*SpawnedProcess, error) {
 	resolved, err := exec.LookPath(command)
 	if err != nil {
@@ -66,7 +67,7 @@ func SpawnAttached(
 		}
 	}
 
-	envBlock := buildEnvBlock(extraEnv)
+	envBlock := buildEnvBlock(extraEnv, omitEnv)
 
 	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
@@ -254,7 +255,7 @@ func buildCommandLine(exe string, args []string) string {
 	return strings.Join(parts, " ")
 }
 
-func buildEnvBlock(extra map[string]string) *uint16 {
+func buildEnvBlock(extra map[string]string, omit []string) *uint16 {
 	merged := make(map[string]string)
 	for _, entry := range os.Environ() {
 		if k, v, ok := strings.Cut(entry, "="); ok {
@@ -266,6 +267,14 @@ func buildEnvBlock(extra map[string]string) *uint16 {
 	merged["PYTHONIOENCODING"] = "utf-8"
 	for k, v := range extra {
 		merged[k] = v
+	}
+	for k := range merged {
+		for _, name := range omit {
+			if strings.EqualFold(k, name) {
+				delete(merged, k)
+				break
+			}
+		}
 	}
 
 	var buf []uint16

@@ -37,6 +37,23 @@ export interface ConversationRecord {
   createdAt: number;
   updatedAt: number;
   canContinue?: boolean;
+  agentProfile?: AgentProfile;
+}
+
+export type AgentColor = 'mint' | 'sky' | 'violet' | 'amber';
+
+export interface AgentProfile {
+  id: string;
+  name: string;
+  role: string;
+  cliId: string;
+  instructions: string;
+  color: AgentColor;
+}
+
+export interface OfficeAgentProfile {
+  profile: AgentProfile;
+  assigned: boolean;
 }
 
 export interface CLIStatus {
@@ -56,6 +73,8 @@ export interface CLIStatus {
 
 export interface TelemetryAgentState {
   agentId: string;
+  profileId?: string;
+  displayName?: string;
   cliId: string;
   status: AgentStatus;
   activeTool?: string;
@@ -107,6 +126,18 @@ export interface AuditPage {
   hasMore: boolean;
 }
 
+export interface FileDiffEntry {
+  id: number;
+  agentId: string;
+  filePath: string;
+  status: string;
+}
+
+export interface FileDiffPage {
+  files: FileDiffEntry[];
+  nextAfter: number;
+}
+
 export interface ChatTurn {
   runId: string;
   status: string;
@@ -131,6 +162,7 @@ export interface ChatReply {
   tools?: { id: string; title?: string; kind?: string; status: string; reason?: string }[];
   plan?: { text: string; status: string }[];
   clarification?: ClarificationQuestion;
+  files?: GeneratedFileCard[];
 }
 
 export interface ClarificationQuestion {
@@ -145,6 +177,7 @@ export interface ChatPage {
 
 export interface SendPromptReq {
   conversationId?: string;
+  agentProfileId?: string;
   retryRunId?: string;
   projectId: string;
   repoDir: string;
@@ -183,6 +216,15 @@ export interface AttachmentPreview {
   text?: string;
   mimeType?: string;
   data?: string;
+  size?: number;
+  truncated?: boolean;
+}
+
+export interface GeneratedFileCard {
+  id: number;
+  name: string;
+  size: number;
+  mimeType: string;
 }
 
 export interface PromptAttachment extends AttachmentPreview {
@@ -192,4 +234,24 @@ export interface PromptAttachment extends AttachmentPreview {
 export interface SendPromptResult {
   conversationId: string;
   runId: string;
+}
+
+export interface DefaultACPConfig {
+  cliId: string;
+  model?: string;
+  effort?: string;
+}
+
+export interface BrowserTask {
+  id: string;
+  conversationId: string;
+  runId: string;
+  host: string;
+  running: boolean;
+  fromExtension?: boolean;
+  phase: 'connecting' | 'permission' | 'confirm_action' | 'working' | 'done' | 'stopped' | 'error';
+  message?: string;
+  confirmAction?: string;
+  confirmTarget?: string;
+  confirmUrl?: string;
 }

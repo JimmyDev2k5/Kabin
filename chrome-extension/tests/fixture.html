@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Kabin Extension Fixture</title>
+    <style>
+      body { margin: 48px; background: #f8f6ee; color: #1b2d27; font: 18px/1.5 system-ui; }
+      h1 { color: #135a4c; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Trang kiểm thử Kabin</h1>
+      <p>Tab này dùng để xác nhận extension đọc và chụp đúng trang được chọn.</p>
+      <form>
+        <label for="message">Nội dung thử</label>
+        <input id="message" name="message" required>
+        <button type="submit">Hiển thị nội dung</button>
+      </form>
+      <p><output for="message" aria-live="polite"></output></p>
+      <p><a href="fixture-image.png" download>Tải ảnh kiểm thử PNG</a></p>
+    </main>
+    <script>
+      document.querySelector('form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        document.querySelector('output').value = `Đã nhận ${document.querySelector('#message').value}`;
+      });
+    </script>
+  </body>
+</html>

@@ -9,6 +9,8 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"kabin/internal/acp"
+	"kabin/internal/browseruse"
+	"kabin/internal/contentdemo"
 	"kabin/internal/drivers"
 	"kabin/internal/orchestrator"
 	"kabin/internal/store"
@@ -33,6 +35,8 @@ type App struct {
 	drivers *drivers.Manager
 	wtMgr   *worktree.Manager
 	coord   *orchestrator.Coordinator
+	content *contentdemo.Service
+	browser *browseruse.Desktop
 	emitter *wailsEmitter
 }
 
@@ -66,16 +70,70 @@ func (a *App) startup(ctx context.Context) {
 	}
 	if a.store != nil && a.wtMgr != nil && a.drivers != nil {
 		a.coord = orchestrator.NewCoordinator(a.store, a.wtMgr, a.drivers, a.emitter, nil)
+		a.content = contentdemo.New(a.store, a.coord.AskContentDemo)
+	}
+	if a.store != nil && a.drivers != nil {
+		a.browser, _ = browseruse.NewDesktop(a.store, a.drivers)
 	}
 }
 
 func (a *App) shutdown(_ context.Context) {
+	if a.browser != nil {
+		a.browser.Close()
+	}
+	if a.content != nil {
+		a.content.Close()
+	}
 	if a.coord != nil {
 		a.coord.Close()
 	}
 	if a.store != nil {
 		_ = a.store.Close()
 	}
+}
+
+func (a *App) GetContentDemo() (*contentdemo.Run, error) {
+	if a.content == nil {
+		return nil, fmt.Errorf("content demo not initialized")
+	}
+	return a.content.Latest()
+}
+
+func (a *App) StartContentDemo(topic string) (contentdemo.Run, error) {
+	if a.content == nil {
+		return contentdemo.Run{}, fmt.Errorf("content demo not initialized")
+	}
+	return a.content.Start(topic)
+}
+
+func (a *App) CancelContentDemo(id string) {
+	if a.content != nil {
+		a.content.Cancel(id)
+	}
+}
+
+func (a *App) ListAgentProfiles(roomID string) ([]store.OfficeAgentProfile, error) {
+	if a.store == nil {
+		return nil, fmt.Errorf("store not initialized")
+	}
+	return a.store.ListAgentProfiles(a.ctx, roomID)
+}
+
+func (a *App) SaveAgentProfile(roomID string, profile store.AgentProfile, assigned bool) (store.OfficeAgentProfile, error) {
+	if a.store == nil || a.drivers == nil {
+		return store.OfficeAgentProfile{}, fmt.Errorf("agents not initialized")
+	}
+	if _, found := a.drivers.FindSpec(profile.CLIID); !found {
+		return store.OfficeAgentProfile{}, fmt.Errorf("unknown ACP provider")
+	}
+	return a.store.SaveAgentProfile(a.ctx, roomID, profile, assigned)
+}
+
+func (a *App) SetOfficeAgent(roomID, profileID string, assigned bool) error {
+	if a.store == nil {
+		return fmt.Errorf("store not initialized")
+	}
+	return a.store.SetOfficeAgent(a.ctx, roomID, profileID, assigned)
 }
 
 // DiscoverCLIs scans PATH and probes supported subscription CLIs.
@@ -148,6 +206,22 @@ func (a *App) GetRunAudit(runID string, cursor int64, limit int) (store.AuditPag
 		return store.AuditPage{}, fmt.Errorf("store not initialized")
 	}
 	return a.store.GetRunAudit(a.ctx, runID, cursor, limit)
+}
+
+// ListRunDiffs returns saved patch metadata for live or historical runs.
+func (a *App) ListRunDiffs(runID, agentID string, after int64) (store.FileDiffPage, error) {
+	if a.store == nil {
+		return store.FileDiffPage{}, fmt.Errorf("store is not initialized")
+	}
+	return a.store.ListRunDiffs(a.ctx, runID, agentID, after)
+}
+
+// GetRunDiff returns a recorded patch without touching the worktree.
+func (a *App) GetRunDiff(runID string, diffID int64) (string, error) {
+	if a.store == nil {
+		return "", fmt.Errorf("store is not initialized")
+	}
+	return a.store.GetRunDiff(a.ctx, runID, diffID)
 }
 
 // ApplyWorkerDiff applies a worker's worktree patch onto the target repository.
@@ -232,11 +306,62 @@ func (a *App) GetChatHistory(conversationID string, before int64) (store.ChatPag
 	page, err := a.store.ChatHistory(a.ctx, conversationID, before, 24)
 	for i := range page.Turns {
 		turn := &page.Turns[i]
-		if turn.Status == string(orchestrator.RunWaitingWorkers) && (a.coord == nil || !a.coord.OwnsRun(turn.RunID)) {
+		if turn.Status == string(orchestrator.RunWaitingWorkers) && (a.coord == nil || !a.coord.OwnsRun(turn.RunID)) &&
+			(a.browser == nil || !a.browser.OwnsRun(turn.RunID)) {
 			turn.Status = "Interrupted"
 		}
 	}
 	return page, err
+}
+
+// DispatchBrowserPrompt handles browser goals in the active conversation or a new General Chat.
+func (a *App) DispatchBrowserPrompt(prompt string, preferredAgents []string, forceBrowser bool, conversationID string) (*browseruse.DesktopState, error) {
+	request, routed := browseruse.RoutePromptWithOptions(prompt, forceBrowser)
+	if !routed {
+		return nil, nil
+	}
+	if a.browser == nil {
+		return nil, fmt.Errorf("Kabin chưa khởi tạo được kết nối Chrome")
+	}
+	request.ConversationID = conversationID
+	if a.store != nil {
+		if cfg, err := a.store.GetDefaultACP(a.ctx); err == nil && cfg != nil {
+			request.DefaultACP = cfg
+		}
+	}
+	task, err := a.browser.Start(request, preferredAgents)
+	if err != nil {
+		return nil, err
+	}
+	return &task, nil
+}
+
+// ResolveBrowserPermission resolves a paused Tier 1 confirmation action from Chat.
+func (a *App) ResolveBrowserPermission(id, decision string) error {
+	if a.browser == nil {
+		return fmt.Errorf("Kabin chưa kết nối Chrome")
+	}
+	return a.browser.ResolveBrowserPermission(id, decision)
+}
+
+func (a *App) GetBrowserTask() *browseruse.DesktopState {
+	if a.browser == nil {
+		return nil
+	}
+	return a.browser.Snapshot()
+}
+
+func (a *App) StopBrowserTask(id string) {
+	if a.browser != nil {
+		a.browser.Stop(id)
+	}
+}
+
+func (a *App) ShowBrowserPermission(id string) error {
+	if a.browser == nil {
+		return fmt.Errorf("Kabin chưa kết nối Chrome")
+	}
+	return a.browser.ShowPermission(id)
 }
 
 // GetChatAttachmentPreviews returns the saved previews for a chat turn.
@@ -245,6 +370,22 @@ func (a *App) GetChatAttachmentPreviews(runID string) ([]store.AttachmentPreview
 		return nil, fmt.Errorf("store not initialized")
 	}
 	return a.store.GetAttachmentPreviews(a.ctx, runID)
+}
+
+// GetChatGeneratedFilePreview returns the saved preview of one result in Chat.
+func (a *App) GetChatGeneratedFilePreview(runID, agentID string, id int) (store.GeneratedFilePreview, error) {
+	if a.store == nil {
+		return store.GeneratedFilePreview{}, fmt.Errorf("store not initialized")
+	}
+	return a.store.GetGeneratedFilePreview(a.ctx, runID, agentID, id)
+}
+
+// GetLatestBrowserChatUpdate discovers an image saved by the separate native host.
+func (a *App) GetLatestBrowserChatUpdate() (*store.BrowserChatUpdate, error) {
+	if a.store == nil {
+		return nil, fmt.Errorf("store not initialized")
+	}
+	return a.store.LatestBrowserChatUpdate(a.ctx)
 }
 
 // SendPrompt starts a conversation or sends a follow-up prompt into an active one.
@@ -269,6 +410,44 @@ func (a *App) ApplyConversation(convID string) error {
 		return fmt.Errorf("coordinator not initialized")
 	}
 	return a.coord.ApplyConversation(a.ctx, convID)
+}
+
+// GetDefaultACP returns the user's saved default ACP configuration.
+func (a *App) GetDefaultACP() (*store.DefaultACPConfig, error) {
+	if a.store == nil {
+		return nil, fmt.Errorf("store not initialized")
+	}
+	return a.store.GetDefaultACP(a.ctx)
+}
+
+// SetDefaultACP saves the user's default ACP configuration.
+func (a *App) SetDefaultACP(cfg store.DefaultACPConfig) error {
+	if a.store == nil {
+		return fmt.Errorf("store not initialized")
+	}
+	return a.store.SetDefaultACP(a.ctx, cfg)
+}
+
+// DeleteConversation stops active turns/browser runs and deletes convID from history.
+func (a *App) DeleteConversation(convID string) error {
+	if a.browser != nil {
+		a.browser.StopForConversation(convID)
+	}
+	if a.coord == nil {
+		return fmt.Errorf("coordinator not initialized")
+	}
+	return a.coord.DeleteConversation(a.ctx, convID)
+}
+
+// ClearAllChats stops all active runs and deletes all saved chat conversations.
+func (a *App) ClearAllChats() error {
+	if a.browser != nil {
+		a.browser.StopAll()
+	}
+	if a.coord == nil {
+		return fmt.Errorf("coordinator not initialized")
+	}
+	return a.coord.ClearAllChats(a.ctx)
 }
 
 // CloseConversation terminates live ACP handles and removes worktrees for convID.

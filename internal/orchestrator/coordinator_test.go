@@ -22,6 +22,18 @@ type recordingEmitter struct {
 	snaps  []TelemetrySnapshot
 }
 
+func TestCodingEntryPointsRejectUnverifiedFullAccess(t *testing.T) {
+	var c Coordinator
+	ctx := context.Background()
+	_, convErr := c.SendPrompt(ctx, SendPromptReq{Prompt: "Inspect the repo", CapabilityPreset: "full_access"})
+	_, runErr := c.StartRun(ctx, RunSpec{CapabilityPreset: "full_access"})
+	for _, err := range []error{convErr, runErr} {
+		if err == nil || !strings.Contains(err.Error(), "full access is not verified") {
+			t.Fatalf("expected unsupported full access, got %v", err)
+		}
+	}
+}
+
 func (r *recordingEmitter) Emit(eventName string, payload any) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -316,5 +328,140 @@ func TestConversationRetryKeepsSuccessfulFanoutWorker(t *testing.T) {
 	if len(page.Turns) != 2 || len(page.Turns[0].Replies) != 1 || page.Turns[0].Replies[0].CLIID != "codex" ||
 		len(page.Turns[1].Replies) != 2 || page.Turns[0].Replies[0].Text != "Worker finished" {
 		t.Fatalf("unexpected retry history: %+v", page)
+	}
+}
+
+func TestSingleModeCLISwitchPreservesWorktreeAndRestores(t *testing.T) {
+	ctx := context.Background()
+	repoDir := t.TempDir()
+	for _, args := range [][]string{
+		{"init"},
+		{"config", "user.email", "test@kabin.local"},
+		{"config", "user.name", "Test"},
+		{"commit", "--allow-empty", "-m", "init"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repoDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "kabin.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertProject(ctx, store.ProjectRecord{ID: "proj-1", Name: "repo", RepoDir: repoDir, Pinned: true}); err != nil {
+		t.Fatal(err)
+	}
+	worktrees, err := worktree.NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &mockWorkerRunner{editFile: "note.txt", content: "hello"}
+	coord := NewCoordinator(st, worktrees, nil, nil, runner)
+	defer coord.Close()
+
+	waitDone := func(turn SendPromptResult) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+			page, err := st.ChatHistory(ctx, turn.ConversationID, 0, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Turns) > 0 && page.Turns[0].RunID == turn.RunID && page.Turns[0].Status == string(RunReadyForApply) {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("run %s did not complete", turn.RunID)
+	}
+
+	first, err := coord.SendPrompt(ctx, SendPromptReq{
+		ProjectID: "proj-1", RepoDir: repoDir, Mode: ModeSingle,
+		CLIIDs: []string{"codex"}, Prompt: "turn 1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(first)
+
+	second, err := coord.SendPrompt(ctx, SendPromptReq{
+		ConversationID: first.ConversationID, Mode: ModeSingle,
+		CLIIDs: []string{"claude"}, Prompt: "turn 2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(second)
+
+	// Simulate app restart by restoring conversation in a fresh Coordinator.
+	coord2 := NewCoordinator(st, worktrees, nil, nil, runner)
+	defer coord2.Close()
+	restored, err := coord2.restoreConversation(ctx, first.ConversationID)
+	if err != nil {
+		t.Fatalf("restoreConversation after CLI switch: %v", err)
+	}
+	if len(restored.cliIDs) != 1 || restored.cliIDs[0] != "claude" {
+		t.Fatalf("expected latest cliID claude, got %v", restored.cliIDs)
+	}
+	if restored.worktrees["primary"] == "" {
+		t.Fatal("expected primary worktree binding to be preserved")
+	}
+	resumedPrompt, err := coord2.resumePrompt(ctx, first.ConversationID, "run-new", "claude-1", ModeSingle, "turn 3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(resumedPrompt, "turn 1") && !strings.Contains(resumedPrompt, "turn 3") {
+		t.Fatalf("expected ModeSingle resumePrompt to include prompt, got: %s", resumedPrompt)
+	}
+}
+
+func TestGeneralChatSendRestoreAndDelete(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "kabin.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	worktrees, err := worktree.NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &mockWorkerRunner{editFile: "scratch.txt", content: "hi"}
+	coord := NewCoordinator(st, worktrees, nil, nil, runner)
+	defer coord.Close()
+
+	turn, err := coord.SendPrompt(ctx, SendPromptReq{
+		RepoDir: "", Mode: ModeSingle, CLIIDs: []string{"codex"}, Prompt: "hello general",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		page, err := st.ChatHistory(ctx, turn.ConversationID, 0, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Turns) > 0 && page.Turns[0].Status == string(RunReadyForApply) {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	coord2 := NewCoordinator(st, worktrees, nil, nil, runner)
+	defer coord2.Close()
+	restored, err := coord2.restoreConversation(ctx, turn.ConversationID)
+	if err != nil {
+		t.Fatalf("restoreConversation general chat: %v", err)
+	}
+	if restored.repoDir != "" || restored.worktrees["primary"] == "" {
+		t.Fatalf("unexpected general chat state: %+v", restored)
+	}
+	if err := coord2.DeleteConversation(ctx, turn.ConversationID); err != nil {
+		t.Fatalf("DeleteConversation: %v", err)
+	}
+	if list, err := st.ListConversations(ctx, ""); err != nil || len(list) != 0 {
+		t.Fatalf("expected 0 conversations after delete, got %+v, %v", list, err)
 	}
 }

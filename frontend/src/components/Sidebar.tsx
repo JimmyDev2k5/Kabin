@@ -10,11 +10,20 @@ import { MotionDisclosure } from './MotionDisclosure';
 interface SidebarProps {
   onAddProject: () => void;
   onOpenCLIs: () => void;
-  onNewConversation: (projectId?: string) => void;
+  onNewConversation: (projectId?: string | null) => void;
+  onDeleteConversation: (conversationId: string) => void;
+  onClearAllChats: () => void;
   pickingProject: boolean;
 }
 
-export function Sidebar({ onAddProject, onOpenCLIs, onNewConversation, pickingProject }: SidebarProps) {
+export function Sidebar({
+  onAddProject,
+  onOpenCLIs,
+  onNewConversation,
+  onDeleteConversation,
+  onClearAllChats,
+  pickingProject,
+}: SidebarProps) {
   const t = useText();
   const locale = useLanguage((s) => s.locale);
   const setLocale = useLanguage((s) => s.setLocale);
@@ -33,8 +42,27 @@ export function Sidebar({ onAddProject, onOpenCLIs, onNewConversation, pickingPr
 
   const startConversation = (projectId: string | null) => {
     if (projectId) setExpandedProjects((expanded) => ({ ...expanded, [projectId]: true }));
-    onNewConversation(projectId ?? undefined);
+    onNewConversation(projectId);
   };
+
+  const generalSessions = conversations.filter((conversation) => !conversation.projectId);
+
+  const renderConversationRow = (conversation: (typeof conversations)[number]) => (
+    <li key={conversation.id} className="sidebar-conversation-row">
+      <button type="button" className="sidebar-item" title={conversation.title}
+        aria-current={activeConversationId === conversation.id} onClick={() => selectConversation(conversation)}
+        onPointerEnter={measureConversationTitle} onFocus={measureConversationTitle}>
+        <Icon name="message" />
+        <ConversationTitle title={conversation.title} />
+        {conversation.status === 'applied' && <span className="sidebar-applied">{t('applied')}</span>}
+      </button>
+      <button type="button" className="icon-button sidebar-conversation-delete"
+        aria-label={t('deleteConversation')} title={t('deleteConversation')}
+        onClick={() => onDeleteConversation(conversation.id)}>
+        <Icon name="trash" />
+      </button>
+    </li>
+  );
 
   return (
     <aside className="sidebar" aria-label={t('workspaceSidebar')} data-collapsed={!sidebarOpen}>
@@ -57,6 +85,29 @@ export function Sidebar({ onAddProject, onOpenCLIs, onNewConversation, pickingPr
       </button>
 
       <div id="sidebar-content" className="sidebar-content" hidden={!sidebarOpen}>
+        <section aria-labelledby="general-chat-heading">
+          <div className="sidebar-section-heading">
+            <h2 id="general-chat-heading">{t('generalChat')}</h2>
+            <div className="sidebar-section-actions">
+              {conversations.length > 0 && (
+                <button type="button" className="icon-button" onClick={onClearAllChats}
+                  aria-label={t('clearAllChats')} title={t('clearAllChats')}>
+                  <Icon name="trash" />
+                </button>
+              )}
+              <button type="button" className="icon-button" onClick={() => startConversation(null)}
+                aria-label={t('generalChat')} title={t('generalChat')}>
+                <Icon name="plus" />
+              </button>
+            </div>
+          </div>
+          {generalSessions.length === 0 ? <p className="sidebar-empty">{t('noConversations')}</p> : (
+            <ul className="sidebar-list" aria-label={t('generalChat')}>
+              {generalSessions.map(renderConversationRow)}
+            </ul>
+          )}
+        </section>
+
         <section aria-labelledby="projects-heading">
           <div className="sidebar-section-heading">
             <h2 id="projects-heading">{t('projects')}</h2>
@@ -97,17 +148,7 @@ export function Sidebar({ onAddProject, onOpenCLIs, onNewConversation, pickingPr
                     <MotionDisclosure id={controls} open={expanded} className="sidebar-project-conversations">
                       {sessions.length === 0 ? <p className="sidebar-empty">{t('noConversations')}</p> : (
                         <ul className="sidebar-list" aria-label={t('projectConversations', { project: project.name })}>
-                          {sessions.map((conversation) => (
-                            <li key={conversation.id}>
-                              <button type="button" className="sidebar-item" title={conversation.title}
-                                aria-current={activeConversationId === conversation.id} onClick={() => selectConversation(conversation)}
-                                onPointerEnter={measureConversationTitle} onFocus={measureConversationTitle}>
-                                <Icon name="message" />
-                                <ConversationTitle title={conversation.title} />
-                                {conversation.status === 'applied' && <span className="sidebar-applied">{t('applied')}</span>}
-                              </button>
-                            </li>
-                          ))}
+                          {sessions.map(renderConversationRow)}
                         </ul>
                       )}
                     </MotionDisclosure>

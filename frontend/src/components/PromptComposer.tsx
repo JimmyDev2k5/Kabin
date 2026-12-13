@@ -3,12 +3,19 @@ import { AttachmentList } from '../features/chat/AttachmentList';
 import { maxAttachmentBytes, maxAttachments, readPromptAttachment } from '../features/chat/attachments';
 import { availabilityText, useText } from '../i18n';
 import { composerAgentIssue, maxFanOutAgents, useKabinStore } from '../stores/useKabinStore';
-import type { AgentPromptOptions, AvailabilityStatus, CapabilityPreset, ChatTurn, PromptAttachment, PromptPreference } from '../types/kabin';
+import type { AgentPromptOptions, AvailabilityStatus, BrowserTask, ChatTurn, DefaultACPConfig, PromptAttachment, PromptPreference } from '../types/kabin';
 import { ChoiceSelect } from './ChoiceSelect';
 import { Icon } from './Icon';
 import { PromptOptionsPanel } from './PromptOptionsPanel';
 
 interface PromptComposerProps {
+  hidden?: boolean;
+  browserTask: BrowserTask | null;
+  canRouteBrowser: boolean;
+  forceBrowser?: boolean;
+  onToggleForceBrowser?: () => void;
+  onShowBrowserPermission: (id: string) => Promise<void>;
+  onResolveBrowserPermission?: (id: string, decision: 'allow_once' | 'deny') => Promise<void>;
   draft: string;
   setDraft: (draft: string) => void;
   attachments: PromptAttachment[];
@@ -16,6 +23,8 @@ interface PromptComposerProps {
   preferences: Record<string, PromptPreference>;
   onPreference: (id: string, value: PromptPreference) => void;
   fetchPromptOptions: (id: string, model: string) => Promise<AgentPromptOptions>;
+  defaultAcp?: DefaultACPConfig | null;
+  onSetDefault?: (cfg: DefaultACPConfig) => Promise<void> | void;
   inputRef: RefObject<HTMLTextAreaElement>;
   onSend: (prompt: string) => Promise<void>;
   onCancel: () => Promise<void>;
@@ -34,10 +43,10 @@ interface PromptComposerProps {
 }
 
 const runningStatuses = ['Snapshotting', 'FanOut', 'WaitingWorkers', 'OverlapCheck'];
-type Action = 'send' | 'stop' | 'apply';
+type Action = 'send' | 'stop' | 'apply' | 'browser';
 
 export function PromptComposer({
-  draft, setDraft, attachments, setAttachments, preferences, onPreference, fetchPromptOptions,
+  hidden, browserTask, canRouteBrowser, forceBrowser = false, onToggleForceBrowser, onShowBrowserPermission, onResolveBrowserPermission, draft, setDraft, attachments, setAttachments, preferences, onPreference, fetchPromptOptions, defaultAcp, onSetDefault,
   inputRef, onSend, onCancel, onApply, allowApply, onSelectProject,
   onManageAgents, onStartFresh, pickingProject, projectError,
   historyLoading, connectingAgents, updatingAgent, retryTurn, onRefreshAgents,
@@ -57,22 +66,26 @@ export function PromptComposer({
   const activeConversationId = useKabinStore((s) => s.activeConversationId);
   const runStatus = useKabinStore((s) => s.runStatus);
   const mode = useKabinStore((s) => s.composerMode);
+  const profile = useKabinStore((s) => s.composerProfile);
   const cliIds = useKabinStore((s) => s.composerCliIds);
   const preset = useKabinStore((s) => s.composerPreset);
   const clis = useKabinStore((s) => s.clis);
   const scan = useKabinStore((s) => s.agentScan);
   const retryCLIs = retryTurn?.replies.filter((reply) => reply.status !== 'Done').map((reply) => reply.cliId);
   const agentIssue = useKabinStore((state) => composerAgentIssue(state, retryCLIs));
+  const codingIssue = !project && agentIssue === 'historicalConversation' ? null : agentIssue;
   const setMode = useKabinStore((s) => s.setComposerMode);
   const toggleCli = useKabinStore((s) => s.toggleComposerCli);
   const setPreset = useKabinStore((s) => s.setComposerPreset);
 
-  const isRunning = runningStatuses.includes(runStatus);
-  const locked = Boolean(activeConversationId);
+  const isRunning = Boolean(browserTask) || runningStatuses.includes(runStatus);
+  const locked = Boolean(activeConversationId) && mode === 'fanout';
   const isFanOut = mode === 'fanout';
   const hasContent = Boolean(draft.trim() || attachments.length);
-  const canSend = Boolean(project && hasContent && !pending && !readingFiles && !isRunning && !agentIssue && !historyLoading && !updatingAgent);
-  const canStartFresh = agentIssue === 'historicalConversation' || agentIssue === 'savedAgentInvalid';
+  const canDispatch = canRouteBrowser && Boolean(draft.trim()) && !attachments.length && !retryTurn;
+  const canSend = hasContent && !pending && !readingFiles && !isRunning && !historyLoading && !updatingAgent &&
+    (canDispatch || !agentIssue);
+  const canStartFresh = codingIssue === 'historicalConversation' || codingIssue === 'savedAgentInvalid';
   const canManageAgents = agentIssue === 'noReadyAgents' || agentIssue === 'selectedAgentUnavailable' || agentIssue === 'scanFailed';
   const selected = cliIds.map((id) => clis.find((cli) => cli.id === id) ?? {
     id, name: id, status: 'NotInstalled' as AvailabilityStatus,
@@ -84,7 +97,7 @@ export function PromptComposer({
   ];
   const ready = scan === 'done' && selected.length > 0 && selected.every((cli) => cli.status === 'Ready');
   const pickerLabel = selected.length === 0 ? t(isFanOut ? 'chooseAgents' : 'chooseAgent')
-    : isFanOut ? t('agentCount', { count: selected.length }) : selected[0].name;
+    : isFanOut ? t('agentCount', { count: selected.length }) : profile?.name ?? selected[0].name;
   const modelAgents = selected.filter((cli) => cli.status === 'Ready');
   const preference = cliIds.length === 1 ? preferences[cliIds[0]] : undefined;
   const modelLabel = [preference?.modelName, preference?.effortName].filter(Boolean).join(' · ') || t('modelAndEffort');
@@ -150,16 +163,38 @@ export function PromptComposer({
     }
   };
 
-  const issue = !isRunning && (updatingAgent ? 'agentUpdating' : agentIssue || (hasContent && !project ? 'repositoryRequired' : null));
+  const issue = !isRunning && (updatingAgent ? 'agentUpdating' : (!canDispatch || sendError) && codingIssue);
   const displayedError = error ?? projectError;
-  const hasRetry = Boolean((retryTurn || sendError || activeConversationId && canManageAgents) &&
-    hasContent && project && !isRunning && !canStartFresh);
+  const hasRetry = Boolean((retryTurn || sendError || activeConversationId && canManageAgents && !canDispatch) &&
+    hasContent && !isRunning && !canStartFresh);
   const retryAfterDispatch = retryTurn?.status !== 'Failed' || retryTurn.replies.some((reply) =>
     reply.status === 'Done' || reply.errorStage === 'session/prompt');
 
   return (
-    <div className="composer-dock">
+    <div className="composer-dock" hidden={hidden}>
       <form className="composer-frame" onSubmit={submit} aria-label={t('promptComposer')}>
+        {browserTask && <div className="browser-task-status"><Icon name="globe" />
+          <span role="status">{browserTask.phase === 'permission' ? t('browserSitePermission', { host: browserTask.host }) :
+            browserTask.phase === 'confirm_action' ? t('browserConfirmAction', {
+              target: browserTask.confirmTarget || browserTask.confirmUrl || browserTask.host,
+              action: browserTask.confirmAction || 'action',
+            }) :
+            browserTask.message || t('browserOpening')}</span>
+          {browserTask.phase === 'permission' && <button type="button" className="composer-control context-action"
+            disabled={Boolean(pending)} onClick={() => void runAction('browser', () => onShowBrowserPermission(browserTask.id))}>
+            {t('browserShowPermission')}
+          </button>}
+          {browserTask.phase === 'confirm_action' && onResolveBrowserPermission && <>
+            <button type="button" className="composer-control context-action"
+              disabled={Boolean(pending)} onClick={() => void runAction('browser', () => onResolveBrowserPermission(browserTask.id, 'allow_once'))}>
+              {t('browserAllowOnce')}
+            </button>
+            <button type="button" className="composer-control"
+              disabled={Boolean(pending)} onClick={() => void runAction('browser', () => onResolveBrowserPermission(browserTask.id, 'deny'))}>
+              {t('browserDeny')}
+            </button>
+          </>}
+        </div>}
         <input type="file" ref={fileInput} hidden multiple onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
           event.target.value = '';
@@ -228,13 +263,23 @@ export function PromptComposer({
               disabled={isRunning || pending === 'send' || readingFiles} onClick={() => fileInput.current?.click()}>
               <Icon name="paperclip" />
             </button>
+            {canRouteBrowser && onToggleForceBrowser && (
+              <button type="button" className={`composer-control${forceBrowser ? ' context-action' : ''}`}
+                aria-pressed={forceBrowser} disabled={isRunning || pending === 'send'}
+                onClick={onToggleForceBrowser}>
+                <Icon name="globe" /> {t('browserModeToggle')}
+              </button>
+            )}
             <div className="composer-permission" data-preset={preset}>
               <ChoiceSelect label={t('permissions')} value={preset} sidebar icon="shield" iconOnly
                 compactLabel={t(preset === 'worktree_edits' ? 'worktreeEditsShort' : 'askAllShort')}
                 disabled={isRunning || pending === 'send'}
-                onChange={(value) => setPreset(value as CapabilityPreset)} options={[
+                onChange={(value) => {
+                  if (value === 'ask_all' || value === 'worktree_edits') setPreset(value);
+                }} options={[
                   { value: 'ask_all', label: t('askAll'), detail: t('askAllDetail') },
                   { value: 'worktree_edits', label: t('worktreeEdits'), detail: t('worktreeEditsDetail') },
+                  { value: 'full_access', label: t('fullAccess'), detail: t('fullAccessUnavailable'), disabled: true },
                 ]} />
             </div>
             <div className="composer-picker">
@@ -243,7 +288,7 @@ export function PromptComposer({
                 aria-label={ready ? `${pickerLabel} · ${t('ready')}` : pickerLabel} title={pickerLabel}
                 disabled={pending === 'send'} onClick={() => setPanel(panel === 'agent' ? null : 'agent')}>
                 <Icon name="bot" />
-                <span className="agent-trigger-label">{pickerLabel.replace(/\s+CLI$/i, '')}</span>
+                <span className="agent-trigger-label">{profile ? pickerLabel : pickerLabel.replace(/\s+CLI$/i, '')}</span>
                 {ready && <span className="agent-ready" aria-hidden="true"><i /></span>}
                 <Icon name="chevron" className="control-chevron" />
               </button>
@@ -264,11 +309,12 @@ export function PromptComposer({
                   </div>
                 </fieldset>}
                 {locked ? <p>{t('agentLocked')}</p> : isFanOut && <p>{t('fanoutHint')}</p>}
+                {profile && <p>{t('profileChatSelection', { name: profile.name })}</p>}
                 {!locked && scan !== 'done' && <p>{t(scan === 'scanning' ? 'scanningAgents' : 'scanFailed')}</p>}
                 {choices.length === 0 && scan === 'done' && <p>{t('noAgents')}</p>}
                 <div className="agent-choices">
                   {choices.map((cli) => {
-                    const checked = cliIds.includes(cli.id);
+                    const checked = cliIds.includes(cli.id) && !profile;
                     const canSelect = !locked && (isFanOut && checked ||
                       scan === 'done' && cli.status === 'Ready' && (!isFanOut || cliIds.length < maxFanOutAgents));
                     return (
@@ -306,13 +352,14 @@ export function PromptComposer({
                 <Icon name="chevron" className="control-chevron" />
               </button>
               <PromptOptionsPanel open={panel === 'models'} agents={modelAgents} preferences={preferences}
-                onPreference={onPreference} fetchOptions={fetchPromptOptions} />
+                onPreference={onPreference} fetchOptions={fetchPromptOptions}
+                defaultAcp={defaultAcp} onSetDefault={onSetDefault} />
             </div>
 
           </div>
 
           <div className="composer-actions">
-            {activeConversationId && allowApply && runStatus === 'ReadyForApply' && !canStartFresh && (
+            {activeConversationId && allowApply && Boolean(project?.repoDir) && runStatus === 'ReadyForApply' && !canStartFresh && (
               <button type="button" className="apply-action" disabled={Boolean(pending)}
                 aria-label={t(pending === 'apply' ? 'applying' : 'applyChanges')} title={t('applyChanges')}
                 onClick={() => void runAction('apply', onApply)}>

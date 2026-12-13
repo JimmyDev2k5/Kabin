@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ChatPage, PromptAttachment, PromptPreference } from '../../types/kabin';
 
 export type Draft = {
@@ -84,5 +84,6 @@ export function useChatHistory(id: string | null, runId: string | null, running:
       setFailure(String(error));
     }
   };
-  return { recent: page, archive, failure, nextBefore, loadOlder, reload: () => setRevision((n) => n + 1) };
+  const reload = useCallback(() => setRevision((n) => n + 1), []);
+  return { recent: page, archive, failure, nextBefore, loadOlder, reload };
 }

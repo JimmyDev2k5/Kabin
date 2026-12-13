@@ -4,7 +4,7 @@ import { Icon, type IconName } from './Icon';
 interface ChoiceSelectProps {
   label: string;
   value: string;
-  options: { value: string; label: string; language?: string; detail?: string }[];
+  options: { value: string; label: string; language?: string; detail?: string; disabled?: boolean }[];
   onChange: (value: string) => void;
   placeholder?: string;
   compactLabel?: string;
@@ -30,7 +30,8 @@ export function ChoiceSelect({ label, value, options, onChange, placeholder, com
           <Select.ScrollUpButton className="choice-scroll"><Icon name="chevron" /></Select.ScrollUpButton>
           <Select.Viewport>
             {options.map((option) => (
-              <Select.Item key={option.value} value={option.value} className="choice-item menu-row" textValue={option.label}>
+              <Select.Item key={option.value} value={option.value} className="choice-item menu-row" textValue={option.label}
+                disabled={option.disabled} aria-label={option.disabled && option.detail ? `${option.label}. ${option.detail}` : undefined}>
                 <div className="choice-item-copy">
                   <Select.ItemText><span lang={option.language}>{option.label}</span></Select.ItemText>
                   {option.detail && <small>{option.detail}</small>}

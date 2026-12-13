@@ -1,27 +1,25 @@
 import React, { useState } from 'react';
 import { useText } from '../i18n';
 import { useKabinStore } from '../stores/useKabinStore';
-import type { PermissionDecision } from '../types/kabin';
+import type { PendingPermission, PermissionDecision } from '../types/kabin';
 
 interface PermissionBannerProps {
+  requestId?: string;
+  onInspect: (request: PendingPermission) => void;
   onRespond: (reqId: string, decision: PermissionDecision) => Promise<void>;
 }
 
-export const PermissionBanner: React.FC<PermissionBannerProps> = ({ onRespond }) => {
+export const PermissionBanner: React.FC<PermissionBannerProps> = ({ requestId, onInspect, onRespond }) => {
   const t = useText();
   const requests = useKabinStore((s) => s.pendingPermissions);
   const activeRunId = useKabinStore((s) => s.activeRunId);
-  const setSelectedAgentId = useKabinStore((s) => s.setSelectedAgentId);
-  const setActiveTab = useKabinStore((s) => s.setActiveTab);
   const [inFlight, setInFlight] = useState<string>();
   const [failedRequest, setFailedRequest] = useState<string>();
 
-  const pending = requests.filter((request) => request.runId === activeRunId);
-  if (pending.length === 0) {
-    return null;
-  }
-
-  const current = pending[0];
+  const asked = requests.find((request) => request.id === requestId);
+  const pending = requests.filter((request) => request.runId === (asked?.runId ?? activeRunId));
+  const current = asked ?? pending[0];
+  if (!current) return null;
   const respond = async (decision: PermissionDecision) => {
     setInFlight(current.id);
     setFailedRequest(undefined);
@@ -35,7 +33,8 @@ export const PermissionBanner: React.FC<PermissionBannerProps> = ({ onRespond })
   };
 
   return (
-    <div className="animate-kabin-enter flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-950">
+    <div id="kabin-permission-banner" tabIndex={-1} aria-label={t('waitingPermission')}
+      className="permission-banner animate-kabin-enter flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-950">
       <div className="flex min-w-0 flex-wrap items-center gap-3">
         <span className="rounded-md bg-amber-200 px-2 py-0.5 text-xs font-semibold text-amber-950">
           {t('permissionCount', { count: pending.length })}
@@ -47,10 +46,7 @@ export const PermissionBanner: React.FC<PermissionBannerProps> = ({ onRespond })
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <button
-          onClick={() => {
-            setSelectedAgentId(current.agentId);
-            setActiveTab('audit');
-          }}
+          onClick={() => onInspect(current)}
           className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
         >
           {t('inspect')}

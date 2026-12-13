@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useText } from '../i18n';
-import type { AgentPromptOptions, PromptPreference, PromptSelector } from '../types/kabin';
+import type { AgentPromptOptions, DefaultACPConfig, PromptPreference, PromptSelector } from '../types/kabin';
 import { Icon } from './Icon';
 
 interface Props {
@@ -9,9 +9,11 @@ interface Props {
   preferences: Record<string, PromptPreference>;
   onPreference: (id: string, value: PromptPreference) => void;
   fetchOptions: (id: string, model: string) => Promise<AgentPromptOptions>;
+  defaultAcp?: DefaultACPConfig | null;
+  onSetDefault?: (cfg: DefaultACPConfig) => Promise<void> | void;
 }
 
-export function PromptOptionsPanel({ open, agents, preferences, onPreference, fetchOptions }: Props) {
+export function PromptOptionsPanel({ open, agents, preferences, onPreference, fetchOptions, defaultAcp, onSetDefault }: Props) {
   const t = useText();
   const [selected, setSelected] = useState(agents[0]?.id ?? '');
   const id = agents.some((agent) => agent.id === selected) ? selected : agents[0]?.id ?? '';
@@ -19,6 +21,7 @@ export function PromptOptionsPanel({ open, agents, preferences, onPreference, fe
   const model = preference?.model ?? '';
   const [result, setResult] = useState<{ id: string; model: string; options?: AgentPromptOptions; stale?: boolean }>();
   const [refresh, setRefresh] = useState(0);
+  const [savedDefault, setSavedDefault] = useState(false);
   const current = result?.id === id ? result : undefined;
   const busy = current?.model !== model;
 
@@ -79,5 +82,28 @@ export function PromptOptionsPanel({ open, agents, preferences, onPreference, fe
     {current?.stale && !busy && <p role="status">{t('modelChoiceUnavailable')}</p>}
     {options?.model && renderChoices(t('model'), options.model, preference?.model, 'model')}
     {options?.effort && renderChoices(t('reasoningEffort'), options.effort, preference?.effort, 'effort')}
+    {id && onSetDefault && (
+      <div className="prompt-setting-footer" style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border-subtle, rgba(0,0,0,0.08))' }}>
+        <button
+          type="button"
+          className="menu-row prompt-setting-choice"
+          aria-pressed={defaultAcp?.cliId === id && (defaultAcp.model ?? '') === (preference?.model ?? options?.model?.current ?? '') && (defaultAcp.effort ?? '') === (preference?.effort ?? options?.effort?.current ?? '')}
+          onClick={() => {
+            const cfg: DefaultACPConfig = {
+              cliId: id,
+              model: preference?.model ?? options?.model?.current ?? '',
+              effort: preference?.effort ?? options?.effort?.current ?? '',
+            };
+            void Promise.resolve(onSetDefault(cfg)).then(() => {
+              setSavedDefault(true);
+              window.setTimeout(() => setSavedDefault(false), 2000);
+            });
+          }}
+        >
+          <span>{savedDefault ? t('defaultSaved') : t('setAsDefault')}</span>
+          {(savedDefault || (defaultAcp?.cliId === id && (defaultAcp.model ?? '') === (preference?.model ?? options?.model?.current ?? '') && (defaultAcp.effort ?? '') === (preference?.effort ?? options?.effort?.current ?? ''))) && <Icon name="check" />}
+        </button>
+      </div>
+    )}
   </div>;
 }

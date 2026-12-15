@@ -38,8 +38,8 @@ export function DiscoverCLIs() {
   return window['go']['main']['App']['DiscoverCLIs']();
 }
 
-export function DispatchBrowserPrompt(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['DispatchBrowserPrompt'](arg1, arg2, arg3, arg4);
+export function DispatchBrowserPrompt(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['DispatchBrowserPrompt'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function GetAgentPromptOptions(arg1, arg2) {
@@ -82,6 +82,10 @@ export function GetRunDiff(arg1, arg2) {
   return window['go']['main']['App']['GetRunDiff'](arg1, arg2);
 }
 
+export function GetSTTConfig() {
+  return window['go']['main']['App']['GetSTTConfig']();
+}
+
 export function InstallAdapter(arg1) {
   return window['go']['main']['App']['InstallAdapter'](arg1);
 }
@@ -104,6 +108,10 @@ export function ListRunDiffs(arg1, arg2, arg3) {
 
 export function PinProject(arg1) {
   return window['go']['main']['App']['PinProject'](arg1);
+}
+
+export function RenameConversation(arg1, arg2) {
+  return window['go']['main']['App']['RenameConversation'](arg1, arg2);
 }
 
 export function ResolveBrowserPermission(arg1, arg2) {

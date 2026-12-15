@@ -23,14 +23,18 @@ import (
 )
 
 type DesktopRequest struct {
-	Prompt         string
-	URL            string
-	NavigateOnly   bool
-	GenerateImage  bool
-	DownloadImage  bool
-	TabID          *int
-	ConversationID string
-	DefaultACP     *store.DefaultACPConfig
+	Prompt             string
+	URL                string
+	NavigateOnly       bool
+	GenerateImage      bool
+	DownloadImage      bool
+	SubmitPrompt       bool
+	SearchGoal         bool
+	PromptDestinations []string
+	AutoApprove        bool
+	TabID              *int
+	ConversationID     string
+	DefaultACP         *store.DefaultACPConfig
 }
 
 type DesktopState struct {
@@ -384,6 +388,28 @@ func (d *Desktop) waitTier1Approval(ctx context.Context, run *desktopRun, act ac
 	}
 }
 
+func (d *Desktop) invalidatePeer(dead *bridgePeer) {
+	if dead == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	filtered := d.peers[:0]
+	for _, p := range d.peers {
+		if p != dead {
+			filtered = append(filtered, p)
+		}
+	}
+	d.peers = filtered
+	if d.peer == dead {
+		if len(d.peers) > 0 {
+			d.peer = d.peers[len(d.peers)-1]
+		} else {
+			d.peer = nil
+		}
+	}
+}
+
 func (d *Desktop) waitForChrome(ctx context.Context) (*bridgePeer, error) {
 	connection, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
@@ -456,6 +482,53 @@ func (d *Desktop) execute(ctx context.Context, run *desktopRun, task DesktopRequ
 	d.mu.Unlock()
 }
 
+func (d *Desktop) openTaskTab(ctx context.Context, run *desktopRun, peer *bridgePeer, targetURL string, tabID *int) error {
+	call := func(cmd packet) (packet, error) {
+		cmd.TaskID = run.state.ID
+		return peer.call(ctx, cmd)
+	}
+	opened, err := call(packet{Command: "open", URL: targetURL, TabID: tabID})
+	for err == nil && opened.Status != "ready" {
+		if opened.Status == "permission" {
+			d.phase(run, "permission", "Mở trang cấp quyền của Kabin trong Chrome.")
+		} else {
+			d.phase(run, "connecting", "Đang chờ Chrome mở website…")
+		}
+		if err := wait(ctx, time.Second); err != nil {
+			return err
+		}
+		opened, err = call(packet{Command: "check"})
+	}
+	if err != nil {
+		return err
+	}
+	_, err = call(packet{Command: "begin"})
+	return err
+}
+
+// Publish only the command name and outcome. Page text, form values and
+// screenshots stay out of the conversation's tool log.
+func (d *Desktop) browserTool(ctx context.Context, runID, kind string, call func() (packet, error)) (packet, error) {
+	id := rand.Text()
+	record := func(event, status string) {
+		data, _ := json.Marshal(map[string]string{
+			"sessionUpdate": event, "toolCallId": id, "kind": "browser." + kind, "status": status,
+		})
+		// Progress reporting is best effort and must never retry a browser action.
+		_, _ = d.db.AppendAuditEvent(ctx, store.AuditEvent{
+			RunID: runID, AgentID: "browser", Kind: "acp_update", PayloadJSON: string(data),
+		})
+	}
+	record("tool_call", "in_progress")
+	result, err := call()
+	status := "completed"
+	if err != nil || (result.Status != "" && result.Status != "ready") || (kind == "screenshot" && result.Image == "") {
+		status = "failed"
+	}
+	record("tool_call_update", status)
+	return result, err
+}
+
 func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest, origin *url.URL, agent string, command drivers.AgentCommand) (string, error) {
 	peer, err := d.waitForChrome(ctx)
 	if err != nil {
@@ -463,7 +536,15 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 	}
 	request := func(command packet) (packet, error) {
 		command.TaskID = run.state.ID
-		return peer.call(ctx, command)
+		call := func() (packet, error) { return peer.call(ctx, command) }
+		switch command.Command {
+		case "observe", "navigate":
+			return d.browserTool(ctx, run.state.RunID, command.Command, call)
+		case "apply":
+			return d.browserTool(ctx, run.state.RunID, command.Action.Kind, call)
+		default:
+			return call()
+		}
 	}
 	if task.TabID == nil {
 		winproc.AllowChromeForeground(peer.browserPID)
@@ -477,25 +558,29 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		_, _ = peer.call(cleanup, packet{Command: "cleanup", TaskID: run.state.ID})
+		if peer != nil {
+			_, _ = peer.call(cleanup, packet{Command: "cleanup", TaskID: run.state.ID})
+		}
 	}()
-	opened, err := request(packet{Command: "open", URL: task.URL, TabID: task.TabID})
-	for err == nil && opened.Status != "ready" {
-		if opened.Status == "permission" {
-			d.phase(run, "permission", "Mở trang cấp quyền của Kabin trong Chrome.")
-		} else {
-			d.phase(run, "connecting", "Đang chờ Chrome mở website…")
-		}
-		if err := wait(ctx, time.Second); err != nil {
-			return "", err
-		}
-		opened, err = request(packet{Command: "check"})
-	}
-	if err != nil {
+	if err := d.openTaskTab(ctx, run, peer, task.URL, task.TabID); err != nil {
 		return "", err
 	}
-	if _, err := request(packet{Command: "begin"}); err != nil {
-		return "", err
+	lastURL := task.URL
+	reconnects := 0
+	reconnectChrome := func() error {
+		if reconnects >= 2 {
+			return errBridgeDisconnected
+		}
+		reconnects++
+		d.phase(run, "connecting", "Chrome đã đóng hoặc mất kết nối. Đang mở lại trình duyệt…")
+		d.invalidatePeer(peer)
+		nextPeer, err := d.waitForChrome(ctx)
+		if err != nil {
+			return err
+		}
+		peer = nextPeer
+		winproc.AllowChromeForeground(peer.browserPID)
+		return d.openTaskTab(ctx, run, peer, lastURL, nil)
 	}
 	d.phase(run, "working", "Đang khởi chạy agent…")
 	plannerCtx, stopPlanner := context.WithCancel(ctx)
@@ -513,10 +598,25 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 				Effort: task.DefaultACP.Effort,
 			})
 		}
-		images := client.PromptOptions().Images && (task.DownloadImage || task.GenerateImage)
-		allowedOrigins := map[string]bool{origin.Scheme + "://" + origin.Host: true}
+		images := client.PromptOptions().Images
+		allowedOrigins := map[string]bool{originString(origin): true}
+		for _, dest := range task.PromptDestinations {
+			if dest != "" {
+				allowedOrigins[strings.ToLower(dest)] = true
+			}
+		}
 		feedback := ""
-		imageSubmitted := false
+		var history []string
+		appendHistory := func(entry string) {
+			if entry == "" {
+				return
+			}
+			history = append(history, entry)
+			if len(history) > 6 {
+				history = history[len(history)-6:]
+			}
+		}
+		submittedOrigins := make(map[string]bool)
 		missingImage := false
 		var sessionDownloads []string
 		if existing, err := d.db.ListConversationDownloads(ctx, run.state.ConversationID); err == nil {
@@ -530,34 +630,71 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 		availableUploads = append(availableUploads, extractPromptFilePaths(task.Prompt)...)
 		lastActionSig := ""
 		repeatCount := 0
-		for range maxSteps {
+		for step := 1; step <= maxSteps; step++ {
 			d.phase(run, "working", "Đang đọc trang và chọn bước tiếp theo…")
 			observed, err := request(packet{Command: "observe", CaptureImage: images})
+			if errors.Is(err, errBridgeDisconnected) {
+				if recErr := reconnectChrome(); recErr != nil {
+					return recErr
+				}
+				observed, err = request(packet{Command: "observe", CaptureImage: images})
+			}
 			if err != nil {
 				return err
 			}
+			reconnects = 0
+			if observed.URL != "" {
+				lastURL = observed.URL
+			}
+			currentOrigin := origin
+			if parsedObs, parseErr := url.Parse(observed.URL); parseErr == nil && parsedObs.Hostname() != "" {
+				currentOrigin = parsedObs
+			}
+			currentOriginKey := originString(currentOrigin)
 			observation := requestFromPage(task.Prompt, observed, feedback)
 			observation.Image = observed.Image
-			observation.CollectImage, observation.ImageSubmitted = task.DownloadImage, imageSubmitted
+			observation.History = history
+			observation.Step, observation.MaxSteps = step, maxSteps
+			observation.CurrentOrigin = currentOriginKey
+			observation.AllowedOrigins = originKeys(allowedOrigins)
+			observation.CollectImage = task.DownloadImage
+			observation.ImageSubmitted = submittedOrigins[currentOriginKey]
 			observation.AvailableDownloads = availableUploads
-			stepCtx, cancelStep := context.WithTimeout(plannerCtx, 45*time.Second)
+			stepCtx, cancelStep := context.WithTimeout(plannerCtx, 60*time.Second)
 			choice, err := planner.choose(stepCtx, client, session, observationContent(observation, images))
 			cancelStep()
 			if err != nil {
 				if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-					return errors.New("Agent phản hồi quá lâu ở bước này (quá 45 giây). Thử lại hoặc chọn model nhanh hơn.")
+					return errors.New("Agent phản hồi quá lâu ở bước này (quá 60 giây). Thử lại hoặc chọn model nhanh hơn.")
 				}
 				return err
 			}
+			recoveryHint := ""
+			setFeedback := func(msg string) {
+				if recoveryHint == "" {
+					feedback = msg
+					return
+				}
+				if msg == "" {
+					feedback = recoveryHint
+					return
+				}
+				feedback = msg + " " + recoveryHint
+			}
 			if choice.Kind != "wait" && choice.Kind != "done" && choice.Kind != "ask_user" {
-				sig := fmt.Sprintf("%s|%d|%s|%s|%s", choice.Kind, choice.Target, choice.Text, choice.URL, observed.URL)
+				sig := fmt.Sprintf("%s|%d|%s|%s|%s|%s", choice.Kind, choice.Target, choice.Key, choice.Text, choice.URL, observed.URL)
 				if sig == lastActionSig {
 					repeatCount++
 				} else {
 					lastActionSig = sig
 					repeatCount = 1
 				}
-				if repeatCount >= 3 {
+				if repeatCount == 2 {
+					recoveryHint = "Cảnh báo: thao tác này vừa lặp lại; nếu trang không đổi, hãy thử cuộn trang, chờ render, đóng popup hoặc chọn control khác."
+				} else if repeatCount == 3 {
+					feedback = "Bạn đã lặp lại cùng một thao tác 3 lần mà trang không tiến triển. Bắt buộc đổi chiến lược ở bước này (scroll, wait, back hoặc chọn target khác) hoặc trả ask_user nếu bị chặn."
+					continue
+				} else if repeatCount >= 4 {
 					answer = "Agent đang lặp lại cùng một thao tác trên trang này. Bạn vui lòng kiểm tra hoặc hướng dẫn bước tiếp theo."
 					return nil
 				}
@@ -569,7 +706,7 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 						return errors.New("Kabin chưa tải được ảnh đã yêu cầu. Kiểm tra ảnh trên tab Chrome.")
 					}
 					missingImage = true
-					feedback = "Chưa có ảnh được nhập vào Chat. Tìm nút tải ảnh gốc hoặc trả ask_user nếu bạn bị chặn."
+					setFeedback("Chưa có ảnh được nhập vào Chat. Tìm nút tải ảnh gốc hoặc trả ask_user nếu bạn bị chặn.")
 					continue
 				}
 				answer = choice.Text
@@ -579,13 +716,25 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 				return nil
 			case "wait":
 				d.phase(run, "working", "Đang chờ website cập nhật…")
-				if _, err := request(packet{Command: "wait_visual"}); err != nil {
+				_, err := d.browserTool(ctx, run.state.RunID, "wait", func() (packet, error) {
+					result, err := request(packet{Command: "wait_visual"})
+					if err == nil {
+						err = wait(ctx, time.Duration(choice.Seconds)*time.Second)
+					}
+					return result, err
+				})
+				if err != nil {
+					if errors.Is(err, errBridgeDisconnected) {
+						if recErr := reconnectChrome(); recErr != nil {
+							return recErr
+						}
+						setFeedback("Đã mở lại Chrome ở trang gần nhất.")
+						continue
+					}
 					return err
 				}
-				if err := wait(ctx, time.Duration(choice.Seconds)*time.Second); err != nil {
-					return err
-				}
-				feedback = "Đã chờ website cập nhật."
+				setFeedback("Đã chờ website cập nhật.")
+				appendHistory(fmt.Sprintf("wait %ds", choice.Seconds))
 				continue
 			}
 			if choice.Kind == "click" {
@@ -600,11 +749,18 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 			if choice.Kind == "click" || choice.Kind == "download" || choice.Kind == "fill" || choice.Kind == "select" || choice.Kind == "upload" {
 				var err error
 				preview, err = request(packet{Command: "preview", Action: &choice})
+				if errors.Is(err, errBridgeDisconnected) {
+					if recErr := reconnectChrome(); recErr != nil {
+						return recErr
+					}
+					setFeedback("Đã mở lại Chrome ở trang gần nhất. Hãy đọc lại trang trước khi thao tác.")
+					continue
+				}
 				if err != nil {
 					return err
 				}
 				if preview.Status != "ready" {
-					feedback = preview.Message
+					setFeedback(preview.Message)
 					continue
 				}
 			}
@@ -616,31 +772,33 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 					choice.Text = canonical
 				}
 			} else {
-				decision = evaluateAction(task, origin, choice, preview, allowedOrigins)
+				decision = evaluateAction(task, currentOrigin, choice, preview, allowedOrigins)
 			}
-			if decision.tier == tier2Deny || (!decision.allowed && decision.tier != tier1Confirm) || (decision.submitImage && imageSubmitted) {
-				feedback = "Kabin đã chặn thao tác nhạy cảm hoặc ngoài phạm vi cho phép. Chọn bước khác hoặc trả ask_user."
+			if decision.tier == tier2Deny || (!decision.allowed && decision.tier != tier1Confirm) || (decision.submitImage && submittedOrigins[currentOriginKey]) {
+				setFeedback("Kabin đã chặn thao tác nhạy cảm hoặc ngoài phạm vi cho phép. Chọn bước khác hoặc trả ask_user.")
 				continue
 			}
 			if decision.tier == tier1Confirm {
-				targetLabel := preview.Label
-				if targetLabel == "" && choice.Kind == "upload" {
-					targetLabel = filepath.Base(choice.Text)
-				}
-				if targetLabel == "" {
-					targetLabel = choice.URL
-				}
-				approved, err := d.waitTier1Approval(ctx, run, choice, targetLabel, choice.URL)
-				if err != nil {
-					return err
-				}
-				if !approved {
-					feedback = "Người dùng đã từ chối thao tác này. Chọn bước khác hoặc trả ask_user."
-					continue
+				if !task.AutoApprove {
+					targetLabel := preview.Label
+					if targetLabel == "" && choice.Kind == "upload" {
+						targetLabel = filepath.Base(choice.Text)
+					}
+					if targetLabel == "" {
+						targetLabel = choice.URL
+					}
+					approved, err := d.waitTier1Approval(ctx, run, choice, targetLabel, choice.URL)
+					if err != nil {
+						return err
+					}
+					if !approved {
+						setFeedback("Người dùng đã từ chối thao tác này. Chọn bước khác hoặc trả ask_user.")
+						continue
+					}
 				}
 				if choice.Kind == "navigate" {
 					if parsed, err := url.Parse(choice.URL); err == nil && parsed.Host != "" {
-						allowedOrigins[parsed.Scheme+"://"+parsed.Host] = true
+						allowedOrigins[originString(parsed)] = true
 					}
 				}
 			}
@@ -649,37 +807,49 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 				d.phase(run, "working", "Đang chờ Chrome tải ảnh…")
 			}
 			outcome, err := request(packet{Command: "apply", Action: &choice, AllowedOrigins: originKeys(allowedOrigins)})
+			if errors.Is(err, errBridgeDisconnected) {
+				if recErr := reconnectChrome(); recErr != nil {
+					return recErr
+				}
+				setFeedback("Đã mở lại Chrome ở trang gần nhất. Hãy kiểm tra lại trạng thái trang.")
+				continue
+			}
 			if err != nil {
 				return err
 			}
+			if choice.Kind == "navigate" && choice.URL != "" {
+				lastURL = choice.URL
+			}
+			appendHistory(fmt.Sprintf("%s target=%d %s", choice.Kind, choice.Target, preview.Label))
 			if choice.Kind == "screenshot" && outcome.Image != "" {
 				if err := saveCapturedScreenshot(ctx, d.db, run.state.RunID, outcome.URL, outcome.Image); err != nil {
-					feedback = "Chưa lưu được ảnh chụp màn hình: " + err.Error()
+					setFeedback("Chưa lưu được ảnh chụp màn hình: " + err.Error())
 					continue
 				}
 			}
-			if submitsImage && outcome.Status == "ready" {
-				imageSubmitted = true
+			if submitsImage && outcome.Status == "ready" && currentOriginKey != "" {
+				submittedOrigins[currentOriginKey] = true
 			}
 			if outcome.Download != nil {
 				file, err := readDownloadedImage(*outcome.Download)
 				if err != nil {
 					return err
 				}
-				if err := d.db.ImportBrowserImage(ctx, run.state.RunID, run.state.ID, outcome.Download.DownloadID, origin.Host, task.Prompt, agent, file); err != nil {
+				if err := d.db.ImportBrowserImage(ctx, run.state.RunID, run.state.ID, outcome.Download.DownloadID, currentOrigin.Host, task.Prompt, agent, file); err != nil {
 					return errors.New("Kabin chưa lưu được ảnh vào Chat. File đã nằm trong Downloads của Chrome.")
 				}
 				if p := filepath.Clean(strings.TrimSpace(outcome.Download.Path)); p != "" && p != "." {
 					sessionDownloads = append(sessionDownloads, p)
 					availableUploads = append(availableUploads, p)
 				}
-				feedback = fmt.Sprintf("Đã tải và lưu %s (%s). Nếu còn bước tiếp theo (ví dụ mở trang khác hoặc upload file này), hãy tiếp tục; nếu đã hoàn thành toàn bộ yêu cầu, trả về done.", file.Name, outcome.Download.Path)
+				setFeedback(fmt.Sprintf("Đã tải và lưu %s (%s). Nếu còn bước tiếp theo (ví dụ mở trang khác hoặc upload file này), hãy tiếp tục; nếu đã hoàn thành toàn bộ yêu cầu, trả về done.", file.Name, outcome.Download.Path))
 				continue
 			}
 			if outcome.Status == "download_unverified" {
-				return errors.New(outcome.Message)
+				setFeedback(outcome.Message)
+				continue
 			}
-			feedback = outcome.Message
+			setFeedback(outcome.Message)
 		}
 		return errors.New("Đã hết số bước cho lượt này. Kiểm tra trang trước khi chạy tiếp.")
 	}, "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY")

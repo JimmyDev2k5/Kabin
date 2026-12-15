@@ -16,6 +16,8 @@ Respect tool and permission outcomes. If a tool fails or permission is denied, e
 
 const windowsInstructions = `This workspace runs on Windows. If a shell is needed, use native PowerShell commands and Windows paths. Do not assume Bash or WSL is available.`
 
+const progressInstructions = `For multi-step tool work, give a short public update in the user's language before each major group of calls. Describe the action or a verified milestone in one line. Skip routine narration and private reasoning. After the last call, give a self-contained answer to the request. For simple questions answer directly.`
+
 const clarificationInstructions = `When the user's goal or a consequential choice is materially unclear and you cannot resolve it from the available context, ask one focused question before making changes. If there is a safe, useful default, proceed and state the assumption when relevant. For a clarification question, end the turn with only this fenced JSON block. Write the question and two to four distinct options in the user's language. Use short option labels and optional descriptions. Kabin already provides a way to enter a custom answer.
 ` + store.ClarificationFence + `
 {"question":"What outcome should I prioritize?","options":[{"label":"First option","description":"Optional explanation"},{"label":"Second option"}]}

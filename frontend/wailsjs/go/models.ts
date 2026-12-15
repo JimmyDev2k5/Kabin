@@ -601,6 +601,7 @@ export namespace store {
 	}
 	export class ChatTool {
 	    id: string;
+	    note?: string;
 	    title?: string;
 	    kind?: string;
 	    status: string;
@@ -613,6 +614,7 @@ export namespace store {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
+	        this.note = source["note"];
 	        this.title = source["title"];
 	        this.kind = source["kind"];
 	        this.status = source["status"];
@@ -946,6 +948,33 @@ export namespace store {
 	        this.repoDir = source["repoDir"];
 	        this.pinned = source["pinned"];
 	        this.lastOpenedAt = source["lastOpenedAt"];
+	    }
+	}
+
+}
+
+export namespace stt {
+	
+	export class Config {
+	    wsUrl: string;
+	    token: string;
+	    model: string;
+	    device?: string;
+	    ready: boolean;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Config(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.wsUrl = source["wsUrl"];
+	        this.token = source["token"];
+	        this.model = source["model"];
+	        this.device = source["device"];
+	        this.ready = source["ready"];
+	        this.error = source["error"];
 	    }
 	}
 

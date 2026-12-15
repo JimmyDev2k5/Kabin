@@ -4,7 +4,7 @@
 Zustand state store managing Kabin's active workspace tab, sidebar/drawer visibility, projects, conversations, prompt composer configuration, live run telemetry, streaming agent deltas, CLI discovery status, and pending permission requests.
 
 ## Interface
-- `[useKabinStore.ts:ActiveTab]` — Union type of workspace tabs (`'chat' | 'office3d' | 'pipeline' | 'audit' | 'preview' | 'agents'`).
+- `[useKabinStore.ts:ActiveTab]` — Union type of workspace tabs (`'chat' | 'office3d' | 'agents'`).
 - `[useKabinStore.ts:maxFanOutAgents]` — Constant (`4`) capping the number of agents selectable in `'fanout'` mode.
 - `[useKabinStore.ts:AgentScan]` — Union type (`'scanning' | 'done' | 'error'`) for CLI discovery state.
 - `[useKabinStore.ts:composerAgentIssue]` — Pure validation helper returning an issue key (`'historicalConversation'`, `'scanningAgents'`, `'scanFailed'`, `'savedAgentInvalid'`, `'chooseAgent'`, `'noReadyAgents'`, `'selectedAgentUnavailable'`) or `null` when composer agent selection is ready.

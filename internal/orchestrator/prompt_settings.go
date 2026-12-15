@@ -40,7 +40,7 @@ func (c *Coordinator) withTemporaryACPSession(ctx context.Context, cliID string,
 
 type PromptAttachment = store.AttachmentPreview
 
-const maxAttachmentBytes = 1 << 20
+const maxAttachmentBytes = 10 << 20
 
 var errUnsupportedImage = errors.New("agent does not accept image attachments")
 var errPromptConfig = errors.New("agent could not apply model or effort")
@@ -60,7 +60,7 @@ func attachmentContent(files []PromptAttachment) ([]acp.ContentBlock, []string, 
 		padding := len(file.Data) - len(strings.TrimRight(file.Data, "="))
 		remaining -= len(file.Text) + max(0, base64.StdEncoding.DecodedLen(len(file.Data))-padding)
 		if remaining < 0 {
-			return nil, nil, fmt.Errorf("attachments exceed 1 MiB in total")
+			return nil, nil, fmt.Errorf("attachments exceed 10 MiB in total")
 		}
 		names = append(names, name)
 		if file.Data != "" {

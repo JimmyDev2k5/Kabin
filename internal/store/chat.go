@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 )
@@ -25,6 +26,7 @@ type ChatReply struct {
 
 type ChatTool struct {
 	ID     string `json:"id"`
+	Note   string `json:"note,omitempty"`
 	Title  string `json:"title,omitempty"`
 	Kind   string `json:"kind,omitempty"`
 	Status string `json:"status"`
@@ -205,12 +207,20 @@ func (s *SQLiteStore) ChatHistory(ctx context.Context, id string, before int64, 
 			}
 			index, found := toolIndex[event.ToolID]
 			if !found {
-				if len(reply.Tools) >= 48 {
+				// A browser run can perform a read and an action on each of 50 steps.
+				if len(reply.Tools) >= 128 {
 					continue
 				}
 				index = len(reply.Tools)
 				toolIndex[event.ToolID] = index
-				reply.Tools = append(reply.Tools, ChatTool{ID: event.ToolID, Status: "pending"})
+				// Only public agent messages preceding a new call are progress notes.
+				// Keep the final message separate, even when an old tool updates late.
+				tool := ChatTool{ID: event.ToolID, Status: "pending"}
+				if event.Type == "tool_call" && text.Len() > 0 {
+					tool.Note = strings.TrimSpace(RedactSecrets(text.String()))
+					text.Reset()
+				}
+				reply.Tools = append(reply.Tools, tool)
 			}
 			tool := &reply.Tools[index]
 			if event.Title != "" {
@@ -414,4 +424,17 @@ func (s *SQLiteStore) ClearAllChats(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return paths, tx.Commit()
+}
+
+func (s *SQLiteStore) RenameConversation(ctx context.Context, convID, title string) error {
+	trimmed := strings.TrimSpace(title)
+	if convID == "" || trimmed == "" {
+		return errors.New("conversation title cannot be empty")
+	}
+	if len([]rune(trimmed)) > 200 {
+		trimmed = string([]rune(trimmed)[:200])
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?`,
+		trimmed, time.Now().UnixMilli(), convID)
+	return err
 }

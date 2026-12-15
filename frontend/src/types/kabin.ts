@@ -7,7 +7,7 @@ export type AgentStatus =
   | 'Error';
 
 export type PermissionDecision = 'AllowOnce' | 'AllowSession' | 'Deny';
-export type CapabilityPreset = 'ask_all' | 'worktree_edits';
+export type CapabilityPreset = 'ask_all' | 'worktree_edits' | 'full_access';
 export type ConversationMode = 'single' | 'fanout';
 export type AvailabilityStatus =
   | 'Ready'
@@ -159,7 +159,7 @@ export interface ChatReply {
   errorReason?: string;
   lastMessageId?: number;
   thought?: boolean;
-  tools?: { id: string; title?: string; kind?: string; status: string; reason?: string }[];
+  tools?: { id: string; note?: string; title?: string; kind?: string; status: string; reason?: string }[];
   plan?: { text: string; status: string }[];
   clarification?: ClarificationQuestion;
   files?: GeneratedFileCard[];
@@ -254,4 +254,13 @@ export interface BrowserTask {
   confirmAction?: string;
   confirmTarget?: string;
   confirmUrl?: string;
+}
+
+export interface STTConfig {
+  wsUrl: string;
+  token: string;
+  model: string;
+  device?: string;
+  ready: boolean;
+  error?: string;
 }

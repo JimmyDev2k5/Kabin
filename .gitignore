@@ -27,3 +27,7 @@ yarn-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Speech-to-Text Python environment
+Kabin-Speech-To-Text/.venv/
+Kabin-Speech-To-Text/**/__pycache__/

@@ -16,29 +16,35 @@ var (
 	webDomain     = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|org|net|edu|gov|io|ai|app|dev|vn)\b(?:/[^\s<>"']*)?`)
 	browserVerb   = regexp.MustCompile(`\b(mo|vao|truy cap|doc|xem|tim|tra cuu|tom tat|kiem tra|nhap|dien|bam|tai|open|go to|visit|read|view|search|summarize|check|fill|click|download)\b`)
 	geminiMention = regexp.MustCompile(`\bgemini\b`)
-	openWebsite   = regexp.MustCompile(`\b(?:mo|vao|truy cap|doc|xem|open|go to|visit) (?:(?:giup|minh|toi|cho|trang|website) )*(youtube|facebook|chatgpt|claude|github|gmail|google|notion|figma|discord|reddit)\b`)
-	openAnyApp    = regexp.MustCompile(`^(?:(?:hay|vui long|please) )?(?:mo|vao|truy cap|open|go to|visit)\b`)
-	nonWebTarget  = regexp.MustCompile(`\b(?:file|tep|thu muc|folder|directory|terminal|settings|cai dat|readme|package\.json|go\.mod)\b|\.(?:go|ts|tsx|js|jsx|py|md|json|yaml|yml|toml|sql|css|html)\b`)
-	searchWebsite = regexp.MustCompile(`\b(?:tim|tra cuu|search|find)\b.{0,250}\b(?:tren|tai|on|in) (youtube|facebook|chatgpt|claude|github|gmail|google|notion|figma|discord|reddit)\b`)
-	knownSites    = map[string]string{
-		"youtube":  "https://www.youtube.com/",
-		"facebook": "https://www.facebook.com/",
-		"chatgpt":  "https://chatgpt.com/",
-		"claude":   "https://claude.ai/",
-		"github":   "https://github.com/",
-		"gmail":    "https://mail.google.com/",
-		"google":   "https://www.google.com/",
-		"notion":   "https://www.notion.so/",
-		"figma":    "https://www.figma.com/",
-		"discord":  "https://discord.com/app",
-		"reddit":   "https://www.reddit.com/",
+	openWebsite        = regexp.MustCompile(`\b(?:mo|vao|truy cap|doc|xem|open|go to|visit) (?:(?:giup|minh|toi|cho|trang|website) )*(youtube|facebook|chatgpt|claude|github|gmail|gemini|google flow|google|notion|figma|discord|reddit|flow)\b`)
+	openAnyApp         = regexp.MustCompile(`^(?:(?:hay|vui long|please) )?(?:mo|vao|truy cap|open|go to|visit)\b`)
+	nonWebTarget       = regexp.MustCompile(`\b(?:file|tep|thu muc|folder|directory|terminal|settings|cai dat|readme|package\.json|go\.mod)\b|\.(?:go|ts|tsx|js|jsx|py|md|json|yaml|yml|toml|sql|css|html)\b`)
+	searchWebsite      = regexp.MustCompile(`\b(?:tim|tra cuu|search|find)\b.{0,250}\b(?:tren|tai|on|in) (youtube|facebook|chatgpt|claude|github|gmail|gemini|google flow|google|notion|figma|discord|reddit|flow)\b`)
+	knownSites         = map[string]string{
+		"youtube":     "https://www.youtube.com/",
+		"facebook":    "https://www.facebook.com/",
+		"chatgpt":     "https://chatgpt.com/",
+		"claude":      "https://claude.ai/",
+		"github":      "https://github.com/",
+		"gmail":       "https://mail.google.com/",
+		"gemini":      geminiURL,
+		"google":      "https://www.google.com/",
+		"google flow": "https://flow.google.com/",
+		"flow":        "https://flow.google.com/",
+		"notion":      "https://www.notion.so/",
+		"figma":       "https://www.figma.com/",
+		"discord":     "https://discord.com/app",
+		"reddit":      "https://www.reddit.com/",
 	}
-	navigateOnly  = regexp.MustCompile(`^(?:(?:hay|vui long|please) )?(?:mo|vao|truy cap|open|go to|visit) (?:(?:giup|minh|toi|cho|trang|website) )*[^ ]+(?: (?:cho (?:toi|minh)|giup (?:toi|minh)|bang (?:chrome|trinh duyet)(?: cua (?:toi|minh))?|in (?:google )?chrome|cung (?:duoc|dc)))*[.!?]*$`)
-	imageRequest  = regexp.MustCompile(`\b(tao|ve|generate|create|draw) (?:(?:giup|minh|toi|cho|mot|1|buc|tam|vai|an|a|one|me|new|original) ){0,7}(?:anh|hinh(?: anh)?|image|picture|illustration)\b`)
+	navigateOnly       = regexp.MustCompile(`^(?:(?:hay|vui long|please) )?(?:mo|vao|truy cap|open|go to|visit) (?:(?:giup|minh|toi|cho|trang|website) )*[^ ]+(?: (?:cho (?:toi|minh)|giup (?:toi|minh)|bang (?:chrome|trinh duyet)(?: cua (?:toi|minh))?|in (?:google )?chrome|cung (?:duoc|dc)))*[.!?]*$`)
+	imageRequest       = regexp.MustCompile(`\b(tao|ve|generate|create|draw) (?:(?:giup|minh|toi|cho|mot|1|buc|tam|vai|an|a|one|me|new|original) ){0,7}(?:anh|hinh(?: anh)?|image|picture|illustration)\b`)
+	geminiMediaRequest = regexp.MustCompile(`\b(tao|ve|generate|create|draw)\b`)
 	producerTask  = regexp.MustCompile(`\b(viet code|viet (?:mot )?(?:doan |chuong trinh |thu vien )?ma|(?:viet|soan|goi y) (?:mot )?prompt|lap trinh|trien khai|tich hop|xay dung|sua (?:bug|loi|code)|(?:bo sung|them) (?:tinh nang|chuc nang|nut)|huong dan|giai thich cach|cach (?:dung|su dung|mo|tao)|prompt de|implement|write (?:some |a )?(?:code|script|test|prompt)|debug|tutorial|how (?:to|do i)|prompt for)\b`)
 	noBrowser     = regexp.MustCompile(`\b((?:khong|dung) (?:can |tu )?(?:dung|su dung|mo|vao) (?:chrome|trinh duyet|gemini|youtube|facebook)|without (?:using |opening )?(?:chrome|a browser|gemini|youtube|facebook)|(?:do not|don't) (?:use|open) (?:chrome|a browser|gemini|youtube|facebook))\b`)
-	downloading   = regexp.MustCompile(`\b(tai (?:xuong|ve|anh|hinh|file|tep|ban goc)|download|luu anh|save (?:the )?(?:image|original))\b`)
-	noDownload    = regexp.MustCompile(`\b((?:khong|dung) (?:can |tu )?(?:tai|luu)|without (?:downloading|saving)|(?:do not|don't) (?:download|save))\b`)
+	downloading        = regexp.MustCompile(`\b(tai (?:xuong|ve|anh|hinh|file|tep|ban goc)|download|luu anh|save (?:the )?(?:image|original))\b`)
+	noDownload         = regexp.MustCompile(`\b((?:khong|dung) (?:can |tu )?(?:tai|luu)|without (?:downloading|saving)|(?:do not|don't) (?:download|save))\b`)
+	promptSubmitGoal   = regexp.MustCompile(`\b(tao|ve|viet|hoi|chat|nhap|gui|tra loi|tom tat|phan tich|dich|chuyen|create|generate|draw|write|ask|chat|submit|send|summarize|analyze|translate|convert|make)\b`)
+	siteMentionPrefix  = regexp.MustCompile(`\b(?:mo|vao|truy cap|sang|qua|den|open|go to|visit|on|in|tren|tai)\s+(?:trang\s+)?(youtube|facebook|chatgpt|claude|github|gmail|gemini|google flow|google|notion|figma|discord|reddit|flow)\b`)
 )
 
 // RoutePrompt selects a destination using the user's chat message alone.
@@ -100,9 +106,61 @@ func RoutePromptWithOptions(prompt string, forceBrowser bool) (DesktopRequest, b
 func requestForTab(prompt, address string, tabID *int) DesktopRequest {
 	u, err := url.Parse(address)
 	goal := foldPrompt(prompt)
-	generate := err == nil && isGemini(u) && imageRequest.MatchString(goal)
-	return DesktopRequest{URL: address, Prompt: prompt, TabID: tabID, GenerateImage: generate,
-		DownloadImage: !noDownload.MatchString(goal) && (generate || downloading.MatchString(goal))}
+	generate := imageRequest.MatchString(goal) || (err == nil && isGemini(u) && geminiMediaRequest.MatchString(goal))
+	submit := generate || promptSubmitGoal.MatchString(goal)
+	search := searchGoal.MatchString(goal) && !noSearchSubmit.MatchString(goal)
+	destinations := extractPromptDestinations(prompt, goal, address)
+	return DesktopRequest{
+		URL:                address,
+		Prompt:             prompt,
+		TabID:              tabID,
+		GenerateImage:      generate,
+		DownloadImage:      !noDownload.MatchString(goal) && (generate || downloading.MatchString(goal)),
+		SubmitPrompt:       submit,
+		SearchGoal:         search,
+		PromptDestinations: destinations,
+	}
+}
+
+func extractPromptDestinations(prompt, goal, primary string) []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(raw string) {
+		raw = strings.TrimRight(strings.TrimSpace(raw), ".,;:!?)]}”")
+		if raw == "" {
+			return
+		}
+		if !strings.Contains(raw, "://") {
+			raw = "https://" + raw
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return
+		}
+		origin := strings.ToLower(u.Scheme + "://" + u.Host)
+		if !seen[origin] {
+			seen[origin] = true
+			out = append(out, origin)
+		}
+	}
+	add(primary)
+	for _, m := range webAddress.FindAllString(prompt, -1) {
+		add(m)
+	}
+	for _, m := range webDomain.FindAllString(prompt, -1) {
+		add(m)
+	}
+	for _, m := range siteMentionPrefix.FindAllStringSubmatch(goal, -1) {
+		if len(m) > 1 {
+			if site, ok := knownSites[m[1]]; ok {
+				add(site)
+			}
+		}
+	}
+	if strings.Contains(goal, "google flow") || strings.Contains(goal, "gg flow") {
+		add(knownSites["google flow"])
+	}
+	return out
 }
 
 func isGemini(u *url.URL) bool {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"kabin/internal/drivers"
 	"kabin/internal/orchestrator"
 	"kabin/internal/store"
+	"kabin/internal/stt"
 	"kabin/internal/winproc"
 	"kabin/internal/worktree"
 )
@@ -37,6 +39,7 @@ type App struct {
 	coord   *orchestrator.Coordinator
 	content *contentdemo.Service
 	browser *browseruse.Desktop
+	stt     *stt.Service
 	emitter *wailsEmitter
 }
 
@@ -75,9 +78,29 @@ func (a *App) startup(ctx context.Context) {
 	if a.store != nil && a.drivers != nil {
 		a.browser, _ = browseruse.NewDesktop(a.store, a.drivers)
 	}
+	a.stt = stt.NewService(resolveSTTDir())
+}
+
+func resolveSTTDir() string {
+	if cwd, err := os.Getwd(); err == nil {
+		candidate := filepath.Join(cwd, "Kabin-Speech-To-Text")
+		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+			return candidate
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		candidate := filepath.Join(filepath.Dir(exe), "Kabin-Speech-To-Text")
+		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
 }
 
 func (a *App) shutdown(_ context.Context) {
+	if a.stt != nil {
+		a.stt.Close()
+	}
 	if a.browser != nil {
 		a.browser.Close()
 	}
@@ -90,6 +113,14 @@ func (a *App) shutdown(_ context.Context) {
 	if a.store != nil {
 		_ = a.store.Close()
 	}
+}
+
+// GetSTTConfig lazily starts Kabin-Speech-To-Text and returns WebSocket connection info.
+func (a *App) GetSTTConfig() stt.Config {
+	if a.stt == nil {
+		return stt.Config{Ready: false, Error: "Dịch vụ Speech-to-Text chưa được khởi tạo."}
+	}
+	return a.stt.EnsureRunning(a.ctx)
 }
 
 func (a *App) GetContentDemo() (*contentdemo.Run, error) {
@@ -315,7 +346,7 @@ func (a *App) GetChatHistory(conversationID string, before int64) (store.ChatPag
 }
 
 // DispatchBrowserPrompt handles browser goals in the active conversation or a new General Chat.
-func (a *App) DispatchBrowserPrompt(prompt string, preferredAgents []string, forceBrowser bool, conversationID string) (*browseruse.DesktopState, error) {
+func (a *App) DispatchBrowserPrompt(prompt string, preferredAgents []string, forceBrowser bool, conversationID string, autoApprove bool) (*browseruse.DesktopState, error) {
 	request, routed := browseruse.RoutePromptWithOptions(prompt, forceBrowser)
 	if !routed {
 		return nil, nil
@@ -324,6 +355,7 @@ func (a *App) DispatchBrowserPrompt(prompt string, preferredAgents []string, for
 		return nil, fmt.Errorf("Kabin chưa khởi tạo được kết nối Chrome")
 	}
 	request.ConversationID = conversationID
+	request.AutoApprove = autoApprove
 	if a.store != nil {
 		if cfg, err := a.store.GetDefaultACP(a.ctx); err == nil && cfg != nil {
 			request.DefaultACP = cfg
@@ -426,6 +458,14 @@ func (a *App) SetDefaultACP(cfg store.DefaultACPConfig) error {
 		return fmt.Errorf("store not initialized")
 	}
 	return a.store.SetDefaultACP(a.ctx, cfg)
+}
+
+// RenameConversation updates the title of convID without altering its messages or context.
+func (a *App) RenameConversation(convID, title string) error {
+	if a.store == nil {
+		return fmt.Errorf("store not initialized")
+	}
+	return a.store.RenameConversation(a.ctx, convID, title)
 }
 
 // DeleteConversation stops active turns/browser runs and deletes convID from history.

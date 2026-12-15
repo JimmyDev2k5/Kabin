@@ -28,12 +28,16 @@ func TestChatHistoryProjectsPublicActivityAndMessageCursor(t *testing.T) {
 	var id int64
 	for _, update := range []string{
 		`{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"sealed thinking"}}`,
+		`{"sessionUpdate":"agent_message_chunk","content":{"text":"Checking "}}`,
+		`{"sessionUpdate":"agent_message_chunk","content":{"text":"the entry point."}}`,
 		`{"sessionUpdate":"plan","entries":[{"content":"Read the entry point","status":"in_progress"}]}`,
 		`{"sessionUpdate":"tool_call","toolCallId":"a","title":"Read app.go","status":"pending","kind":"read","rawOutput":{"text":"sealed tool output"}}`,
 		`{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed","content":[{"type":"content","content":{"type":"text","text":"sealed tool output"}}]}`,
 		`{"sessionUpdate":"tool_call","toolCallId":"b","title":"List files","kind":"execute","status":"in_progress"}`,
 		`{"sessionUpdate":"tool_call_update","toolCallId":"b","status":"failed","content":[{"type":"content","content":{"type":"text","text":"user denied permission: sealed tool output"}}]}`,
 		`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Public answer"}}`,
+		`{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}`,
+		`{"sessionUpdate":"agent_message_chunk","content":{"text":"."}}`,
 	} {
 		id, err = db.AppendAuditEvent(ctx, AuditEvent{RunID: run.ID, AgentID: "agy-1", Kind: "acp_update", PayloadJSON: update})
 		if err != nil {
@@ -55,10 +59,11 @@ func TestChatHistoryProjectsPublicActivityAndMessageCursor(t *testing.T) {
 	if err != nil || saved.CapabilityPreset != "worktree_edits" {
 		t.Fatalf("permission preset was not saved: %+v %v", saved, err)
 	}
-	if !r.Thought || r.Text != "Public answer" || r.LastMessageID != id || page.Turns[0].StartedAt == 0 {
+	if !r.Thought || r.Text != "Public answer." || r.LastMessageID != id || page.Turns[0].StartedAt == 0 {
 		t.Fatalf("unexpected reply projection: %+v", r)
 	}
 	if len(r.Tools) != 2 || r.Tools[0].Status != "completed" || r.Tools[0].Title != "Read app.go" ||
+		r.Tools[0].Note != "Checking the entry point." || r.Tools[1].Note != "" ||
 		r.Tools[1].Status != "failed" || r.Tools[1].Reason != "permission_denied" ||
 		len(r.Plan) != 1 || r.Plan[0].Text != "Read the entry point" {
 		t.Fatalf("unexpected activity: %+v", r)

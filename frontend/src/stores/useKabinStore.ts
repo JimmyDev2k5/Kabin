@@ -14,7 +14,7 @@ import type {
   TelemetrySnapshot,
 } from '../types/kabin';
 
-export type ActiveTab = 'chat' | 'office3d' | 'pipeline' | 'audit' | 'preview' | 'agents';
+export type ActiveTab = 'chat' | 'office3d' | 'agents';
 export const maxFanOutAgents = 4;
 export type AgentScan = 'scanning' | 'done' | 'error';
 
@@ -103,7 +103,7 @@ export function composerAgentIssue(state: KabinState, retryCLIs?: string[]) {
 }
 
 export const useKabinStore = create<KabinState>((set) => ({
-  activeTab: 'office3d',
+  activeTab: 'chat',
   sidebarOpen: typeof window === 'undefined' || !window.matchMedia('(max-width: 580px)').matches,
   chatDrawerOpen: false,
 

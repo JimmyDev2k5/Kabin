@@ -87,9 +87,36 @@ async function popupTab(id, url) {
 }
 
 async function tabFor(task) {
-  const tab = await chrome.tabs.get(task.tabId);
   if (active !== task) throw new Error('Lượt Chrome đã dừng.');
-  if (!task.verify && !tab.active) throw new Error('Đã dừng vì bạn đã chuyển sang tab khác.');
+  let tab;
+  try {
+    tab = await chrome.tabs.get(task.tabId);
+  } catch {
+    const targetUrl = task.lastUrl || task.url;
+    const created = await chrome.tabs.create({ url: targetUrl, active: !task.verify });
+    if (active !== task) {
+      void chrome.tabs.remove(created.id).catch(() => {});
+      throw new Error('Lượt Chrome đã dừng.');
+    }
+    task.tabId = created.id;
+    task.documentId = undefined;
+    task.page = undefined;
+    task.preview = undefined;
+    await ensureKabinTabGroup(created);
+    if (!task.verify) void showChrome(created).catch(() => {});
+    for (let attempt = 0; attempt < 15; attempt++) {
+      if (active !== task) throw new Error('Lượt Chrome đã dừng.');
+      const current = await chrome.tabs.get(task.tabId);
+      if (current.status !== 'loading' && current.url && current.url !== 'about:blank') return current;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    return chrome.tabs.get(task.tabId);
+  }
+  if (active !== task) throw new Error('Lượt Chrome đã dừng.');
+  if (!task.verify && !tab.active) {
+    await showChrome(tab, true);
+    return chrome.tabs.get(tab.id);
+  }
   return tab;
 }
 
@@ -223,11 +250,12 @@ async function observe(task, request) {
   const tab = await tabFor(task);
   if (tab.url !== page.url) throw new Error('Website vừa đổi trong lúc đọc. Kiểm tra tab trước khi chạy lại.');
   task.page = page;
+  task.lastUrl = page.url;
   task.preview = undefined;
   let image = '';
   if (request?.captureImage) image = await captureJPEG(tab);
   await pageCall(task, 'setStage', ['think']).catch(() => {});
-  return { status: 'ready', page: { ...page, url: url.origin + url.pathname }, controls: page.controls, image };
+  return { status: 'ready', url: page.url, page: { ...page, url: url.origin + url.pathname + url.search }, controls: page.controls, image };
 }
 
 async function operate(task, request) {
@@ -244,14 +272,18 @@ async function operate(task, request) {
   if (!previewing && kind === 'navigate') {
     const nextUrl = new URL(request.action.url);
     if (!['http:', 'https:'].includes(nextUrl.protocol)) throw new Error('Địa chỉ website không hợp lệ.');
+    await pageCall(task, 'setStage', [kind]).catch(() => {});
+    task.lastUrl = nextUrl.href;
     await chrome.tabs.update(tab.id, { url: nextUrl.href });
     return { status: 'ready', message: `Đã chuyển đến ${nextUrl.href}.` };
   }
   if (!previewing && kind === 'back') {
+    await pageCall(task, 'setStage', [kind]).catch(() => {});
     await chrome.tabs.goBack(tab.id);
     return { status: 'ready', message: 'Đã quay lại trang trước.' };
   }
   if (!previewing && kind === 'screenshot') {
+    await pageCall(task, 'setStage', [kind]).catch(() => {});
     const image = await captureJPEG(tab);
     return { status: 'ready', image, url: tab.url, message: image ? 'Đã chụp màn hình.' : 'Không chụp được ảnh màn hình.' };
   }
@@ -296,9 +328,10 @@ async function operate(task, request) {
   }
   if (request.action.kind !== 'download') return { status: 'ready', message: outcome.message };
   const currentOrigin = tab.url ? new URL(tab.url).origin : task.origin;
-  const result = await waitForDownload(currentOrigin, startedAt, () => active === task, { scopedOnly: true });
+  const result = await waitForDownload(currentOrigin, startedAt, () => active === task);
   if (active !== task) throw new Error('Lượt Chrome đã dừng.');
-  if (result.image) return { download: await verifiedDownload(result.image) };
+  const downloaded = result.image || (result.candidates?.length === 1 ? result.candidates[0] : null);
+  if (downloaded) return { download: await verifiedDownload(downloaded) };
   return { status: 'download_unverified', message: 'Kabin chưa xác định được đúng một ảnh từ tab này. Kiểm tra Downloads trong Chrome.' };
 }
 
@@ -395,8 +428,10 @@ async function dispatch(message) {
     case 'begin': {
       await bindDocument(task);
       const tab = await tabFor(task);
-      const url = new URL(tab.url);
-      if (await promptSetting(tab.id, url) === undefined) void setPagePrompt(tab, url, true).catch(() => {});
+      if (tab.url && /^https?:\/\//.test(tab.url)) {
+        const url = new URL(tab.url);
+        if (await promptSetting(tab.id, url) === undefined) void setPagePrompt(tab, url, true).catch(() => {});
+      }
       return { status: 'ready' };
     }
     case 'observe': return observe(task, message);

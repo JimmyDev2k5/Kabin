@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kabin · Xem thử con trỏ</title>
+<style>
+  body { margin: 5vh auto; padding: 0 20px; max-width: 880px; font: 15px system-ui; color: #14372e; background: #f2f6f5 }
+  main { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr)); gap:12px }
+  iframe { border:0; background:white; border-radius:18px; width:100%; height:116px; box-shadow:0 1px 4px #173b3012 }
+  button { float:right; padding:9px 15px; border-radius:20px; border:1px solid #89aba0; background:transparent; color:inherit; cursor:pointer }
+  body.dark { color:white; background:#10151c }
+  .dark iframe { background:#202933 }
+</style>
+<button type="button">Đổi nền</button>
+<button type="button" id="move" style="margin-right:8px">Thử di chuyển</button>
+<h1>Kabin · Con trỏ</h1>
+<main></main>
+<script>
+  document.querySelector('button').onclick = () => document.body.classList.toggle('dark');
+  let right = false;
+  document.querySelector('#move').onclick = () => {
+    right = !right;
+    for (const frame of document.querySelectorAll('iframe')) {
+      const api = frame.contentWindow.kabinBrowserPage;
+      if (!api) continue;
+      const input = frame.contentDocument.querySelector('input');
+      input.style.left = right ? 'calc(100% - 26px)' : '24px';
+      api.preview({ kind: 'fill', target: 1 }, api.observe().revision);
+      api.setStage(frame.title);
+    }
+  };
+  const stages = ['read', 'think', 'click', 'fill', 'keypress', 'select', 'hover', 'scroll',
+    'wait', 'wait_for_selector', 'download', 'upload', 'navigate', 'back', 'screenshot'];
+  for (const stage of stages) {
+    const frame = document.createElement('iframe');
+    frame.title = stage;
+    // Anchor the thinking cursor at the same location as the other examples.
+    frame.srcdoc = `<style>input{position:absolute;left:24px;top:35px;width:2px;height:2px;border:0;padding:0;opacity:0}</style>
+      <input tabindex="-1"><script src="../page.js"><\/script>
+      <script>kabinBrowserPage.beginRun();
+      document.querySelector('[data-kabin-glow]').style.setProperty('display','none','important');
+      kabinBrowserPage.setStage('${stage}');<\/script>`;
+    document.querySelector('main').append(frame);
+  }
+</script>
+</html>

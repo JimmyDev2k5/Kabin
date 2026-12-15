@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useKabinStore } from '../stores/useKabinStore';
-import { KabinBot } from './KabinBot';
+import kabinLogo from '../assets/kabin-liquid.png';
 import { useLanguage, useText } from '../i18n';
 import type { ConversationRecord } from '../types/kabin';
 import { ChoiceSelect } from './ChoiceSelect';
@@ -142,7 +142,7 @@ export function Sidebar({
   return (
     <aside className="sidebar" aria-label={t('workspaceSidebar')} data-collapsed={!sidebarOpen}>
       <div className="sidebar-brand">
-        <span className="brand-mark"><KabinBot /></span>
+        <img className="brand-mark" src={kabinLogo} alt="" width={39} height={39} />
         <div className="sidebar-brand-text">
           <strong className="text-accent">Kabin</strong>
         </div>

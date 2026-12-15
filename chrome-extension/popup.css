@@ -25,15 +25,15 @@ svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; s
 
 .masthead {
   display: flex; align-items: center; gap: 11px; padding: 14px 16px 13px;
-  background: #122f29; color: #f3fbef; border-bottom: 2px solid #67bc9e;
+  background: linear-gradient(110deg, #171630, #362467); color: #fff; border-bottom: 2px solid #b99aff;
 }
-.brand-image { width: 42px; height: 42px; object-fit: contain; border-radius: 12px; background: #25453c; }
+.brand-image { width: 42px; height: 42px; object-fit: contain; }
 .brand-name { flex: 1; }
 .brand-name h1 { font-size: 23px; line-height: 1.05; letter-spacing: -.045em; }
-.brand-name p { color: #b6d6c7; font-size: 12px; }
+.brand-name p { color: #ccc4f4; font-size: 12px; }
 .connection {
-  display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid #426858;
-  border-radius: 20px; color: #d7ebdf; font-size: 11px; font-weight: 600; white-space: nowrap;
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid #73669e;
+  border-radius: 20px; color: #eeeaff; font-size: 11px; font-weight: 600; white-space: nowrap;
 }
 .connection span { width: 6px; height: 6px; border-radius: 50%; background: #e4bc77; }
 .connection[data-state="ready"] span { background: #8be2b9; box-shadow: 0 0 8px #70d5b080; }

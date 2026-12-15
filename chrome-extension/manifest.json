@@ -8,6 +8,9 @@
   "permissions": ["activeTab", "scripting", "nativeMessaging", "downloads", "storage", "tabGroups", "debugger"],
   "host_permissions": ["https://*/*", "http://*/*"],
   "background": { "service_worker": "desktop-bridge.js", "type": "module" },
+  "web_accessible_resources": [
+    { "resources": ["icons/kabin-128.png"], "matches": ["https://*/*", "http://*/*"] }
+  ],
   "action": {
     "default_title": "Kabin Browser Use",
     "default_popup": "popup.html",

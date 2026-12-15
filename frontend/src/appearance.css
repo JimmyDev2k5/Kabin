@@ -365,8 +365,8 @@
   .welcome-bot::after { animation-delay: -2s; }
   .welcome-bot, .chat-reply[data-phase="active"] .chat-agent-avatar { animation: hover-bot 4.2s ease-in-out infinite; }
   .bot-eyes { transform-box: fill-box; transform-origin: center; }
-  :is(.sidebar-brand, .welcome-bot, .chat-reply[data-phase="active"]) .bot-eyes { animation: blink-bot 5.5s ease-in-out infinite; }
-  .welcome-bot:hover .kabin-bot, .sidebar-brand:hover .kabin-bot { animation: hello-bot .64s var(--ease-out); }
+  :is(.welcome-bot, .chat-reply[data-phase="active"]) .bot-eyes { animation: blink-bot 5.5s ease-in-out infinite; }
+  .welcome-bot:hover .kabin-bot, .sidebar-brand:hover .brand-mark { animation: hello-bot .64s var(--ease-out); }
   .chat-empty h2, .chat-empty p, .chat-turn:last-child, .workspace-main > .workspace-detail,
   .chat-reply, .chat-generated-files, .browser-task-status, .starters button { animation: arrive .42s var(--ease-out) backwards; }
   .starters button:nth-child(2) { animation-delay: 70ms; }

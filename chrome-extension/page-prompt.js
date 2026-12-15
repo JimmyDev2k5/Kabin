@@ -2,7 +2,7 @@
   if (globalThis.kabinPagePrompt) return;
 
   const icon = (path, size = 20) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`;
-  const promptIcon = icon('M5 11 9 15 5 19m7 0h6M14 4l1 2.5L18 8l-3 1.5L14 12l-1-2.5L10 8l3-1.5L14 4Z');
+  const promptIcon = `<img src="${chrome.runtime.getURL('icons/kabin-128.png')}" alt="" width="24" height="24">`;
   const host = document.createElement('div');
   host.dataset.kabinPrompt = '';
   host.style.cssText = 'all:initial!important;position:fixed!important;z-index:2147483645!important;right:20px!important;bottom:20px!important;';
@@ -18,11 +18,12 @@
       :focus-visible { outline: 2px solid #43876e; outline-offset: 3px; }
       #launch {
         display: grid; place-items: center; width: 49px; height: 49px; margin-left: auto;
-        border: 1px solid #8dd1b1; border-radius: 17px; background: #145241; color: #edfff4;
-        box-shadow: 0 5px 18px #102b2459; transition: background .16s, transform .16s;
+        padding: 0; border: 1px solid #d9d3ff; border-radius: 17px; background: #fff;
+        box-shadow: 0 5px 18px #31217338; transition: background .16s, transform .16s;
       }
-      #launch:hover { background: #0d3f32; transform: translateY(-2px); }
-      #launch[aria-expanded="true"] { background: #18392e; }
+      #launch img { width: 36px; height: 36px; }
+      #launch:hover { background: #f6f3ff; transform: translateY(-2px); }
+      #launch[aria-expanded="true"] { background: #ede8ff; }
       form {
         width: min(335px, calc(100vw - 40px)); margin: 0 0 10px; display: grid; gap: 10px;
         padding: 13px; background: #f9fcf5; color: #142d24; border: 1px solid #a5c7b5;

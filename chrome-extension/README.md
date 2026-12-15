@@ -28,6 +28,10 @@ Thử yêu cầu **Tìm video hướng dẫn pha cà phê trên YouTube**. Con t
 
 ## Kiểm thử trên trang mẫu
 
+Mở `chrome-extension/tests/actions.html` trong Chrome để kiểm tra trực tiếp cách Kabin nhận diện và thao tác với các phần tử. Các bài thử dùng dữ liệu cục bộ và không gọi AI. Trang `tests/cursor.html` cho phép xem từng hiệu ứng con trỏ.
+
+Sau khi cập nhật extension, bấm **Reload** cho Kabin Browser Use trong `chrome://extensions/` và tải lại tab thử nghiệm. Khi Chrome không cấp quyền chụp tab, agent vẫn nhận văn bản, tọa độ và trạng thái của các điều khiển mà Kabin đọc được trên trang.
+
 Từ `E:\Kabin`, chạy server cục bộ bằng Python 3:
 
 ```powershell

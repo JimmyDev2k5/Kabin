@@ -494,7 +494,11 @@ func (d *Desktop) openTaskTab(ctx context.Context, run *desktopRun, peer *bridge
 		} else {
 			d.phase(run, "connecting", "Đang chờ Chrome mở website…")
 		}
-		if err := wait(ctx, time.Second); err != nil {
+		delay := 120 * time.Millisecond
+		if opened.Status == "permission" {
+			delay = time.Second
+		}
+		if err := wait(ctx, delay); err != nil {
 			return err
 		}
 		opened, err = call(packet{Command: "check"})

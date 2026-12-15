@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<title>Kabin · Kiểm thử thao tác</title>
+<style>
+  body { margin: 24px; font: 15px system-ui; }
+  #fixture { padding: 8px; }
+  .cover { position: fixed; inset: 0; z-index: 99; background: #eee; }
+  #results { white-space: pre-wrap; }
+</style>
+<h1>Kabin · Kiểm thử thao tác</h1>
+<div id="fixture"></div>
+<pre id="results"></pre>
+<script src="../page.js"></script>
+<script>
+(async () => {
+  const api = kabinBrowserPage;
+  const fixture = document.querySelector('#fixture');
+  const results = document.querySelector('#results');
+  const tests = [];
+  const test = (name, fn) => tests.push({ name, fn });
+  function check(condition) {
+    if (!condition) throw new Error('Kết quả không đúng');
+  }
+  function action(kind, args = {}) {
+    const { controls, revision } = api.observe();
+    const target = controls.find(item => item.kind === kind)?.id;
+    return () => api.apply({ kind, target, ...args }, revision);
+  }
+
+  test('Không bấm nút thay thế trùng nhãn', async () => {
+    fixture.innerHTML = '<button>Chọn</button>';
+    const click = action('click');
+    fixture.innerHTML = '<button>Chọn</button>';
+    check(!(await click()).ok);
+  });
+  test('Nhận biết nút bị che, kể cả nút tải xuống', async () => {
+    fixture.innerHTML = '<button>Download</button>';
+    const click = action('download');
+    fixture.insertAdjacentHTML('beforeend', '<div class="cover"></div>');
+    check(!(await click()).ok && !api.observe().controls.length);
+  });
+  test('Không bấm khi liên kết thay đổi tham số', async () => {
+    fixture.innerHTML = '<a href="https://example.org/view?id=1">Xem</a>';
+    fixture.firstChild.onclick = event => event.preventDefault();
+    const click = action('click');
+    fixture.firstChild.href = 'https://example.org/view?id=2';
+    check(!(await click()).ok);
+  });
+  test('Phân biệt hai hàng trùng nhãn và phát hiện đổi dữ liệu', async () => {
+    fixture.innerHTML = '<ul><li><h3>A</h3><button>Mở</button></li><li><h3>B</h3><button>Mở</button></li></ul>';
+    const { controls, revision } = api.observe();
+    check(controls[1].state.includes('in=B') && controls[0].y < controls[1].y);
+    fixture.querySelector('h3').textContent = 'C';
+    check(!(await api.apply({ kind: 'click', target: 1 }, revision)).ok);
+  });
+  test('Nút trong Shadow DOM và nhãn aria-labelledby', async () => {
+    fixture.innerHTML = '<div></div>';
+    const shadow = fixture.firstChild.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<span id="lbl">Tùy chọn</span><button aria-labelledby="lbl">+</button>';
+    let clicks = 0;
+    shadow.querySelector('button').onclick = () => clicks++;
+    check(api.observe().controls[0].label === 'Tùy chọn');
+    check((await action('click')()).ok && clicks === 1);
+  });
+  test('Không ghi đè nội dung đã đổi', async () => {
+    fixture.innerHTML = '<input>';
+    const apply = action('fill', { text: 'Kabin' });
+    fixture.firstChild.value = 'Mới nhập';
+    check(!(await apply()).ok && fixture.firstChild.value === 'Mới nhập');
+  });
+  test('Phát hiện ô nhập từ chối giá trị mới', async () => {
+    fixture.innerHTML = '<input>';
+    fixture.firstChild.oninput = e => queueMicrotask(() => { e.target.value = ''; });
+    check(!(await action('fill', { text: 'Kabin' })()).ok);
+  });
+  test('Nhập tiếng Việt trong trình soạn thảo', async () => {
+    fixture.innerHTML = '<div contenteditable="true">Văn bản cũ</div>';
+    check((await action('fill', { text: 'Xin chào, Kabin!' })()).ok && fixture.firstChild.innerText === 'Xin chào, Kabin!');
+  });
+  test('Không chọn giá trị trùng hoặc bị vô hiệu hóa', async () => {
+    fixture.innerHTML = '<select><option>A</option><option disabled>B</option><option>C</option><option>C</option><option>D</option></select>';
+    check(!(await action('select', { text: 'B' })()).ok);
+    check(!(await action('select', { text: 'C' })()).ok);
+    check((await action('select', { text: 'D' })()).ok && fixture.firstChild.value === 'D');
+  });
+  test('Enter không gửi hai lần và không gửi sang ô khác', async () => {
+    fixture.innerHTML = '<form><input><input><button type="submit">Gửi</button></form>';
+    const form = fixture.firstChild;
+    let count = 0;
+    form.onsubmit = event => { event.preventDefault(); count++; };
+    form.onkeydown = () => form.requestSubmit();
+    form.elements[0].focus();
+    check((await action('keypress', { key: 'enter' })()).ok && count === 1);
+    const enter = action('keypress', { key: 'Enter' });
+    form.elements[1].focus();
+    check(!(await enter()).ok && count === 1);
+  });
+  test('Enter không gửi nội dung vừa thay đổi', async () => {
+    fixture.innerHTML = '<input value="Kabin">';
+    const input = fixture.firstChild;
+    let sent = false;
+    input.onkeydown = () => { sent = true; };
+    input.focus();
+    const enter = action('keypress', { key: 'Enter' });
+    input.value = 'Mới sửa';
+    check(!(await enter()).ok && !sent);
+  });
+  test('Phát hiện phần tử xuất hiện trễ, bộ chọn lỗi và hủy chờ', async () => {
+    const wait = action('wait_for_selector', { text: '#late' })();
+    setTimeout(() => { fixture.innerHTML = '<span id="late">OK</span>'; }, 25);
+    check((await wait).ok);
+    check(!(await action('wait_for_selector', { text: '[' })()).ok);
+    const cancelled = action('wait_for_selector', { text: '#absent' })();
+    api.endRun();
+    check(!(await cancelled).ok);
+  });
+  test('Đọc lại sau khi giao diện thay đổi', async () => {
+    fixture.innerHTML = '<button>Mở</button>';
+    fixture.firstChild.onclick = () => setTimeout(() => { fixture.innerHTML = '<button>Đã mở</button>'; }, 35);
+    await action('click')();
+    check((await api.observeNext()).controls[0].label === 'Đã mở');
+  });
+  test('Cuộn khung nội dung bên trong trang', async () => {
+    fixture.innerHTML = '<div style="position:fixed;inset:0;overflow:auto"><div style="height:300vh"></div></div>';
+    check((await action('scroll', { pixels: 140 })()).ok && fixture.firstChild.scrollTop === 140);
+  });
+  test('Chỉ liệt kê các điều khiển có thể tương tác', async () => {
+    fixture.innerHTML = '<button disabled>Ẩn</button><input type="password"><button style="opacity:0">Ẩn</button><div role="tab" aria-selected="true">Video</div>';
+    const { controls } = api.observe();
+    check(controls.length === 1 && controls[0].state.includes('selected'));
+  });
+
+  let failures = 0;
+  for (const { name, fn } of tests) {
+    api.beginRun(false);
+    try {
+      await fn();
+      results.textContent += '✓ ' + name + '\n';
+    } catch (error) {
+      results.textContent += '✗ ' + name + ' (' + error.message + ')\n';
+      failures++;
+    } finally {
+      api.endRun();
+      fixture.replaceChildren();
+    }
+  }
+  document.documentElement.dataset.failures = failures;
+})();
+</script>
+</html>

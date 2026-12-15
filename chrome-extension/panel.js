@@ -81,7 +81,7 @@ async function pageCall(tabId, documentId, name, args = []) {
 
 async function readTab(tab) {
   const [{ documentId }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['page.js'] });
-  return { documentId, page: await pageCall(tab.id, documentId, 'observe') };
+  return { documentId, page: await pageCall(tab.id, documentId, 'observeNext') };
 }
 
 function clearDiagnostics() {
@@ -162,7 +162,6 @@ async function apply(current, action) {
     }
     return finish(current, 'Chưa xác nhận được ảnh tải xong. Kiểm tra mục Downloads trong Chrome.', true);
   }
-  if (action.kind === 'click' && outcome.ok) await new Promise((resolve) => setTimeout(resolve, 450));
   await observe(current, outcome.message);
 }
 

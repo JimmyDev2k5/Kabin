@@ -2,23 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ConversationTitle, measureConversationTitle } from '../../components/ConversationTitle';
 import { Welcome } from './Welcome';
 import { Icon } from '../../components/Icon';
-import { runStatusText, useLanguage, useText } from '../../i18n';
+import { runStatusText, useText } from '../../i18n';
 import { useKabinStore } from '../../stores/useKabinStore';
 import type { AttachmentPreview, ChatPage, CLIStatus, ConversationRecord, PendingPermission } from '../../types/kabin';
 import { AgentReply } from './AgentReply';
+import { MessageActions } from './MessageActions';
 import { SentAttachments } from './SentAttachments';
-
-function formatTurnTime(ms: number | undefined, locale: 'en' | 'vi'): { short: string; full: string } {
-  if (!ms) return { short: '', full: '' };
-  const date = new Date(ms);
-  const loc = locale === 'vi' ? 'vi-VN' : 'en-US';
-  const sameDay = date.toDateString() === new Date().toDateString();
-  const short = sameDay
-    ? date.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', hour12: false })
-    : date.toLocaleDateString(loc, { day: '2-digit', month: '2-digit' }) + ' ' +
-      date.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', hour12: false });
-  return { short, full: date.toLocaleString(loc) };
-}
 
 interface Props {
   welcomeIndex: number;
@@ -42,8 +31,6 @@ interface Props {
 export function ConversationView({ welcomeIndex, conversation, hasConversation, recent, archive, failure, nextBefore, clis,
   loadOlder, fetchPreviews, fetchGeneratedFile, reload, onManageAgents, onAnswerClarification, onEditPrompt, onPermission }: Props) {
   const t = useText();
-  const locale = useLanguage((s) => s.locale);
-  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -126,40 +113,13 @@ export function ConversationView({ welcomeIndex, conversation, hasConversation, 
           const live = turn.runId === mostRecent?.runId && turn.status === 'WaitingWorkers';
           return (
             <article key={turn.runId} id={`chat-turn-${turn.runId}`} tabIndex={-1} className="chat-turn">
-              <div className="chat-user">
-                <div className="chat-user-meta">
-                  <span>{t('chatYou')}</span>
-                  <div className="chat-user-actions">
-                    {(() => {
-                      const time = formatTurnTime(turn.startedAt, locale);
-                      return time.short ? <span className="chat-turn-time" title={time.full}>{time.short}</span> : null;
-                    })()}
-                    {turn.prompt && (
-                      <>
-                        <button type="button"
-                          aria-label={t(copiedTurnId === turn.runId ? 'copied' : 'copyPrompt')}
-                          title={t(copiedTurnId === turn.runId ? 'copied' : 'copyPrompt')}
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(turn.prompt).then(() => {
-                              setCopiedTurnId(turn.runId);
-                              setTimeout(() => setCopiedTurnId((cur) => cur === turn.runId ? null : cur), 1500);
-                            }).catch(() => {});
-                          }}>
-                          <Icon name={copiedTurnId === turn.runId ? 'check' : 'copy'} />
-                        </button>
-                        {onEditPrompt && (
-                          <button type="button" aria-label={t('editPrompt')} title={t('editPrompt')}
-                            onClick={() => onEditPrompt(turn.prompt)}>
-                            <Icon name="pencil" />
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
+              <div className="chat-message" role="group" aria-label={t('chatYou')}>
+                <div className="chat-user">
+                  {turn.prompt && <p>{turn.prompt}</p>}
+                  {!!turn.attachments?.length && <SentAttachments runId={turn.runId} names={turn.attachments}
+                    hasPreviews={turn.hasAttachmentPreviews} fetchPreviews={fetchPreviews} />}
                 </div>
-                {turn.prompt && <p>{turn.prompt}</p>}
-                {!!turn.attachments?.length && <SentAttachments runId={turn.runId} names={turn.attachments}
-                  hasPreviews={turn.hasAttachmentPreviews} fetchPreviews={fetchPreviews} />}
+                <MessageActions side="user" text={turn.prompt} timestamp={turn.startedAt} onEdit={onEditPrompt} />
               </div>
               {turn.legacyUncertain && <p className="chat-notice">{t('olderChatIncomplete')}</p>}
               {turn.replies.map((reply) => {

@@ -27,7 +27,6 @@ button.chat-phase:hover { background: var(--color-tint); }
 .chat-progress[data-busy="true"] .chat-phase-icon, .tool-lines [data-live="true"] .step-glyph {
   color: white; background: var(--cta); box-shadow: 0 3px 9px rgb(97 68 221 / 20%);
 }
-.chat-phase-icon[data-phase="done"] { background: var(--color-success-tint); color: var(--color-success); }
 .chat-reply[data-phase="settled"] .chat-phase { color: var(--color-muted-foreground); }
 .chat-reply[data-phase="waiting"] .chat-phase { color: var(--color-warning); }
 .chat-reply[data-phase="failed"] .chat-phase { color: var(--color-destructive); }

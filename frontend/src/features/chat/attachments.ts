@@ -1,7 +1,7 @@
 import type { AttachmentPreview, PromptAttachment } from '../../types/kabin';
 
 export const maxAttachments = 5;
-export const maxAttachmentBytes = 1024 * 1024;
+export const maxAttachmentBytes = 10 * 1024 * 1024;
 
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 

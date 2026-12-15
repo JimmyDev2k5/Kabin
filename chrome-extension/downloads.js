@@ -13,7 +13,7 @@ function fromWebsite(item, origin) {
   return [item.referrer, item.url, item.finalUrl].some((url) => urlOrigin(url) === origin);
 }
 
-export async function waitForDownload(origin, started, running, { scopedOnly = false } = {}) {
+export async function waitForDownload(origin, started, running) {
   const startedAfter = new Date(started).toISOString();
   for (const deadline = Date.now() + 60000; running() && Date.now() < deadline;) {
     const recent = await chrome.downloads.search({ startedAfter, orderBy: ['-startTime'], limit: 30 });
@@ -23,7 +23,10 @@ export async function waitForDownload(origin, started, running, { scopedOnly = f
     const matching = complete.filter((item) => fromWebsite(item, origin));
     if (matching.length === 1 && scoped.length === 1) return { image: matching[0] };
     if (matching.length > 0 && !scoped.some((item) => item.state === 'in_progress')) return { candidates: matching };
-    if (!scopedOnly && scoped.length === 0 && complete.length && Date.now() - started >= 3500) return { candidates: complete };
+    if (scoped.length === 0 && complete.length > 0 && !images.some((item) => item.state === 'in_progress') && Date.now() - started >= 1500) {
+      if (complete.length === 1) return { image: complete[0] };
+      return { candidates: complete };
+    }
     if (scoped.length > 0 && matching.length === 0 && scoped.every((item) => item.state === 'interrupted')) return {};
     await new Promise((resolve) => setTimeout(resolve, 600));
   }

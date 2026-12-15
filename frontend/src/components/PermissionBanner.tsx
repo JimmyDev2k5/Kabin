@@ -49,7 +49,7 @@ export const PermissionBanner: React.FC<PermissionBannerProps> = ({ requestId, o
           onClick={() => onInspect(current)}
           className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100"
         >
-          {t('inspect')}
+          {t('agentActivity')}
         </button>
         {current.mode !== 'deny' && <button
           disabled={Boolean(inFlight)}

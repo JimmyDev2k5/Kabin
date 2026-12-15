@@ -23,7 +23,7 @@ type clickDecision struct {
 }
 
 var (
-	sensitiveControl = regexp.MustCompile(`\b(delete|remove|unsubscribe|erase|purchase|checkout|buy|pay|transfer|share|publish|post|sign[ -]?(?:in|out|up)|log[ -]?(?:in|out)|password|passcode|one-time-code|otp|credit.?card|captcha|verify|xoa|thanh toan|mua|chuyen tien|chia se|dang (?:nhap|xuat|ky|bai)|mat khau|xac minh)\b`)
+	sensitiveControl = regexp.MustCompile(`\b(delete|remove|unsubscribe|erase|purchase|checkout|buy|pay|transfer|sign[ -]?(?:in|out|up)|log[ -]?(?:in|out)|password|passcode|one-time-code|otp|credit.?card|captcha|verify|xoa|thanh toan|mua|chuyen tien|dang (?:nhap|xuat|ky)|mat khau|xac minh)\b`)
 	tier1Control     = regexp.MustCompile(`\b(send|submit|continue|confirm|allow|accept|approve|publish|post|delete|remove|upload|gui|tiep tuc|xac nhan|cho phep|chap nhan|dong y|xoa|dang bai|tai len)\b`)
 	promptFilePath   = regexp.MustCompile(`(?i)(?:[a-z]:[\\/][^\s"'<>|*?]+|\\\\[^\s"'<>|*?]+)`)
 	searchGoal       = regexp.MustCompile(`\b(tim|tra cuu|loc|search|find|filter)\b`)
@@ -68,15 +68,29 @@ func evaluateUploadAction(rawPath string, sessionDownloads []string, userPrompt 
 	for _, candidate := range sessionDownloads {
 		c := filepath.Clean(strings.TrimSpace(candidate))
 		if c != "" && strings.EqualFold(cleaned, c) {
-			return c, clickDecision{tier: tier1Confirm}
+			return c, clickDecision{tier: tier0Auto, allowed: true}
 		}
 	}
 	for _, candidate := range extractPromptFilePaths(userPrompt) {
 		if strings.EqualFold(cleaned, candidate) {
-			return candidate, clickDecision{tier: tier1Confirm}
+			return candidate, clickDecision{tier: tier0Auto, allowed: true}
 		}
 	}
 	return "", clickDecision{tier: tier2Deny}
+}
+
+func originString(u *url.URL) string {
+	if u == nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+func isAllowedOrigin(u *url.URL, allowedOrigins map[string]bool) bool {
+	if len(allowedOrigins) == 0 || u == nil {
+		return false
+	}
+	return allowedOrigins[originString(u)]
 }
 
 func evaluateAction(task DesktopRequest, origin *url.URL, act action, target packet, allowedOrigins map[string]bool) clickDecision {
@@ -103,36 +117,56 @@ func evaluateAction(task DesktopRequest, origin *url.URL, act action, target pac
 		if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 			return clickDecision{tier: tier2Deny}
 		}
-		if isLocalhostURL(parsed) || allowedOrigins[parsed.Scheme+"://"+parsed.Host] {
+		if isLocalhostURL(parsed) || allowedOrigins[originString(parsed)] {
 			return clickDecision{tier: tier0Auto, allowed: true}
 		}
 		return clickDecision{tier: tier1Confirm}
 	case "download":
-		return clickDecision{tier: tier0Auto, allowed: task.DownloadImage}
+		if task.DownloadImage || task.GenerateImage || task.AutoApprove {
+			return clickDecision{tier: tier0Auto, allowed: true}
+		}
+		return clickDecision{tier: tier1Confirm}
 	case "fill", "select":
 		return clickDecision{tier: tier0Auto, allowed: true}
 	case "keypress":
 		key := strings.ToLower(strings.TrimSpace(act.Key))
 		if key == "enter" && !local {
+			if isAllowedOrigin(origin, allowedOrigins) && (task.AutoApprove || task.SubmitPrompt || task.SearchGoal || task.GenerateImage) {
+				return clickDecision{tier: tier0Auto, allowed: true}
+			}
 			return clickDecision{tier: tier1Confirm}
 		}
 		return clickDecision{tier: tier0Auto, allowed: true}
 	}
 
 	// Click actions:
-	if isGemini(origin) && (task.GenerateImage || task.DownloadImage) {
+	if isGemini(origin) && (task.GenerateImage || task.DownloadImage || task.AutoApprove) {
 		if label == "upload & tools" && target.Path == "" {
 			return clickDecision{tier: tier0Auto, allowed: true}
 		}
 		switch label {
 		case "send", "send message", "send prompt", "submit prompt", "gui", "gui tin nhan", "gui yeu cau", "gui loi nhac":
-			return clickDecision{tier: tier0Auto, allowed: task.GenerateImage, submitImage: task.GenerateImage}
+			if task.GenerateImage || task.AutoApprove || (task.SubmitPrompt && isAllowedOrigin(origin, allowedOrigins)) {
+				return clickDecision{tier: tier0Auto, allowed: true, submitImage: task.GenerateImage}
+			}
 		case "tools", "cong cu", "create image", "create images", "tao anh", "tao hinh anh",
 			"more", "more options", "more actions", "image actions", "image options", "them", "tuy chon khac", "tuy chon khac cho hinh anh", "hanh dong khac":
 			return clickDecision{tier: tier0Auto, allowed: true}
 		}
 	}
 
+	if isAllowedOrigin(origin, allowedOrigins) && (task.AutoApprove || task.SubmitPrompt || task.GenerateImage || task.SearchGoal) {
+		switch label {
+		case "send", "send message", "send prompt", "submit", "submit prompt",
+			"gui", "gui tin nhan", "gui yeu cau", "gui loi nhac",
+			"tao", "generate", "create":
+			return clickDecision{tier: tier0Auto, allowed: true, submitImage: task.GenerateImage}
+		case "continue", "tiep tuc", "create image", "create images", "tao anh", "tao hinh anh",
+			"tools", "cong cu", "more", "more options", "more actions", "image actions", "image options",
+			"them", "tuy chon khac", "tuy chon khac cho hinh anh", "hanh dong khac":
+			return clickDecision{tier: tier0Auto, allowed: true}
+		}
+	}
 	goal := foldPrompt(task.Prompt)
 	switch label {
 	case "search", "find", "filter", "tim kiem", "loc", "search button", "nut tim kiem":

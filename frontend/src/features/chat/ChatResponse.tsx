@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from 'react';
-import { Icon } from '../../components/Icon';
+import { KabinBot } from '../../components/KabinBot';
 
 interface Props {
   name: string;
@@ -12,7 +12,7 @@ export function ChatResponse({ name, phase, children }: Props) {
   return (
     <section className="chat-reply" data-phase={phase} aria-labelledby={nameId}>
       <header className="chat-reply-header">
-        <span className="chat-agent-avatar"><Icon name="bot" /></span>
+        <span className="chat-agent-avatar"><KabinBot /></span>
         <strong id={nameId}>{name}</strong>
       </header>
       <div className="chat-reply-body">{children}</div>

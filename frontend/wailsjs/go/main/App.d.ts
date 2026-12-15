@@ -5,6 +5,7 @@ import {browseruse} from '../models';
 import {acp} from '../models';
 import {store} from '../models';
 import {contentdemo} from '../models';
+import {stt} from '../models';
 import {orchestrator} from '../models';
 
 export function ApplyConversation(arg1:string):Promise<void>;
@@ -25,7 +26,7 @@ export function DeleteConversation(arg1:string):Promise<void>;
 
 export function DiscoverCLIs():Promise<Array<drivers.CLIStatus>>;
 
-export function DispatchBrowserPrompt(arg1:string,arg2:Array<string>,arg3:boolean,arg4:string):Promise<browseruse.DesktopState>;
+export function DispatchBrowserPrompt(arg1:string,arg2:Array<string>,arg3:boolean,arg4:string,arg5:boolean):Promise<browseruse.DesktopState>;
 
 export function GetAgentPromptOptions(arg1:string,arg2:string):Promise<acp.PromptOptions>;
 
@@ -47,6 +48,8 @@ export function GetRunAudit(arg1:string,arg2:number,arg3:number):Promise<store.A
 
 export function GetRunDiff(arg1:string,arg2:number):Promise<string>;
 
+export function GetSTTConfig():Promise<stt.Config>;
+
 export function InstallAdapter(arg1:string):Promise<void>;
 
 export function ListAgentProfiles(arg1:string):Promise<Array<store.OfficeAgentProfile>>;
@@ -58,6 +61,8 @@ export function ListProjects():Promise<Array<store.ProjectRecord>>;
 export function ListRunDiffs(arg1:string,arg2:string,arg3:number):Promise<store.FileDiffPage>;
 
 export function PinProject(arg1:string):Promise<store.ProjectRecord>;
+
+export function RenameConversation(arg1:string,arg2:string):Promise<void>;
 
 export function ResolveBrowserPermission(arg1:string,arg2:string):Promise<void>;
 

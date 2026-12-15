@@ -1,6 +1,6 @@
 import { useDeferredValue } from 'react';
 import { Icon } from '../../components/Icon';
-import { useText, type Message } from '../../i18n';
+import { useLanguage, useText, type Message } from '../../i18n';
 import { useKabinStore } from '../../stores/useKabinStore';
 import type { AttachmentPreview, ChatReply, ChatTurn, PendingPermission, StreamDelta } from '../../types/kabin';
 import { AgentActivity } from './AgentActivity';
@@ -51,6 +51,7 @@ export function appendLiveReply(reply: ChatReply, runId: string, deltas?: Stream
 
 export function AgentReply({ reply, turn, name, live, permissions, onPermission, fetchGeneratedFile, onInspectActivity, onManageAgents, onAnswer }: Props) {
   const t = useText();
+  const locale = useLanguage((s) => s.locale);
   const deltas = useKabinStore((state) => live ? state.streamsByAgent[reply.agentId] : undefined);
   const text = appendLiveReply(reply, turn.runId, deltas);
   const deferredText = useDeferredValue(text);
@@ -94,11 +95,14 @@ export function AgentReply({ reply, turn, name, live, permissions, onPermission,
         </button>)}
       </div>}
       {clarification && <ClarificationCard clarification={clarification} onAnswer={onAnswer} />}
-      {text && !clarification && !(active && hasClarificationPrefix) && (
+      {text && !clarification && !(active && hasClarificationPrefix) && <>
+        {(tools.length > 0 || plan.length > 0) && <h2 className="answer-heading">
+          <Icon name="sparkles" />{t('chatAnswer')}
+        </h2>}
         <div className="chat-answer" data-streaming={phase === 'chatWriting'}>
           <ChatMarkdown text={active ? deferredText : text} />
         </div>
-      )}
+      </>}
       {!!files.length && <div className="chat-generated-files">
         <h2>{t('chatGeneratedFiles')}</h2>
         <AttachmentList files={files} label="chatGeneratedFiles"
@@ -110,8 +114,18 @@ export function AgentReply({ reply, turn, name, live, permissions, onPermission,
           {t(access === 'chatSignInRequired' ? 'manageAgents' : 'chooseAnotherAgent')}
         </button>}
       </div>}
-      {text && !active && !clarification &&
-        <footer className="chat-reply-actions"><CopyChatText text={text} label="chatCopyReply" /></footer>}
+      {text && !active && !clarification && (
+        <footer className="chat-reply-actions">
+          <CopyChatText text={text} label="chatCopyReply" />
+          {(turn.endedAt ?? turn.startedAt) !== undefined && (() => {
+            const ms = (turn.endedAt ?? turn.startedAt)!;
+            const d = new Date(ms);
+            const loc = locale === 'vi' ? 'vi-VN' : 'en-US';
+            const short = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', hour12: false });
+            return <span className="chat-turn-time" title={d.toLocaleString(loc)}>{short}</span>;
+          })()}
+        </footer>
+      )}
     </ChatResponse>
   );
 }

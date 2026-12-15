@@ -2,18 +2,122 @@
   if (globalThis.kabinBrowserPage) return;
 
   const selector = 'button, a[href], input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="textbox"], [role="searchbox"], [role="menuitem"]';
+  // Each path can move independently inside the same 24px icon.
+  const tray = ['M3 16v3q0 2 2 2h14q2 0 2-2v-3'];
   const stages = {
-    read: ['Đọc trang', '#155a49', ['M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0', 'M3.6 9h16.8', 'M3.6 15h16.8', 'M11.5 3a17 17 0 0 0 0 18', 'M12.5 3a17 17 0 0 1 0 18']],
-    think: ['Chọn bước tiếp theo', '#51417c', ['M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3Z']],
-    fill: ['Đang nhập', '#234e83', ['M5 4h1a3 3 0 0 1 3 3 3 3 0 0 1 3-3h1', 'M13 20h-1a3 3 0 0 1-3-3 3 3 0 0 1-3 3H5', 'M5 16H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h1', 'M13 8h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-7', 'M9 7v10']],
-    click: ['Đang bấm', '#155a49', ['M14 4.1 12 6', 'M5.1 8-2.9-.8', 'M6 12-1.9 2', 'M7.2 2.2 8 5.1', 'M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z']],
-    scroll: ['Đang cuộn', '#155a49', ['m21 16-4 4-4-4', 'M17 20V4', 'm3 8 4-4 4 4', 'M7 4v16']],
-    wait: ['Đang chờ', '#654b26', ['M21 12a9 9 0 1 1-6.219-8.56']],
-    download: ['Đang tải ảnh', '#155a49', ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'm7 10 5 5 5-5', 'M12 15V3']],
-    upload: ['Đang tải tệp lên', '#155a49', ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'M17 8l-5-5-5 5', 'M12 3v12']],
-    select: ['Đang chọn', '#155a49', ['m7 15 5 5 5-5', 'm7 9 5-5 5 5']],
-    hover: ['Đang di chuột', '#155a49', ['M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z']],
+    read: ['Đọc trang', '#076455', '#87ffe1', [
+      ['M1.5 12Q12 -3 22.5 12Q12 27 1.5 12Z'],
+      ['M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0', 'solid gaze'],
+    ]],
+    think: ['Đang suy nghĩ', '#5634a1', '#e1c5ff', [
+      ['M9 19l-5 3 1-5a8 8 0 0 1-3-6Q2 3 12 3t10 8q0 8-10 8Z'],
+      ...[7, 12, 17].map(x => [`M${x} 11h.01`, 'dot']),
+    ]],
+    fill: ['Đang nhập', '#204eaa', '#a4deff', [
+      ['M2 7h10M2 12h7M2 17h10'], ['M16 4h5m-2.5 0v16M16 20h5', 'accent blink'],
+    ]],
+    click: ['Đang bấm', '#096252', '#94ffda', [
+      ['M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0', 'solid press'],
+      ['M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2', 'accent burst'],
+    ]],
+    scroll: ['Đang cuộn', '#235681', '#9deaff', [
+      ['M4 10V9Q4 2 12 2t8 7v6q0 7-8 7t-8-7Z'], ['M12 7v4', 'accent wheel'],
+    ]],
+    wait: ['Đang chờ', '#804311', '#ffdf96', [
+      ['M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0'], ['M12 12V6', 'accent hand'], ['M12 12l4 2'],
+    ]],
+    download: ['Đang tải ảnh', '#086052', '#97ffdc', [tray, ['M12 3v12m-5-5 5 5 5-5', 'accent down']]],
+    upload: ['Đang tải tệp lên', '#244ca2', '#a4deff', [tray, ['M12 16V4m-5 5 5-5 5 5', 'accent up']]],
+    select: ['Đang chọn', '#086052', '#97ffdc', [
+      ['M13 3H5q-2 0-2 2v14q0 2 2 2h14q2 0 2-2v-8'], ['M8 11l4 4L21 4', 'accent check'],
+    ]],
+    hover: ['Di chuột', '#445098', '#becfff', []],
+    keypress: ['Nhấn phím', '#204eaa', '#a4deff', [
+      ['M3 18v1q0 2 2 2h14q2 0 2-2v-1'], ['M5 3h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM9 12l3-5 3 5', 'press'],
+    ]],
+    wait_for_selector: ['Chờ phần tử', '#804311', '#ffdf96', [
+      ['M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5'], ['M4 12h16', 'accent scan'],
+    ]],
+    navigate: ['Mở trang', '#204eaa', '#a4deff', [
+      ['M3 7h5m-6 5h4m-3 5h5'], ['M10 12h11m-6-6 6 6-6 6', 'accent fly'],
+    ]],
+    back: ['Quay lại', '#445098', '#becfff', [['M4 10h10q7 0 7 9M10 4l-6 6 6 6', 'return']]],
+    screenshot: ['Chụp màn hình', '#5634a1', '#e1c5ff', [
+      ['M2 8q0-2 2-2h3l2-3h6l2 3h3q2 0 2 2v10q0 2-2 2H4q-2 0-2-2Z'],
+      ['M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0', 'solid flash'],
+    ]],
   };
+
+  const cursorStyles = new CSSStyleSheet();
+  cursorStyles.replaceSync(`
+    .layer {
+      position:fixed; inset:0 auto auto 0; margin:0; padding:0; border:0;
+      background:transparent; overflow:visible; width:0; height:0; pointer-events:none;
+    }
+    .layer::backdrop { background:transparent; pointer-events:none }
+    .cursor { position:absolute; width:0; height:0 }
+    .marker {
+      position:absolute; display:grid; place-items:center; width:32px; height:32px;
+      border-radius:50%; color:white; background:linear-gradient(145deg,#fff2,transparent 65%),var(--tone);
+      box-shadow:0 0 0 2px white,0 3px 10px #10153045;
+    }
+    .arrow { display:none; width:24px; height:26px; filter:drop-shadow(0 2px 5px #163d32a0) }
+    .moving .arrow, .hover .arrow { display:block }
+    .moving .marker, .hover .marker { display:none }
+    .moving .badge { visibility:hidden }
+    .badge {
+      position:absolute; display:flex; align-items:center; gap:7px; direction:ltr;
+      box-sizing:border-box; width:max-content; max-width:calc(100vw - 12px);
+      padding:5px 11px; border-radius:18px; color:white;
+      font:600 12px/18px system-ui; white-space:nowrap;
+      background:linear-gradient(115deg,#ffffff12,transparent 55%,#0002),var(--tone);
+      box-shadow:inset 0 0 0 1px #ffffff42,0 2px 5px #10153030,0 6px 16px #10153024;
+    }
+    .badge span { overflow:hidden; text-overflow:ellipsis }
+    .badge b { padding-right:8px; border-right:1px solid #ffffff4d }
+    .icon {
+      width:22px; height:22px; fill:none; stroke:currentColor;
+      stroke-width:2.1; stroke-linecap:round; stroke-linejoin:round;
+    }
+    .icon path { transform-origin:center }
+    .accent,.dot { stroke:var(--light) }
+    .solid { fill:var(--light); stroke:none; transform-box:fill-box }
+    .dot { stroke-width:3.4 }
+    @media (prefers-reduced-motion:no-preference) {
+      .eye { animation:lid 3.6s infinite }
+      .gaze { animation:look 1.8s ease-in-out infinite }
+      .dot { animation:bounce 1.15s ease-in-out infinite }
+      .dot:nth-child(3) { animation-delay:130ms }
+      .dot:nth-child(4) { animation-delay:260ms }
+      .blink { animation:pulse 950ms infinite }
+      .press { animation:press 850ms infinite }
+      .burst { animation:burst 850ms ease-out infinite }
+      .wheel { animation:wheel 1s infinite }
+      .hand { animation:spin 2.4s linear infinite }
+      .up { animation:lift 1s ease-in-out infinite }
+      .down { animation:drop 1s ease-in-out infinite }
+      .check { stroke-dasharray:24; animation:draw 1.4s infinite }
+      .scan { animation:scan 850ms ease-in-out infinite alternate }
+      .fly { animation:fly 900ms infinite }
+      .return { animation:fly 900ms infinite reverse }
+      .flash { animation:flash 900ms infinite }
+    }
+    @keyframes lid { 89%,97% { transform:scaleY(1) } 93% { transform:scaleY(.11) } }
+    @keyframes look { 0%,100% { transform:translateX(-3px) } 30%,45% { transform:translateX(3px) } 60%,84% { transform:translateX(0) } }
+    @keyframes bounce { 0%,55%,100% { opacity:.65 } 26% { transform:translateY(-2.5px); opacity:1 } }
+    @keyframes pulse { 50% { opacity:.18 } }
+    @keyframes press { 20% { transform:translateY(2px) scale(.87) } 48% { transform:none } }
+    @keyframes burst { 0% { transform:scale(.4) } 65% { transform:scale(1.1); opacity:.3 } }
+    @keyframes wheel { 70% { transform:translateY(6px); opacity:.55 } }
+    @keyframes spin { to { transform:rotate(360deg) } }
+    @keyframes lift { 0%,100% { transform:translateY(3px); opacity:.45 } 55%,80% { transform:translateY(-1px); opacity:1 } }
+    @keyframes drop { 0% { transform:translateY(-2px) } 65%,100% { transform:translateY(2px) } 100% { opacity:.3 } }
+    @keyframes draw { 0%,100% { stroke-dashoffset:14; opacity:.6 } 35%,85% { stroke-dashoffset:0 } }
+    @keyframes scan { from { transform:translateY(-5px) } to { transform:translateY(5px) } }
+    @keyframes fly { 0%,100% { transform:translateX(-2px); opacity:.7 } 55% { transform:translateX(1px) } }
+    @keyframes flash { 30% { transform:scale(1.5) } 60% { transform:scale(.4); opacity:.4 } }
+  `);
+
   let elements = [];
   let revision = 0;
   let pointer;
@@ -25,19 +129,27 @@
   let stage = 'read';
   let cursorX = 25;
   let cursorY = 36;
+  let cursor;
+  let layer;
+  let travel;
+  let marker;
   let badge;
   let caption;
   let symbol;
-  let symbolAnim;
-  let stagePath;
+  let thinkTimer;
+  let readStarted;
   let arrowPath;
 
   const clean = (text, size) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, size);
   const label = (node) => clean(node.getAttribute('aria-label') ||
     node.getAttribute('aria-labelledby')?.split(/\s+/).map((id) => document.getElementById(id)?.textContent).join(' ') || node.getAttribute('title') ||
+    node.getAttribute('data-tooltip') ||
     node.getAttribute('placeholder') || node.getAttribute('data-placeholder') ||
     (node.labels ? Array.from(node.labels, (item) => item.innerText).join(' ') : '') ||
-    (node.isContentEditable ? '' : node.innerText), 160);
+    (node.isContentEditable ? '' : node.innerText) ||
+    node.querySelector?.('img[alt]')?.getAttribute('alt') ||
+    node.querySelector?.('svg title')?.textContent ||
+    node.getAttribute('data-testid')?.replace(/[-_]+/g, ' '), 160);
 
   function visible(node) {
     return node.isConnected && node.getClientRects().length !== 0 &&
@@ -74,21 +186,56 @@
     }
   }
 
-  function visibleText() {
-    if (!document.body) return '';
-    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  function visibleTextFrom(root, budget) {
+    if (!root || budget.scanned >= 8000 || budget.text.length >= 16000) return;
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
-    let text = '';
-    for (let node = walk.nextNode(), scanned = 0; node && scanned < 8000 && text.length < 16000; node = walk.nextNode(), scanned++) {
+    for (let node = walk.nextNode(); node && budget.scanned < 8000 && budget.text.length < 16000; node = walk.nextNode()) {
+      budget.scanned++;
       const parent = node.parentElement;
       if (!node.data.trim() || !parent || parent.closest('script, style, noscript, textarea, [contenteditable]') || !visible(parent)) continue;
       range.selectNodeContents(node);
       const bounds = range.getBoundingClientRect();
       if (bounds.bottom > 0 && bounds.top < innerHeight && bounds.right > 0 && bounds.left < innerWidth) {
-        text += clean(node.data, 1000) + '\n';
+        budget.text += clean(node.data, 1000) + '\n';
       }
     }
-    return text.slice(0, 16000);
+    for (const el of root.querySelectorAll('*')) {
+      if (budget.scanned >= 8000 || budget.text.length >= 16000) break;
+      if (el.shadowRoot) visibleTextFrom(el.shadowRoot, budget);
+    }
+  }
+
+  function visibleText() {
+    if (!document.body) return '';
+    const budget = { scanned: 0, text: '' };
+    visibleTextFrom(document.body, budget);
+    return budget.text.slice(0, 16000);
+  }
+
+  function isSensitiveField(node) {
+    const hints = [node.getAttribute('autocomplete'), node.getAttribute('type'), label(node)].join(' ');
+    return /password|passcode|one-time-code|\botp\b|credit.card|cc-|cvv|cvc|mật khẩu|mã xác minh|số thẻ/i.test(hints);
+  }
+
+  function controlState(node, kind) {
+    const parts = [];
+    if (node.getAttribute('aria-selected') === 'true') parts.push('selected');
+    if (node.getAttribute('aria-checked') === 'true' || node.checked === true) parts.push('checked');
+    const expanded = node.getAttribute('aria-expanded');
+    if (expanded === 'true' || expanded === 'false') parts.push(`expanded=${expanded}`);
+    if (kind === 'upload') {
+      const accept = clean(node.getAttribute('accept'), 60);
+      if (accept) parts.push(`accept=${accept}`);
+      const container = node.closest('[role="dialog"], form, section, [data-testid]');
+      const hint = container ? clean(container.getAttribute('aria-label') || container.getAttribute('data-testid'), 60) : '';
+      if (hint) parts.push(`in=${hint}`);
+    }
+    if (kind === 'fill' && !isSensitiveField(node)) {
+      const val = clean(node.isContentEditable ? node.innerText : node.value, 120);
+      if (val) parts.push(`value=${val}`);
+    }
+    return parts.join(', ');
   }
 
   function collectNodes(root, out = []) {
@@ -105,23 +252,41 @@
   function observe() {
     revision++;
     elements = [];
-    for (const node of collectNodes(document)) {
+    const seen = new Set();
+    const pushNode = (node) => {
+      if (seen.has(node) || elements.length >= 64) return;
       const description = describe(node);
-      if (!description) continue;
+      if (!description) return;
       if (description.kind === 'upload') {
-        elements.push({ node, ...description });
-        if (elements.length === 64) break;
-        continue;
+        seen.add(node);
+        elements.push({ node, ...description, state: controlState(node, description.kind) });
+        return;
       }
       const rect = node.getBoundingClientRect();
       const inView = rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth;
-      if (inView) elements.push({ node, ...description });
-      if (elements.length === 64) break;
+      if (inView) {
+        seen.add(node);
+        elements.push({ node, ...description, state: controlState(node, description.kind) });
+      }
+    };
+    for (const dialog of document.querySelectorAll('[role="dialog"], [aria-modal="true"]')) {
+      if (!visible(dialog)) continue;
+      for (const node of collectNodes(dialog)) {
+        pushNode(node);
+        if (elements.length >= 64) break;
+      }
+      if (elements.length >= 64) break;
+    }
+    if (elements.length < 64) {
+      for (const node of collectNodes(document)) {
+        pushNode(node);
+        if (elements.length >= 64) break;
+      }
     }
     return {
       revision, url: location.href,
       title: clean(document.title, 160), text: visibleText(),
-      controls: elements.map(({ kind, label }, index) => ({ id: index + 1, kind, label })),
+      controls: elements.map(({ kind, label, state }, index) => (state ? { id: index + 1, kind, label, state } : { id: index + 1, kind, label })),
       images: Array.from(document.images).filter((image) => {
         if (!visible(image) || image.naturalWidth < 128 || image.naturalHeight < 128) return false;
         const rect = image.getBoundingClientRect();
@@ -131,76 +296,122 @@
     };
   }
 
+  // Browser dialogs and popovers paint above every z-index. Re-stack our
+  // non-interactive layer when a site opens another one above it.
+  function raiseCursor(event) {
+    if (!layer?.isConnected || !layer.showPopover) return;
+    if (event?.type === 'toggle' && (event.newState !== 'open' || !event.target.matches('dialog, [popover]'))) return;
+    try {
+      if (layer.matches(':popover-open')) layer.hidePopover();
+      layer.showPopover();
+    } catch {
+      layer.removeAttribute('popover');
+    }
+  }
+
+  function moveCursor(x, y) {
+    const left = Math.round(x) + 'px';
+    const top = Math.round(y) + 'px';
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // A new stage may arrive while travelling to the same destination.
+    if (!reduced && cursor.style.left === left && cursor.style.top === top) return;
+    const from = cursor.style.left && cursor.getBoundingClientRect();
+    travel?.cancel();
+    travel = undefined;
+    cursor.style.left = left;
+    cursor.style.top = top;
+    cursor.classList.remove('moving');
+    if (!from || reduced) return;
+    const dx = from.left - Math.round(x);
+    const dy = from.top - Math.round(y);
+    if (!dx && !dy) return;
+    cursor.classList.add('moving');
+    travel = cursor.animate([
+      { transform: 'translate(' + dx + 'px,' + dy + 'px)' },
+      { transform: 'translate(0,0)' },
+    ], { duration: 160, easing: 'ease-out' });
+    travel.onfinish = (event) => {
+      if (event.target !== travel) return;
+      cursor.classList.remove('moving');
+      travel = undefined;
+    };
+  }
+
   function showPointer(x, y, nextStage = stage, hold = false) {
+    clearTimeout(thinkTimer);
     stage = nextStage;
     cursorX = x;
     cursorY = y;
     if (!visualsAllowed) return;
     clearTimeout(pointerTimer);
     if (!pointer?.isConnected) {
-      symbolAnim?.cancel();
-      symbolAnim = undefined;
       pointer = document.createElement('div');
       pointer.dataset.kabinPointer = '';
       pointer.setAttribute('aria-hidden', 'true');
       pointer.style.cssText = 'all:initial!important;position:fixed!important;z-index:2147483647!important;pointer-events:none!important';
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        pointer.style.setProperty('transition', 'left 160ms ease-out, top 160ms ease-out', 'important');
-      }
+      layer = document.createElement('div');
+      layer.className = 'layer';
+      if (layer.showPopover) layer.popover = 'manual';
+      cursor = document.createElement('div');
+      cursor.className = 'cursor';
+      marker = document.createElement('div');
+      marker.className = 'marker';
       const shadow = pointer.attachShadow({ mode: 'closed' });
+      shadow.adoptedStyleSheets = [cursorStyles];
       const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       arrowPath = document.createElementNS(arrow.namespaceURI, 'path');
       badge = document.createElement('span');
       caption = document.createElement('span');
       symbol = document.createElementNS(arrow.namespaceURI, 'svg');
       arrow.setAttribute('viewBox', '0 0 24 26');
-      arrow.style.cssText = 'display:block;width:24px;height:26px;filter:drop-shadow(0 2px 5px #163d32a0)';
+      arrow.setAttribute('class', 'arrow');
       arrowPath.setAttribute('d', 'M2 2l20 12-9 1-4 9L2 2Z');
       arrowPath.setAttribute('stroke', '#e7f8ee');
       arrowPath.setAttribute('stroke-width', '2');
       arrowPath.setAttribute('stroke-linejoin', 'round');
       arrow.append(arrowPath);
       symbol.setAttribute('viewBox', '0 0 24 24');
-      symbol.style.cssText = 'display:block;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;transform-origin:center';
-      badge.style.cssText = 'position:absolute;display:flex;align-items:center;gap:6px;white-space:nowrap;padding:4px 10px;border:1px solid #c2e5d0;border-radius:12px;color:#fff;font:600 12px system-ui;box-shadow:0 3px 9px #163d325b';
-      badge.append(symbol, caption);
-      shadow.append(arrow, badge);
+      badge.className = 'badge';
+      const brand = document.createElement('b');
+      brand.textContent = 'Kabin';
+      marker.append(symbol);
+      badge.append(brand, caption);
+      cursor.append(arrow, marker, badge);
+      layer.append(cursor);
+      shadow.append(layer);
       document.documentElement.append(pointer);
+      raiseCursor();
+      document.addEventListener('toggle', raiseCursor, true);
+      document.addEventListener('fullscreenchange', raiseCursor);
     }
-    const [name, color, paths] = stages[stage] ?? stages.read;
-    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (pointer.dataset.phase !== stage && !reducedMotion) {
-      badge.animate([{ opacity: .65, transform: 'scale(0.92)' }, { opacity: 1, transform: 'scale(1)' }], { duration: 210, easing: 'ease-out' });
-    }
-    const busyStage = stage === 'read' || stage === 'think' || stage === 'wait';
-    if (busyStage && !reducedMotion && symbol) {
-      if (pointer.dataset.phase !== stage || !symbolAnim || symbolAnim.playState !== 'running') {
-        symbolAnim?.cancel();
-        const frames = stage === 'wait'
-          ? [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }]
-          : stage === 'think'
-            ? [{ transform: 'scale(1) rotate(0deg)', opacity: 1 }, { transform: 'scale(1.18) rotate(12deg)', opacity: 0.72 }, { transform: 'scale(1) rotate(0deg)', opacity: 1 }]
-            : [{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(1.16)', opacity: 0.6 }, { transform: 'scale(1)', opacity: 1 }];
-        symbolAnim = symbol.animate(frames, { duration: stage === 'wait' ? 900 : 1100, iterations: Infinity, easing: stage === 'wait' ? 'linear' : 'ease-in-out' });
+    if (pointer.dataset.phase !== stage) {
+      if (stage === 'read') readStarted = performance.now();
+      const [name, color, light, shapes] = stages[stage] ?? stages.read;
+      pointer.dataset.phase = stage;
+      cursor.classList.toggle('hover', stage === 'hover');
+      caption.textContent = name;
+      cursor.style.setProperty('--tone', color);
+      cursor.style.setProperty('--light', light);
+      symbol.setAttribute('class', stage === 'read' ? 'icon eye' : 'icon');
+      symbol.replaceChildren(...shapes.map(([d, classes]) => {
+        const path = document.createElementNS(symbol.namespaceURI, 'path');
+        path.setAttribute('d', d);
+        if (classes) path.setAttribute('class', classes);
+        return path;
+      }));
+      arrowPath.setAttribute('fill', color);
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        badge.animate([{ opacity: .75, transform: 'translateY(2px) scale(.96)' }, { opacity: 1, transform: 'none' }],
+          { duration: 180, easing: 'ease-out' });
       }
-    } else {
-      symbolAnim?.cancel();
-      symbolAnim = undefined;
     }
-    pointer.dataset.phase = stage;
-    caption.textContent = `Kabin · ${name}`;
-    badge.style.background = color;
-    badge.style.left = x > innerWidth - 215 ? 'auto' : '17px';
-    badge.style.right = x > innerWidth - 215 ? '8px' : 'auto';
-    badge.style.top = y > innerHeight - 60 ? '-30px' : '24px';
-    symbol.replaceChildren(...paths.map((d) => {
-      const p = document.createElementNS(symbol.namespaceURI, 'path');
-      p.setAttribute('d', d);
-      return p;
-    }));
-    arrowPath.setAttribute('fill', color);
-    pointer.style.setProperty('left', `${Math.round(x)}px`, 'important');
-    pointer.style.setProperty('top', `${Math.round(y)}px`, 'important');
+    marker.style.left = Math.max(2 - x, Math.min(-16, innerWidth - x - 34)) + 'px';
+    marker.style.top = Math.max(2 - y, Math.min(-16, innerHeight - y - 34)) + 'px';
+    const width = badge.offsetWidth;
+    const offset = x + 16 + width <= innerWidth - 6 ? 16 : -width - 16;
+    badge.style.left = Math.max(6 - x, offset) + 'px';
+    badge.style.top = y > innerHeight - 62 ? '-40px' : '24px';
+    moveCursor(x, y);
     if (!hold && !glow?.isConnected) pointerTimer = setTimeout(clearPointer, 1300);
   }
 
@@ -220,13 +431,25 @@
         nextY = Math.round(innerHeight / 2);
       }
     }
+    // Fast observations can finish in a single frame. Defer only the visual change.
+    if (nextStage === 'think' && pointer?.dataset.phase === 'read') {
+      const remaining = 520 - (performance.now() - readStarted);
+      if (remaining > 0) {
+        clearTimeout(thinkTimer);
+        thinkTimer = setTimeout(() => showPointer(nextX, nextY, nextStage), remaining);
+        return;
+      }
+    }
     showPointer(nextX, nextY, nextStage);
   }
 
   function clearPointer() {
     clearTimeout(pointerTimer);
-    symbolAnim?.cancel();
-    symbolAnim = undefined;
+    clearTimeout(thinkTimer);
+    document.removeEventListener('toggle', raiseCursor, true);
+    document.removeEventListener('fullscreenchange', raiseCursor);
+    travel?.cancel();
+    travel = undefined;
     pointer?.remove();
     pointer = undefined;
   }
@@ -275,21 +498,64 @@
     clearVisuals();
   }
 
+  function deepContains(container, target) {
+    for (let cur = target; cur; cur = cur.parentNode ?? cur.host) {
+      if (cur === container) return true;
+    }
+    return false;
+  }
+
+  function deepElementFromPoint(x, y) {
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    return hit;
+  }
+
   function targetFor(action, observedRevision) {
     const entry = elements[action.target - 1];
-    if (observedRevision !== revision || !entry || action.kind !== entry.kind) return;
+    if (observedRevision !== revision || !entry) return;
+    // Hover targets an existing visible control, never a hidden file input.
+    if (action.kind === 'hover' ? entry.kind === 'upload' : action.kind !== entry.kind) return;
+    if (!entry.node.isConnected) {
+      const matches = [];
+      for (const node of collectNodes(document)) {
+        const d = describe(node);
+        if (d?.kind === entry.kind && d?.label === entry.label) matches.push(node);
+      }
+      if (matches.length !== 1) return;
+      entry.node = matches[0];
+    }
     const current = describe(entry.node);
     if (current?.kind !== entry.kind || current.label !== entry.label) return;
-    const rect = entry.node.getBoundingClientRect();
+    let rect = entry.node.getBoundingClientRect();
     if (action.kind === 'upload') {
       const x = Math.min(innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
       const y = Math.min(innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
       return { ...entry, x, y };
     }
-    for (const fraction of [.5, .25, .75]) {
-      const x = Math.min(innerWidth - 1, Math.max(0, rect.left + rect.width * fraction));
+    if (rect.top < 0 || rect.bottom > innerHeight || rect.left < 0 || rect.right > innerWidth) {
+      entry.node.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
+      rect = entry.node.getBoundingClientRect();
+    }
+    for (const fy of [.5, .25, .75]) {
+      for (const fx of [.5, .25, .75]) {
+        const x = Math.min(innerWidth - 1, Math.max(0, rect.left + rect.width * fx));
+        const y = Math.min(innerHeight - 1, Math.max(0, rect.top + rect.height * fy));
+        if (deepContains(entry.node, deepElementFromPoint(x, y)) || action.kind === 'download') return { ...entry, x, y };
+      }
+    }
+    if (rect.width > 0 && rect.height > 0 && visible(entry.node)) {
+      const x = Math.min(innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
       const y = Math.min(innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
-      if (entry.node.contains(document.elementFromPoint(x, y)) || action.kind === 'download') return { ...entry, x, y };
+      const hit = deepElementFromPoint(x, y);
+      const dialog = hit?.closest?.('[role="dialog"], [aria-modal="true"]');
+      if (!dialog || deepContains(dialog, entry.node)) {
+        return { ...entry, x, y };
+      }
     }
   }
 
@@ -320,6 +586,7 @@
       return { ok: true, message: 'Đã cuộn trang.' };
     }
     if (action.kind === 'keypress') {
+      showPointer(cursorX, cursorY, action.kind);
       const target = document.activeElement || document.body;
       const key = action.key || 'Enter';
       for (const type of ['keydown', 'keypress', 'keyup']) {
@@ -332,6 +599,7 @@
       return { ok: true, message: `Đã nhấn phím ${key}.` };
     }
     if (action.kind === 'wait_for_selector') {
+      showPointer(cursorX, cursorY, action.kind);
       const deadline = Date.now() + 3000;
       while (Date.now() < deadline) {
         if (action.text && document.querySelector(action.text)) {

@@ -103,4 +103,19 @@ func TestRoutePromptExtendedAppsAndNonWebGuards(t *testing.T) {
 	if !ok || got.URL != "https://www.google.com/" || got.NavigateOnly {
 		t.Fatalf("RoutePromptWithOptions forceBrowser = %+v, %t", got, ok)
 	}
+	doraemon, ok := RoutePrompt("mở gemini rồi tạo doraemon và vào google flow tạo video 10s nhé")
+	if !ok || doraemon.URL != geminiURL || !doraemon.GenerateImage || !doraemon.DownloadImage {
+		t.Fatalf("RoutePrompt Gemini multi-step = %+v, %t", doraemon, ok)
+	}
+	flowReq, ok := RoutePrompt("mở google flow")
+	if !ok || flowReq.URL != "https://flow.google.com/" {
+		t.Fatalf("RoutePrompt Google Flow = %+v, %t", flowReq, ok)
+	}
+	multi, ok := RoutePrompt("mở chatgpt tạo ảnh doraemon và vào gg flow tạo video 10s")
+	if !ok || multi.URL != "https://chatgpt.com/" || !multi.GenerateImage || !multi.DownloadImage || !multi.SubmitPrompt || len(multi.PromptDestinations) < 2 {
+		t.Fatalf("RoutePrompt ChatGPT->Flow multi-step = %+v, %t", multi, ok)
+	}
+	if got, ok := RoutePrompt("tạo bảng kế hoạch"); ok {
+		t.Fatalf("RoutePrompt general create prompt should not hijack to browser, got %+v", got)
+	}
 }

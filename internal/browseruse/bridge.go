@@ -108,6 +108,8 @@ func (p *bridgePeer) send(message packet) error {
 	return writeJSON(p.conn, message)
 }
 
+var errBridgeDisconnected = errors.New("Chrome đã ngắt kết nối với Kabin.")
+
 func (p *bridgePeer) call(ctx context.Context, command packet) (packet, error) {
 	p.sendMu.Lock()
 	defer p.sendMu.Unlock()
@@ -117,7 +119,7 @@ func (p *bridgePeer) call(ctx context.Context, command packet) (packet, error) {
 	p.seq++
 	command.Seq = p.seq
 	if err := p.send(command); err != nil {
-		return packet{}, errors.New("Chrome đã ngắt kết nối với Kabin.")
+		return packet{}, errBridgeDisconnected
 	}
 	for {
 		select {
@@ -131,7 +133,7 @@ func (p *bridgePeer) call(ctx context.Context, command packet) (packet, error) {
 		case <-ctx.Done():
 			return packet{}, ctx.Err()
 		case <-p.done:
-			return packet{}, errors.New("Chrome đã ngắt kết nối với Kabin.")
+			return packet{}, errBridgeDisconnected
 		}
 	}
 }

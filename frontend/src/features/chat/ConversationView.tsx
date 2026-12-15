@@ -1,13 +1,27 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ConversationTitle, measureConversationTitle } from '../../components/ConversationTitle';
+import { Welcome } from './Welcome';
 import { Icon } from '../../components/Icon';
-import { runStatusText, useText } from '../../i18n';
+import { runStatusText, useLanguage, useText } from '../../i18n';
 import { useKabinStore } from '../../stores/useKabinStore';
 import type { AttachmentPreview, ChatPage, CLIStatus, ConversationRecord, PendingPermission } from '../../types/kabin';
 import { AgentReply } from './AgentReply';
 import { SentAttachments } from './SentAttachments';
 
+function formatTurnTime(ms: number | undefined, locale: 'en' | 'vi'): { short: string; full: string } {
+  if (!ms) return { short: '', full: '' };
+  const date = new Date(ms);
+  const loc = locale === 'vi' ? 'vi-VN' : 'en-US';
+  const sameDay = date.toDateString() === new Date().toDateString();
+  const short = sameDay
+    ? date.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', hour12: false })
+    : date.toLocaleDateString(loc, { day: '2-digit', month: '2-digit' }) + ' ' +
+      date.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', hour12: false });
+  return { short, full: date.toLocaleString(loc) };
+}
+
 interface Props {
+  welcomeIndex: number;
   conversation?: ConversationRecord;
   hasConversation: boolean;
   recent?: ChatPage;
@@ -20,16 +34,16 @@ interface Props {
   fetchGeneratedFile: (runId: string, agentId: string, id: number) => Promise<AttachmentPreview>;
   reload: () => void;
   onManageAgents: () => void;
-  onInspectRun: (runId: string) => void;
   onPermission: (request: PendingPermission) => void;
-  revealRunId?: string;
-  onRunRevealed: () => void;
   onAnswerClarification?: (runId: string, question: string, answer: string) => Promise<void>;
+  onEditPrompt?: (prompt: string) => void;
 }
 
-export function ConversationView({ conversation, hasConversation, recent, archive, failure, nextBefore, clis,
-  loadOlder, fetchPreviews, fetchGeneratedFile, reload, onManageAgents, onAnswerClarification, onInspectRun, onPermission, revealRunId, onRunRevealed }: Props) {
+export function ConversationView({ welcomeIndex, conversation, hasConversation, recent, archive, failure, nextBefore, clis,
+  loadOlder, fetchPreviews, fetchGeneratedFile, reload, onManageAgents, onAnswerClarification, onEditPrompt, onPermission }: Props) {
   const t = useText();
+  const locale = useLanguage((s) => s.locale);
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -68,16 +82,6 @@ export function ConversationView({ conversation, hasConversation, recent, archiv
     prependAnchor.current = undefined;
   }, [firstRunId]);
 
-  useEffect(() => {
-    if (!revealRunId) return;
-    const article = document.getElementById(`chat-turn-${revealRunId}`);
-    if (!article || !scroller.current?.contains(article)) return;
-    follow.current = false;
-    article.scrollIntoView({ block: 'start' });
-    article.focus({ preventScroll: true });
-    onRunRevealed();
-  }, [revealRunId, firstRunId, onRunRevealed]);
-
   const showOlder = async () => {
     const pane = scroller.current;
     if (!pane || loadingOlder) return;
@@ -96,14 +100,14 @@ export function ConversationView({ conversation, hasConversation, recent, archiv
 
   return (
     <section className="chat-page" aria-label={t('chat')}>
-      <header className="chat-heading">
+      {hasConversation && <header className="chat-heading">
         <Icon name="message" />
         <h1 key={conversation?.id} className="text-enter text-accent"
           tabIndex={conversation?.title ? 0 : undefined} title={conversation?.title}
           onPointerEnter={measureConversationTitle} onFocus={measureConversationTitle}>
           <ConversationTitle title={conversation?.title || t('chat')} />
         </h1>
-      </header>
+      </header>}
       <div className="chat-history" ref={scroller} onScroll={({ currentTarget: el }) => {
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100;
         setShowLatest(!follow.current);
@@ -116,11 +120,7 @@ export function ConversationView({ conversation, hasConversation, recent, archiv
         {nextBefore > 0 && <button className="chat-load-older" type="button" disabled={loadingOlder}
           onClick={() => void showOlder()}>{t('olderMessages')}</button>}
         {turns.length === 0 && !failure && (!hasConversation || recent) && (
-          <div className="chat-empty">
-            <span><Icon name="message" /></span>
-            <h2 className="text-accent">{t('chatEmptyTitle')}</h2>
-            <p>{t('chatEmptyDescription')}</p>
-          </div>
+          <Welcome key={welcomeIndex} />
         )}
         {turns.map((turn) => {
           const live = turn.runId === mostRecent?.runId && turn.status === 'WaitingWorkers';
@@ -129,8 +129,33 @@ export function ConversationView({ conversation, hasConversation, recent, archiv
               <div className="chat-user">
                 <div className="chat-user-meta">
                   <span>{t('chatYou')}</span>
-                  <button type="button" aria-label={t('chatOpenPipeline')} title={t('chatOpenPipeline')}
-                    onClick={() => onInspectRun(turn.runId)}><Icon name="branch" /></button>
+                  <div className="chat-user-actions">
+                    {(() => {
+                      const time = formatTurnTime(turn.startedAt, locale);
+                      return time.short ? <span className="chat-turn-time" title={time.full}>{time.short}</span> : null;
+                    })()}
+                    {turn.prompt && (
+                      <>
+                        <button type="button"
+                          aria-label={t(copiedTurnId === turn.runId ? 'copied' : 'copyPrompt')}
+                          title={t(copiedTurnId === turn.runId ? 'copied' : 'copyPrompt')}
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(turn.prompt).then(() => {
+                              setCopiedTurnId(turn.runId);
+                              setTimeout(() => setCopiedTurnId((cur) => cur === turn.runId ? null : cur), 1500);
+                            }).catch(() => {});
+                          }}>
+                          <Icon name={copiedTurnId === turn.runId ? 'check' : 'copy'} />
+                        </button>
+                        {onEditPrompt && (
+                          <button type="button" aria-label={t('editPrompt')} title={t('editPrompt')}
+                            onClick={() => onEditPrompt(turn.prompt)}>
+                            <Icon name="pencil" />
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
                 {turn.prompt && <p>{turn.prompt}</p>}
                 {!!turn.attachments?.length && <SentAttachments runId={turn.runId} names={turn.attachments}

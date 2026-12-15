@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { AttachmentList } from '../features/chat/AttachmentList';
 import { maxAttachmentBytes, maxAttachments, readPromptAttachment } from '../features/chat/attachments';
+import { STTClient } from '../features/stt/sttClient';
 import { availabilityText, useText } from '../i18n';
 import { composerAgentIssue, maxFanOutAgents, useKabinStore } from '../stores/useKabinStore';
-import type { AgentPromptOptions, AvailabilityStatus, BrowserTask, ChatTurn, DefaultACPConfig, PromptAttachment, PromptPreference } from '../types/kabin';
+import type { AgentPromptOptions, AvailabilityStatus, BrowserTask, ChatTurn, DefaultACPConfig, PromptAttachment, PromptPreference, STTConfig } from '../types/kabin';
 import { ChoiceSelect } from './ChoiceSelect';
 import { Icon } from './Icon';
 import { PromptOptionsPanel } from './PromptOptionsPanel';
@@ -12,6 +13,7 @@ interface PromptComposerProps {
   hidden?: boolean;
   browserTask: BrowserTask | null;
   canRouteBrowser: boolean;
+  onGetSTTConfig?: () => Promise<STTConfig>;
   forceBrowser?: boolean;
   onToggleForceBrowser?: () => void;
   onShowBrowserPermission: (id: string) => Promise<void>;
@@ -44,9 +46,17 @@ interface PromptComposerProps {
 
 const runningStatuses = ['Snapshotting', 'FanOut', 'WaitingWorkers', 'OverlapCheck'];
 type Action = 'send' | 'stop' | 'apply' | 'browser';
+type STTState = 'idle' | 'warming' | 'listening' | 'finalizing' | 'countdown';
+
+function joinDraft(base: string, addition: string): string {
+  const trimmed = addition.trim();
+  if (!trimmed) return base;
+  if (!base.trim()) return trimmed;
+  return /\s$/.test(base) ? base + trimmed : `${base} ${trimmed}`;
+}
 
 export function PromptComposer({
-  hidden, browserTask, canRouteBrowser, forceBrowser = false, onToggleForceBrowser, onShowBrowserPermission, onResolveBrowserPermission, draft, setDraft, attachments, setAttachments, preferences, onPreference, fetchPromptOptions, defaultAcp, onSetDefault,
+  hidden, browserTask, canRouteBrowser, onGetSTTConfig, forceBrowser = false, onToggleForceBrowser, onShowBrowserPermission, onResolveBrowserPermission, draft, setDraft, attachments, setAttachments, preferences, onPreference, fetchPromptOptions, defaultAcp, onSetDefault,
   inputRef, onSend, onCancel, onApply, allowApply, onSelectProject,
   onManageAgents, onStartFresh, pickingProject, projectError,
   historyLoading, connectingAgents, updatingAgent, retryTurn, onRefreshAgents,
@@ -56,10 +66,16 @@ export function PromptComposer({
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [sendError, setSendError] = useState(false);
-  const [panel, setPanel] = useState<'agent' | 'models' | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [panel, setPanel] = useState<'tools' | 'agent' | 'models' | null>(null);
   const [readingFiles, setReadingFiles] = useState(false);
+  const [sttState, setSttState] = useState<STTState>('idle');
+  const sttClientRef = useRef<STTClient | null>(null);
+  const baseDraftRef = useRef('');
+  const countdownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const controls = useRef<HTMLDivElement>(null);
+  const toolsTrigger = useRef<HTMLButtonElement>(null);
   const agentTrigger = useRef<HTMLButtonElement>(null);
   const modelsTrigger = useRef<HTMLButtonElement>(null);
   const project = useKabinStore((s) => s.projects.find((p) => p.id === s.selectedProjectId));
@@ -116,10 +132,35 @@ export function PromptComposer({
   }, [panel]);
 
   useEffect(() => {
-    if (!inputRef.current) return;
-    inputRef.current.style.height = 'auto';
-    inputRef.current.style.height = `${inputRef.current.scrollHeight}px`;
-  }, [draft, inputRef]);
+    const input = inputRef.current;
+    if (!input || hidden || CSS.supports('field-sizing', 'content')) return;
+    const resize = () => {
+      input.style.height = 'auto';
+      input.style.height = `${input.scrollHeight}px`;
+    };
+    resize();
+    let width = input.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (input.clientWidth === width) return;
+      width = input.clientWidth;
+      resize();
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [draft, hidden, expanded, inputRef]);
+
+  useEffect(() => () => {
+    sttClientRef.current?.dispose();
+    if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (isRunning && sttState === 'countdown') {
+      if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+      setSttState('idle');
+    }
+  }, [isRunning, sttState]);
 
   const runAction = async (action: Action, invoke: () => Promise<void>) => {
     if (pendingRef.current) return;
@@ -137,6 +178,12 @@ export function PromptComposer({
       pendingRef.current = false;
       setPending(null);
     }
+  };
+
+  const runTool = (action: () => void) => {
+    setPanel(null);
+    toolsTrigger.current?.focus();
+    action();
   };
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -172,7 +219,7 @@ export function PromptComposer({
 
   return (
     <div className="composer-dock" hidden={hidden}>
-      <form className="composer-frame" onSubmit={submit} aria-label={t('promptComposer')}>
+      <form className="composer-frame" data-expanded={expanded} onSubmit={submit} aria-label={t('promptComposer')}>
         {browserTask && <div className="browser-task-status"><Icon name="globe" />
           <span role="status">{browserTask.phase === 'permission' ? t('browserSitePermission', { host: browserTask.host }) :
             browserTask.phase === 'confirm_action' ? t('browserConfirmAction', {
@@ -200,15 +247,6 @@ export function PromptComposer({
           event.target.value = '';
           void addFiles(files);
         }} />
-        <div className="composer-context">
-          {project ? (
-            <span className="context-chip" title={project.repoDir}><Icon name="folder" /><span>{project.name}</span></span>
-          ) : (
-            <button type="button" className="context-chip context-action" onClick={onSelectProject} disabled={pickingProject}>
-              <Icon name="folder" /> {t(pickingProject ? 'opening' : 'chooseRepository')} <Icon name="plus" />
-            </button>
-          )}
-        </div>
         {attachments.length > 0 && <div className="composer-attachments">
           <AttachmentList files={attachments} removeDisabled={isRunning || pending === 'send' || readingFiles}
             onRemove={(index) => setAttachments(attachments.filter((_, item) => item !== index))} />
@@ -220,20 +258,59 @@ export function PromptComposer({
           ref={inputRef}
           rows={1}
           value={draft}
-          readOnly={pending === 'send' || isRunning || readingFiles}
+          readOnly={pending === 'send' || isRunning || readingFiles || sttState === 'listening' || sttState === 'finalizing'}
           onChange={(event) => {
+            if (sttState === 'countdown') {
+              if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current);
+              countdownTimerRef.current = null;
+              setSttState('idle');
+            }
             setDraft(event.target.value);
             setError(null);
             setSendError(false);
           }}
           onKeyDown={(event) => {
+            if (sttState === 'countdown' && event.key === 'Escape') {
+              event.preventDefault();
+              if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current);
+              countdownTimerRef.current = null;
+              setSttState('idle');
+              return;
+            }
+            if (event.key === 'Escape' && expanded) {
+              setExpanded(false);
+              return;
+            }
             if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();
+            if (sttState === 'countdown') {
+              if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current);
+              countdownTimerRef.current = null;
+              setSttState('idle');
+            }
             if (canSend) event.currentTarget.form?.requestSubmit();
           }}
           placeholder={t('promptPlaceholder')}
           aria-describedby={issue ? 'prompt-hint composer-availability' : 'prompt-hint'}
         />
+
+        {sttState === 'countdown' && (
+          <div className="stt-countdown" role="status">
+            <span>{t('sttCountdown')}</span>
+            <button type="button" onClick={() => {
+              if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current);
+              countdownTimerRef.current = null;
+              setSttState('idle');
+              if (canSend) void runAction('send', () => onSend(draft.trim()));
+            }}>{t('sttSendNow')}</button>
+            <button type="button" onClick={() => {
+              if (countdownTimerRef.current) clearTimeout(countdownTimerRef.current);
+              countdownTimerRef.current = null;
+              setSttState('idle');
+              inputRef.current?.focus();
+            }}>{t('sttCancel')}</button>
+          </div>
+        )}
 
         {displayedError && <p className="composer-error" role="alert">{displayedError}</p>}
         {hasRetry && (
@@ -257,30 +334,40 @@ export function PromptComposer({
             if (event.key !== 'Escape' || !panel) return;
             event.stopPropagation();
             setPanel(null);
-            (panel === 'agent' ? agentTrigger : modelsTrigger).current?.focus();
+            (panel === 'tools' ? toolsTrigger : panel === 'agent' ? agentTrigger : modelsTrigger).current?.focus();
           }}>
-            <button type="button" className="composer-control composer-attach" aria-label={t('attachFiles')} title={t('attachFiles')}
-              disabled={isRunning || pending === 'send' || readingFiles} onClick={() => fileInput.current?.click()}>
-              <Icon name="paperclip" />
+            <button type="button" className="composer-control tools-trigger" ref={toolsTrigger}
+              aria-label={t('promptTools')} title={t('promptTools')} aria-expanded={panel === 'tools'}
+              aria-controls="composer-tools" onClick={() => setPanel(panel === 'tools' ? null : 'tools')}>
+              <Icon name="plus" />
             </button>
-            {canRouteBrowser && onToggleForceBrowser && (
-              <button type="button" className={`composer-control${forceBrowser ? ' context-action' : ''}`}
-                aria-pressed={forceBrowser} disabled={isRunning || pending === 'send'}
-                onClick={onToggleForceBrowser}>
-                <Icon name="globe" /> {t('browserModeToggle')}
+            <div id="composer-tools" className="composer-popover tools-popover menu-surface" role="group"
+              aria-label={t('promptTools')} hidden={panel !== 'tools'} {...(panel !== 'tools' ? { inert: '' } : {})}>
+              <button type="button" className="menu-row" disabled={isRunning || pending === 'send' || readingFiles}
+                onClick={() => runTool(() => fileInput.current?.click())}>
+                <Icon name="paperclip" />{t('attachFiles')}
               </button>
-            )}
-            <div className="composer-permission" data-preset={preset}>
-              <ChoiceSelect label={t('permissions')} value={preset} sidebar icon="shield" iconOnly
-                compactLabel={t(preset === 'worktree_edits' ? 'worktreeEditsShort' : 'askAllShort')}
-                disabled={isRunning || pending === 'send'}
-                onChange={(value) => {
-                  if (value === 'ask_all' || value === 'worktree_edits') setPreset(value);
-                }} options={[
-                  { value: 'ask_all', label: t('askAll'), detail: t('askAllDetail') },
-                  { value: 'worktree_edits', label: t('worktreeEdits'), detail: t('worktreeEditsDetail') },
-                  { value: 'full_access', label: t('fullAccess'), detail: t('fullAccessUnavailable'), disabled: true },
-                ]} />
+              {project ? (
+                <div className="tool-repository" title={project.repoDir}>
+                  <Icon name="folder" /><span>{project.name}</span>
+                </div>
+              ) : (
+                <button type="button" className="menu-row" disabled={pickingProject}
+                  onClick={() => runTool(onSelectProject)}>
+                  <Icon name="folder" />{t(pickingProject ? 'opening' : 'chooseRepository')}
+                </button>
+              )}
+              {canRouteBrowser && onToggleForceBrowser && (
+                <button type="button" className="menu-row" aria-pressed={forceBrowser}
+                  disabled={isRunning || pending === 'send'} onClick={() => runTool(onToggleForceBrowser)}>
+                  <Icon name="globe" />{t('browserModeToggle')}
+                  <span className="browser-switch" aria-hidden="true" />
+                </button>
+              )}
+              <button type="button" className="menu-row" aria-controls="prompt-input" aria-expanded={expanded}
+                onClick={() => runTool(() => { setExpanded(value => !value); inputRef.current?.focus(); })}>
+                <Icon name={expanded ? 'minimize' : 'maximize'} />{t(expanded ? 'collapsePrompt' : 'expandPrompt')}
+              </button>
             </div>
             <div className="composer-picker">
               <button type="button" ref={agentTrigger} className="composer-control agent-trigger"
@@ -355,10 +442,117 @@ export function PromptComposer({
                 onPreference={onPreference} fetchOptions={fetchPromptOptions}
                 defaultAcp={defaultAcp} onSetDefault={onSetDefault} />
             </div>
-
+            {canRouteBrowser && onToggleForceBrowser && forceBrowser && (
+              <button type="button" className="composer-control composer-browser" aria-pressed="true"
+                aria-label={t('browserModeToggle')} title={t('disableBrowserMode')}
+                disabled={isRunning || pending === 'send'} onClick={onToggleForceBrowser}>
+                <Icon name="globe" /><span>{t('browserModeToggle')}</span><Icon name="close" />
+              </button>
+            )}
           </div>
 
           <div className="composer-actions">
+            <div className="composer-permission" data-preset={preset}>
+              <ChoiceSelect label={t('permissions')} value={preset} sidebar icon="shield" iconOnly
+                compactLabel={t(preset === 'full_access' ? 'fullAccessShort' : preset === 'worktree_edits' ? 'worktreeEditsShort' : 'askAllShort')}
+                disabled={isRunning || pending === 'send'}
+                onChange={(value) => {
+                  if (value === 'ask_all' || value === 'worktree_edits' || (value === 'full_access' && canRouteBrowser)) setPreset(value);
+                }} options={[
+                  { value: 'ask_all', label: t('askAll'), detail: t('askAllDetail') },
+                  { value: 'worktree_edits', label: t('worktreeEdits'), detail: t('worktreeEditsDetail') },
+                  {
+                    value: 'full_access',
+                    label: t('fullAccess'),
+                    detail: t(canRouteBrowser ? 'fullAccessBrowserDetail' : 'fullAccessUnavailable'),
+                    disabled: !canRouteBrowser,
+                  },
+                ]} />
+            </div>
+            {onGetSTTConfig && (
+              <button
+                type="button"
+                className={`composer-control composer-mic${sttState === 'listening' || sttState === 'warming' ? ' active' : ''}`}
+                aria-pressed={sttState === 'listening' || sttState === 'warming'}
+                aria-label={t(sttState === 'listening' || sttState === 'warming' ? 'sttStop' : 'sttMic')}
+                title={t(sttState === 'warming' ? 'sttWarming' : sttState === 'listening' ? 'sttListening' : sttState === 'finalizing' ? 'sttFinalizing' : 'sttMic')}
+                disabled={isRunning || pending === 'send' || readingFiles || sttState === 'warming' || sttState === 'finalizing'}
+                onClick={() => {
+                  if (countdownTimerRef.current) {
+                    clearTimeout(countdownTimerRef.current);
+                    countdownTimerRef.current = null;
+                  }
+                  if (sttState === 'listening') {
+                    setSttState('finalizing');
+                    sttClientRef.current?.stop();
+                    return;
+                  }
+                  if (sttState === 'warming' || sttState === 'finalizing') {
+                    return;
+                  }
+                  if (sttState === 'countdown') {
+                    setSttState('idle');
+                  }
+                  setError(null);
+                  setSendError(false);
+                  baseDraftRef.current = draft;
+                  setSttState('warming');
+                  const initialPrompt = `${project?.name ? `Dự án ${project.name}. ` : ''}Mở Gemini, Google Flow, Kabin, Wails, tạo ảnh, tạo video, sửa code TypeScript, React, Python.`.slice(0, 200);
+                  void (async () => {
+                    try {
+                      const cfg = await onGetSTTConfig();
+                      if (!cfg.ready) {
+                        setSttState('idle');
+                        setError(cfg.error || 'Dịch vụ Speech-to-Text chưa sẵn sàng.');
+                        return;
+                      }
+                      const client = sttClientRef.current ?? new STTClient();
+                      sttClientRef.current = client;
+                      await client.start(cfg, initialPrompt, {
+                        onState: (next) => {
+                          if (next === 'listening') setSttState('listening');
+                          else if (next === 'finalizing') setSttState('finalizing');
+                          else if (next === 'idle') setSttState((cur) => cur === 'countdown' ? cur : 'idle');
+                        },
+                        onPartial: (text) => setDraft(joinDraft(baseDraftRef.current, text)),
+                        onSegment: (text) => {
+                          baseDraftRef.current = joinDraft(baseDraftRef.current, text);
+                          setDraft(baseDraftRef.current);
+                        },
+                        onFinal: (text) => {
+                          const finalDraft = joinDraft(baseDraftRef.current, text);
+                          setDraft(finalDraft);
+                          const st = useKabinStore.getState();
+                          const liveCanDispatch = canRouteBrowser && Boolean(finalDraft.trim()) && !attachments.length && !retryTurn;
+                          const liveIssue = composerAgentIssue(st, retryCLIs);
+                          const liveRunning = Boolean(browserTask) || runningStatuses.includes(st.runStatus);
+                          const liveCanSend = Boolean(finalDraft.trim()) && !pendingRef.current && !readingFiles && !liveRunning && !historyLoading && !updatingAgent && (liveCanDispatch || !liveIssue);
+                          if (liveCanSend) {
+                            setSttState('countdown');
+                            countdownTimerRef.current = setTimeout(() => {
+                              countdownTimerRef.current = null;
+                              setSttState('idle');
+                              void runAction('send', () => onSend(finalDraft.trim()));
+                            }, 1000);
+                          } else {
+                            setSttState('idle');
+                          }
+                        },
+                        onError: (msg) => {
+                          setSttState('idle');
+                          setError(msg);
+                        },
+                      });
+                    } catch (err) {
+                      setSttState('idle');
+                      setError(err instanceof Error ? err.message : String(err));
+                    }
+                  })();
+                }}
+              >
+                <Icon name={sttState === 'listening' || sttState === 'warming' ? 'micOff' : 'mic'} />
+              </button>
+            )}
             {activeConversationId && allowApply && Boolean(project?.repoDir) && runStatus === 'ReadyForApply' && !canStartFresh && (
               <button type="button" className="apply-action" disabled={Boolean(pending)}
                 aria-label={t(pending === 'apply' ? 'applying' : 'applyChanges')} title={t('applyChanges')}

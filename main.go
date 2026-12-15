@@ -15,9 +15,13 @@ func main() {
 	app := NewApp()
 
 	err := wails.Run(&options.App{
-		Title:  "Kabin — AI Agent Control Center",
-		Width:  1280,
-		Height: 820,
+		Title:     "Kabin — AI Agent Control Center",
+		Width:     1280,
+		Height:    820,
+		MinWidth:  720,
+		MinHeight: 540,
+		MaxWidth:  3840,
+		MaxHeight: 2160,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

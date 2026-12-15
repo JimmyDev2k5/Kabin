@@ -230,11 +230,11 @@
 .chat-heading h1 { font-size: 1rem; font-weight: 700; }
 .chat-history { padding-top: 32px; }
 .chat-user {
-  padding: 10px 17px 15px; border-radius: 20px 20px 5px 20px;
+  padding: 9px 15px; border-radius: 17px 17px 5px 17px;
   background: linear-gradient(120deg, var(--color-tint), var(--color-tint-hover));
   border-color: var(--line); box-shadow: var(--lift);
 }
-.chat-reply { padding: 18px 20px; background: var(--glass); border: 1px solid var(--line); border-radius: 6px 22px 22px; box-shadow: var(--lift); }
+.chat-reply { padding: 12px 17px 14px; background: var(--glass); border: 1px solid var(--line); border-radius: 6px 18px 18px; box-shadow: var(--lift); }
 .chat-reply-body > .chat-answer { background: none; border: none; border-radius: 0; box-shadow: none; padding: 0; }
 .chat-reply-header strong { font-weight: 750; }
 .chat-agent-avatar { width: 38px; }
@@ -351,9 +351,7 @@
   .sky { background-size: cover; }
   .welcome-bottom { padding-inline: 10px; }
   .workspace-header .workspace-nav button { min-width: 28px; }
-  .chat-user-actions { opacity: 1; }
   .chat-user { max-width: 100%; }
-  .chat-user-meta { flex-wrap: wrap; gap: 2px; }
 }
 [data-theme="midnight"] :is(.apply-action, .stop-action, .chat-permissions button):enabled:hover { background: var(--color-muted); }
 @media (forced-colors: active) {

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { CliSetupModal } from './components/CliSetupModal';
+import { DeleteChatDialog, type DeleteTarget } from './components/DeleteChatDialog';
 import { Icon, type IconName } from './components/Icon';
 import { PermissionBanner } from './components/PermissionBanner';
 import { PromptComposer } from './components/PromptComposer';
@@ -147,6 +148,7 @@ export function App() {
   const [updatingAgent, setUpdatingAgent] = useState<string | null>(null);
   const [drafts, setDrafts] = useDrafts();
   const [welcomeIndex, setWelcomeIndex] = useState(0);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [permissionRequest, setPermissionRequest] = useState<{ id: string; conversationId: string | null }>();
   const [browserTask, setBrowserTask] = useState<BrowserTask | null>(null);
   const [preferences, setPreferences] = usePromptPreferences();
@@ -631,22 +633,24 @@ export function App() {
     requestAnimationFrame(() => promptRef.current?.focus());
   };
 
-  const handleDeleteConversation = useCallback(async (convId: string) => {
-    if (!window.confirm(translate(locale, 'confirmDeleteConversation'))) return;
-    await getAppBridge().DeleteConversation?.(convId);
+  const deleteChats = async (target: DeleteTarget) => {
+    const bridge = getAppBridge();
+    if (target.kind === 'all') {
+      if (!bridge.ClearAllChats) throw new Error('ClearAllChats unavailable');
+      await bridge.ClearAllChats();
+    } else {
+      if (!bridge.DeleteConversation) throw new Error('DeleteConversation unavailable');
+      await bridge.DeleteConversation(target.chat.id);
+    }
     const state = useKabinStore.getState();
-    if (state.activeConversationId === convId) {
+    if (target.kind === 'all' || state.activeConversationId === target.chat.id) {
       startNewConversation(state.selectedProjectId);
     }
-    await refreshConversations();
-  }, [locale, refreshConversations, startNewConversation]);
-
-  const handleClearAllChats = useCallback(async () => {
-    if (!window.confirm(translate(locale, 'confirmClearAllChats'))) return;
-    await getAppBridge().ClearAllChats?.();
-    startNewConversation(useKabinStore.getState().selectedProjectId);
-    await refreshConversations();
-  }, [locale, refreshConversations, startNewConversation]);
+    // A failed list refresh must not prompt the user to repeat a completed deletion.
+    setConversations(target.kind === 'all' ? [] : state.conversations.filter(chat => chat.id !== target.chat.id));
+    setDeleteTarget(null);
+    void refreshConversations().catch(() => {});
+  };
 
   const handleSetDefaultACP = useCallback(async (cfg: DefaultACPConfig) => {
     await getAppBridge().SetDefaultACP?.(cfg);
@@ -658,8 +662,9 @@ export function App() {
     <div className="app-shell">
       <Sidebar onAddProject={() => void handleAddProject()} onOpenCLIs={() => openAgents()}
         pickingProject={pickingProject} onNewConversation={startFresh}
-        onDeleteConversation={(convId) => void handleDeleteConversation(convId)}
-        onClearAllChats={() => void handleClearAllChats()} />
+        onRequestDelete={setDeleteTarget} />
+      {deleteTarget && <DeleteChatDialog target={deleteTarget} onCancel={() => setDeleteTarget(null)}
+        onConfirm={deleteChats} />}
 
       <div className="workspace-shell" data-view={activeTab} data-welcome={welcome}>
         {activeTab === 'chat' && <div className="sky" aria-hidden="true">

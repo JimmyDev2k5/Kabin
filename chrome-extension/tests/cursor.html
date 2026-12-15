@@ -35,7 +35,7 @@
     const frame = document.createElement('iframe');
     frame.title = stage;
     // Anchor the thinking cursor at the same location as the other examples.
-    frame.srcdoc = `<style>input{position:absolute;left:24px;top:35px;width:2px;height:2px;border:0;padding:0;opacity:0}</style>
+    frame.srcdoc = `<style>input{position:absolute;left:24px;top:35px;width:2px;height:2px;border:0;padding:0;opacity:.01}</style>
       <input tabindex="-1"><script src="../page.js"><\/script>
       <script>kabinBrowserPage.beginRun();
       document.querySelector('[data-kabin-glow]').style.setProperty('display','none','important');

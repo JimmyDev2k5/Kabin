@@ -1,7 +1,9 @@
 (() => {
   if (globalThis.kabinBrowserPage) return;
 
-  const selector = 'button, a[href], input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="textbox"], [role="searchbox"], [role="menuitem"]';
+  const clickable = 'button, summary, [role="button"], [role="link"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="option"], input:is([type="submit"], [type="button"], [type="radio"], [type="checkbox"])';
+  const selector = clickable + ', a[href], input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="searchbox"]';
+  const overlay = 'dialog[open], [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [popover]';
   // Each path can move independently inside the same 24px icon.
   const tray = ['M3 16v3q0 2 2 2h14q2 0 2-2v-3'];
   const stages = {
@@ -120,6 +122,8 @@
 
   let elements = [];
   let revision = 0;
+  let observedURL;
+  let observedFocus;
   let pointer;
   let pointerTimer;
   let glow;
@@ -137,15 +141,19 @@
   let caption;
   let symbol;
   let thinkTimer;
+  let readTimer;
+  let thinkAfterRead = false;
+  let actionUntil = 0;
   let readStarted;
   let arrowPath;
 
   const clean = (text, size) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, size);
   const label = (node) => clean(node.getAttribute('aria-label') ||
-    node.getAttribute('aria-labelledby')?.split(/\s+/).map((id) => document.getElementById(id)?.textContent).join(' ') || node.getAttribute('title') ||
+    node.getAttribute('aria-labelledby')?.split(/\s+/).map((id) => node.getRootNode().getElementById(id)?.textContent).join(' ').trim() || node.getAttribute('title') ||
     node.getAttribute('data-tooltip') ||
     node.getAttribute('placeholder') || node.getAttribute('data-placeholder') ||
     (node.labels ? Array.from(node.labels, (item) => item.innerText).join(' ') : '') ||
+    (node.matches('input[type="submit"], input[type="button"]') ? node.value : '') ||
     (node.isContentEditable ? '' : node.innerText) ||
     node.querySelector?.('img[alt]')?.getAttribute('alt') ||
     node.querySelector?.('svg title')?.textContent ||
@@ -153,12 +161,11 @@
 
   function visible(node) {
     return node.isConnected && node.getClientRects().length !== 0 &&
-      node.checkVisibility({ visibilityProperty: true }) && !node.closest('[inert], [aria-hidden="true"]');
+      node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !node.closest('[inert], [aria-hidden="true"]');
   }
 
   function writable(node) {
-    const hints = [node.getAttribute('autocomplete'), label(node)].join(' ');
-    if (/password|passcode|one-time-code|\botp\b|credit.card|cc-|mật khẩu|mã xác minh|số thẻ/i.test(hints) || node.readOnly) return false;
+    if (node.readOnly || node.getAttribute('aria-readonly') === 'true' || isSensitiveField(node)) return false;
     if (node.isContentEditable || node instanceof HTMLTextAreaElement) return true;
     return node instanceof HTMLInputElement && ['text', 'search', 'url'].includes(node.type);
   }
@@ -169,47 +176,64 @@
 
   function describe(node) {
     if (node instanceof HTMLInputElement && node.type === 'file') {
-      if (node.disabled || node.closest('[inert], [aria-disabled="true"]')) return;
+      if (node.matches(':disabled') || node.closest('[inert], [aria-disabled="true"]')) return;
       return { kind: 'upload', label: label(node) || 'Chọn tệp tải lên' };
     }
     if (!visible(node) || node.matches(':disabled, [aria-disabled="true"]') || node.closest('[aria-disabled="true"]')) return;
     if (node instanceof HTMLSelectElement) return { kind: 'select', label: label(node) || 'Danh sách chọn' };
-    if (writable(node)) return { kind: 'fill', label: label(node) || (searchField(node) ? 'Ô tìm kiếm' : 'Ô nhập văn bản') };
+    if ((node.isContentEditable || node instanceof HTMLTextAreaElement || node instanceof HTMLInputElement) && writable(node)) {
+      return { kind: 'fill', label: label(node) || (searchField(node) ? 'Ô tìm kiếm' : 'Ô nhập văn bản') };
+    }
+    if (node instanceof HTMLInputElement && isSensitiveField(node)) return;
     const name = label(node);
     if (node instanceof HTMLAnchorElement) {
       if (!['http:', 'https:'].includes(node.protocol)) return;
       return { kind: node.hasAttribute('download') ? 'download' : 'click', label: name || 'Liên kết' };
     }
-    if (node.matches('button, [role="button"], [role="link"], [role="menuitem"], input[type="submit"], input[type="button"]')) {
+    if (node.matches(clickable)) {
       const downloads = /\bdownload\b|tải xuống|tải (?:ảnh|hình ảnh|tệp)|lưu ảnh/i.test(name);
       return { kind: downloads ? 'download' : 'click', label: name || 'Nút không có nhãn' };
     }
   }
 
   function visibleTextFrom(root, budget) {
-    if (!root || budget.scanned >= 8000 || budget.text.length >= 16000) return;
+    if (!root || budget.scanned >= 32000 || budget.text.length >= 16000) return;
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
-    for (let node = walk.nextNode(); node && budget.scanned < 8000 && budget.text.length < 16000; node = walk.nextNode()) {
+    const width = innerWidth, height = innerHeight;
+    for (let node = walk.nextNode(); node && budget.scanned < 32000 && budget.text.length < 16000; node = walk.nextNode()) {
       budget.scanned++;
       const parent = node.parentElement;
-      if (!node.data.trim() || !parent || parent.closest('script, style, noscript, textarea, [contenteditable]') || !visible(parent)) continue;
+      if (!parent || !node.data.trim()) continue;
+      // Filter off-screen text before walking ancestors or checking styles.
+      const box = parent.getBoundingClientRect();
+      if (box.height && (box.bottom <= 0 || box.top >= height || box.right <= 0 || box.left >= width)) continue;
+      if (parent.closest('script, style, noscript, textarea, [contenteditable]') || !visible(parent)) continue;
       range.selectNodeContents(node);
       const bounds = range.getBoundingClientRect();
-      if (bounds.bottom > 0 && bounds.top < innerHeight && bounds.right > 0 && bounds.left < innerWidth) {
+      if (bounds.bottom > 0 && bounds.top < height && bounds.right > 0 && bounds.left < width) {
         budget.text += clean(node.data, 1000) + '\n';
       }
     }
-    for (const el of root.querySelectorAll('*')) {
-      if (budget.scanned >= 8000 || budget.text.length >= 16000) break;
-      if (el.shadowRoot) visibleTextFrom(el.shadowRoot, budget);
-    }
   }
 
-  function visibleText() {
+  // Discover open shadow roots once per observation. A cached tree would miss
+  // controls mounted by a SPA between two actions.
+  function pageRoots() {
+    const roots = [document];
+    for (const root of roots) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.shadowRoot) roots.push(node.shadowRoot);
+      }
+    }
+    return roots;
+  }
+
+  function visibleText(roots = pageRoots()) {
     if (!document.body) return '';
     const budget = { scanned: 0, text: '' };
-    visibleTextFrom(document.body, budget);
+    for (const root of roots) visibleTextFrom(root === document ? document.body : root, budget);
     return budget.text.slice(0, 16000);
   }
 
@@ -218,12 +242,31 @@
     return /password|passcode|one-time-code|\botp\b|credit.card|cc-|cvv|cvc|mật khẩu|mã xác minh|số thẻ/i.test(hints);
   }
 
+  function controlGroup(node) {
+    const context = node.closest('tr, [role="row"], [role="listitem"], li, article, [role="dialog"], [role="group"]');
+    const group = context?.getAttribute('aria-label') || context?.querySelector('th, h1, h2, h3, [role="heading"]')?.textContent;
+    return clean(group, 64);
+  }
+
   function controlState(node, kind) {
     const parts = [];
+    if (node === observedFocus) parts.push('focused');
+    if (node.role) parts.push(clean(node.role, 24));
+    const group = controlGroup(node);
+    if (group) parts.push('in=' + group);
     if (node.getAttribute('aria-selected') === 'true') parts.push('selected');
     if (node.getAttribute('aria-checked') === 'true' || node.checked === true) parts.push('checked');
     const expanded = node.getAttribute('aria-expanded');
     if (expanded === 'true' || expanded === 'false') parts.push(`expanded=${expanded}`);
+    if (node.hasAttribute('aria-pressed')) parts.push('pressed=' + node.getAttribute('aria-pressed'));
+    if (kind === 'select') {
+      const choices = [];
+      for (const option of node.options) {
+        if (!option.matches(':disabled')) choices.push(clean(option.label, 48));
+        if (choices.length >= 12) break;
+      }
+      parts.push('selected=' + clean(node.selectedOptions[0]?.label, 48), 'options=' + choices.join(' | '));
+    }
     if (kind === 'upload') {
       const accept = clean(node.getAttribute('accept'), 60);
       if (accept) parts.push(`accept=${accept}`);
@@ -231,62 +274,67 @@
       const hint = container ? clean(container.getAttribute('aria-label') || container.getAttribute('data-testid'), 60) : '';
       if (hint) parts.push(`in=${hint}`);
     }
-    if (kind === 'fill' && !isSensitiveField(node)) {
+    if (kind === 'fill') {
       const val = clean(node.isContentEditable ? node.innerText : node.value, 120);
       if (val) parts.push(`value=${val}`);
     }
     return parts.join(', ');
   }
 
-  function collectNodes(root, out = []) {
-    if (!root) return out;
-    for (const node of root.querySelectorAll(selector)) {
-      out.push(node);
-    }
-    for (const el of root.querySelectorAll('*')) {
-      if (el.shadowRoot) collectNodes(el.shadowRoot, out);
-    }
-    return out;
+  function focusedElement() {
+    let node = document.activeElement;
+    while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
+    return node;
+  }
+
+  // Private to this document. Never send full link destinations or field
+  // values to the planner as part of the target identity.
+  function identity(node, kind) {
+    return JSON.stringify([node.id, node.getAttribute('data-testid'), node.getAttribute('name'),
+      node.getAttribute('role'), node.type, node.href, node.target, node.form?.action, node.formAction,
+      controlGroup(node), node.closest('tr, [role="row"], [role="listitem"], li, article')?.getAttribute('data-id'),
+      node.getAttribute('aria-expanded'), node.getAttribute('aria-pressed'), node.getAttribute('aria-selected'),
+      node.getAttribute('aria-checked'), node.checked, node.selectedIndex,
+      kind === 'fill' ? (node.isContentEditable ? node.textContent : node.value) : undefined]);
   }
 
   function observe() {
     revision++;
     elements = [];
-    const seen = new Set();
+    observedURL = location.href;
+    observedFocus = focusedElement();
+    const roots = pageRoots();
     const pushNode = (node) => {
-      if (seen.has(node) || elements.length >= 64) return;
+      if (!(node instanceof HTMLElement)) return;
+      const upload = node instanceof HTMLInputElement && node.type === 'file';
+      const point = upload ? undefined : hitPoint(node);
+      if (!point && !upload) return;
       const description = describe(node);
       if (!description) return;
-      if (description.kind === 'upload') {
-        seen.add(node);
-        elements.push({ node, ...description, state: controlState(node, description.kind) });
-        return;
-      }
-      const rect = node.getBoundingClientRect();
-      const inView = rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth;
-      if (inView) {
-        seen.add(node);
-        elements.push({ node, ...description, state: controlState(node, description.kind) });
-      }
+      elements.push({ node, ...description, point, identity: identity(node, description.kind),
+        state: controlState(node, description.kind) });
     };
-    for (const dialog of document.querySelectorAll('[role="dialog"], [aria-modal="true"]')) {
-      if (!visible(dialog)) continue;
-      for (const node of collectNodes(dialog)) {
-        pushNode(node);
+    const normal = [];
+    for (const root of roots) {
+      for (const node of root.querySelectorAll(selector)) {
+        if (node.closest(overlay) || node === observedFocus) pushNode(node);
+        else normal.push(node);
         if (elements.length >= 64) break;
       }
       if (elements.length >= 64) break;
     }
-    if (elements.length < 64) {
-      for (const node of collectNodes(document)) {
-        pushNode(node);
-        if (elements.length >= 64) break;
-      }
+    for (const node of normal) {
+      if (elements.length >= 64) break;
+      pushNode(node);
     }
     return {
       revision, url: location.href,
-      title: clean(document.title, 160), text: visibleText(),
-      controls: elements.map(({ kind, label, state }, index) => (state ? { id: index + 1, kind, label, state } : { id: index + 1, kind, label })),
+      title: clean(document.title, 160), text: visibleText(roots),
+      viewport: { width: innerWidth, height: innerHeight },
+      controls: elements.map(({ kind, label, state, point }, index) => ({
+        id: index + 1, kind, label, ...(state && { state }),
+        ...(point && { x: Math.round(point.x), y: Math.round(point.y) }),
+      })),
       images: Array.from(document.images).filter((image) => {
         if (!visible(image) || image.naturalWidth < 128 || image.naturalHeight < 128) return false;
         const rect = image.getBoundingClientRect();
@@ -329,7 +377,7 @@
     travel = cursor.animate([
       { transform: 'translate(' + dx + 'px,' + dy + 'px)' },
       { transform: 'translate(0,0)' },
-    ], { duration: 160, easing: 'ease-out' });
+    ], { duration: Math.min(160, 70 + Math.hypot(dx, dy) * .12), easing: 'cubic-bezier(.22,.8,.28,1)' });
     travel.onfinish = (event) => {
       if (event.target !== travel) return;
       cursor.classList.remove('moving');
@@ -339,10 +387,14 @@
 
   function showPointer(x, y, nextStage = stage, hold = false) {
     clearTimeout(thinkTimer);
+    clearTimeout(readTimer);
+    readTimer = undefined;
+    thinkAfterRead = false;
     stage = nextStage;
     cursorX = x;
     cursorY = y;
     if (!visualsAllowed) return;
+    if (stage !== 'read' && stage !== 'think') actionUntil = performance.now() + 320;
     clearTimeout(pointerTimer);
     if (!pointer?.isConnected) {
       pointer = document.createElement('div');
@@ -417,11 +469,25 @@
 
   function setStage(nextStage) {
     if (!running || !Object.hasOwn(stages, nextStage)) return;
+    // Let the pointer arrive and display the action while the next snapshot
+    // is already being processed. New actions always supersede queued visuals.
+    if (nextStage === 'read' && visualsAllowed && actionUntil > performance.now()) {
+      clearTimeout(readTimer);
+      readTimer = setTimeout(() => {
+        const next = thinkAfterRead;
+        showPointer(cursorX, cursorY, 'read');
+        if (next) setStage('think');
+      }, actionUntil - performance.now());
+      return;
+    }
+    if (nextStage === 'think' && readTimer !== undefined) {
+      thinkAfterRead = true;
+      return;
+    }
     let nextX = cursorX;
     let nextY = cursorY;
     if (nextStage === 'think' && cursorX === 25 && cursorY === 36) {
-      const firstInput = Array.from(document.querySelectorAll('input, textarea, [contenteditable]:not([contenteditable="false"])'))
-        .find((node) => visible(node) && writable(node));
+      const firstInput = elements.find(entry => entry.kind === 'fill')?.node;
       if (firstInput) {
         const rect = firstInput.getBoundingClientRect();
         nextX = Math.min(innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
@@ -446,6 +512,10 @@
   function clearPointer() {
     clearTimeout(pointerTimer);
     clearTimeout(thinkTimer);
+    clearTimeout(readTimer);
+    readTimer = undefined;
+    thinkAfterRead = false;
+    actionUntil = 0;
     document.removeEventListener('toggle', raiseCursor, true);
     document.removeEventListener('fullscreenchange', raiseCursor);
     travel?.cancel();
@@ -491,6 +561,11 @@
 
   function endRun() {
     running = false;
+    revision++;
+    elements = [];
+    observedFocus = null;
+    cancelSelector?.();
+    finishSettling?.();
     visualsAllowed = true;
     stage = 'read';
     cursorX = 25;
@@ -515,59 +590,54 @@
     return hit;
   }
 
+  const samples = [[.5,.5], [.2,.5], [.8,.5], [.5,.2], [.5,.8], [.2,.2], [.8,.2], [.2,.8], [.8,.8]];
+
+  function hitPoint(node) {
+    const rect = node.getBoundingClientRect();
+    const left = Math.max(0, rect.left), top = Math.max(0, rect.top);
+    const width = Math.min(rect.right, innerWidth) - left;
+    const height = Math.min(rect.bottom, innerHeight) - top;
+    if (width <= 0 || height <= 0) return;
+    for (const [fx, fy] of samples) {
+      const x = left + width * fx, y = top + height * fy;
+      const hit = deepElementFromPoint(x, y);
+      if (!deepContains(node, hit)) continue;
+      // Avoid clicking the parent of a different nested control.
+      const inner = hit.closest(selector);
+      if (inner && inner !== node && deepContains(node, inner)) continue;
+      return { x, y };
+    }
+  }
+
   function targetFor(action, observedRevision) {
     const entry = elements[action.target - 1];
-    if (observedRevision !== revision || !entry) return;
-    // Hover targets an existing visible control, never a hidden file input.
+    if (observedRevision !== revision || observedURL !== location.href || !entry) return;
     if (action.kind === 'hover' ? entry.kind === 'upload' : action.kind !== entry.kind) return;
-    if (!entry.node.isConnected) {
-      const matches = [];
-      for (const node of collectNodes(document)) {
-        const d = describe(node);
-        if (d?.kind === entry.kind && d?.label === entry.label) matches.push(node);
-      }
-      if (matches.length !== 1) return;
-      entry.node = matches[0];
+    // A virtualized list can replace an item with another identically named
+    // control. Only a new observation can assign an ID to the replacement.
+    const { node, kind } = entry;
+    if (!node.isConnected || entry.identity !== identity(node, kind)) return;
+    const current = describe(node);
+    if (current?.kind !== kind || current.label !== entry.label) return;
+    if (kind === 'upload') {
+      const rect = node.getBoundingClientRect();
+      return { ...entry, x: Math.min(innerWidth - 1, Math.max(0, rect.left + rect.width / 2)),
+        y: Math.min(innerHeight - 1, Math.max(0, rect.top + rect.height / 2)) };
     }
-    const current = describe(entry.node);
-    if (current?.kind !== entry.kind || current.label !== entry.label) return;
-    let rect = entry.node.getBoundingClientRect();
-    if (action.kind === 'upload') {
-      const x = Math.min(innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
-      const y = Math.min(innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
-      return { ...entry, x, y };
-    }
-    if (rect.top < 0 || rect.bottom > innerHeight || rect.left < 0 || rect.right > innerWidth) {
-      entry.node.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
-      rect = entry.node.getBoundingClientRect();
-    }
-    for (const fy of [.5, .25, .75]) {
-      for (const fx of [.5, .25, .75]) {
-        const x = Math.min(innerWidth - 1, Math.max(0, rect.left + rect.width * fx));
-        const y = Math.min(innerHeight - 1, Math.max(0, rect.top + rect.height * fy));
-        if (deepContains(entry.node, deepElementFromPoint(x, y)) || action.kind === 'download') return { ...entry, x, y };
-      }
-    }
-    if (rect.width > 0 && rect.height > 0 && visible(entry.node)) {
-      const x = Math.min(innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
-      const y = Math.min(innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
-      const hit = deepElementFromPoint(x, y);
-      const dialog = hit?.closest?.('[role="dialog"], [aria-modal="true"]');
-      if (!dialog || deepContains(dialog, entry.node)) {
-        return { ...entry, x, y };
-      }
-    }
+    const point = hitPoint(node);
+    if (point) return { ...entry, ...point };
   }
 
   function clickDetails(entry) {
     const { node } = entry;
     const path = node instanceof HTMLAnchorElement ? node.pathname : '';
+    const submit = node.type === 'submit' && node.form;
     let effect = '';
     if (node instanceof HTMLInputElement && node.type === 'password') effect = 'password';
     else if (node.getAttribute('autocomplete') === 'one-time-code') effect = 'otp';
     else if (path) effect = 'navigation';
-    else if (node.matches('button[type="submit"], input[type="submit"]') && node.form?.querySelector('input[type="search"], input[name="search_query"], [role="searchbox"]')) effect = 'search';
-    else if (node.matches('button[type="submit"], input[type="submit"]')) effect = 'submit';
+    else if (submit && node.form.querySelector('input[type="search"], input[name="search_query"], [role="searchbox"]')) effect = 'search';
+    else if (submit) effect = 'submit';
     else if (node.matches('[role="tab"], summary') || node.getAttribute('aria-expanded') === 'false') effect = 'disclosure';
     return { label: entry.label, effect, path };
   }
@@ -579,45 +649,140 @@
     return { ok: true, ...clickDetails(entry) };
   }
 
+  // Register before dispatch to catch synchronous renders too. Only the next
+  // observation waits, never the click itself (it may unload this document).
+  let settling;
+  let finishSettling;
+  function watchRender() {
+    finishSettling?.();
+    settling = new Promise((resolve) => {
+      let frame, quietTimer, quietFrames = 0;
+      const observer = new MutationObserver(() => {
+        quietFrames = 0;
+        // A throttled tab may not paint a frame for several hundred ms.
+        clearTimeout(quietTimer);
+        quietTimer = setTimeout(finish, 40);
+        if (!frame) frame = requestAnimationFrame(checkFrame);
+      });
+      const checkFrame = () => {
+        if (++quietFrames >= 2) finish();
+        else frame = requestAnimationFrame(checkFrame);
+      };
+      const finish = () => {
+        observer.disconnect();
+        clearTimeout(limit);
+        clearTimeout(quietTimer);
+        cancelAnimationFrame(frame);
+        finishSettling = undefined;
+        resolve();
+      };
+      finishSettling = finish;
+      const limit = setTimeout(finish, 180);
+      observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true,
+        attributes: true, attributeFilter: ['hidden', 'disabled', 'aria-expanded', 'aria-selected', 'aria-pressed', 'class', 'open'] });
+    });
+  }
+
+  async function observeNext() {
+    const current = revision;
+    await settling;
+    if (current !== revision) return null;
+    setStage('read');
+    return observe();
+  }
+
+  let cancelSelector;
+  function waitForSelector(selector) {
+    cancelSelector?.();
+    return new Promise((resolve) => {
+      const observer = new MutationObserver(check);
+      const timeout = setTimeout(() => finish(false, 'Không thấy phần tử cần chờ.'), 3000);
+      function finish(ok, message) {
+        clearTimeout(timeout);
+        observer.disconnect();
+        cancelSelector = undefined;
+        resolve({ ok, message });
+      }
+      function check() {
+        try {
+          if (document.querySelector(selector)) finish(true, 'Đã thấy phần tử cần chờ.');
+        } catch {
+          finish(false, 'Bộ chọn không hợp lệ. Hãy đọc lại trang.');
+        }
+      }
+      cancelSelector = () => finish(false, 'Lượt thao tác đã dừng.');
+      observer.observe(document, { childList: true, subtree: true, attributes: true });
+      check();
+    });
+  }
+
+  function scrollPage(pixels) {
+    const x = innerWidth / 2, y = innerHeight / 2;
+    showPointer(x, y, 'scroll');
+    // Editors and chat apps often scroll a pane inside a fixed-size body.
+    const hit = deepElementFromPoint(x, y);
+    const dialog = hit?.closest(overlay);
+    for (let node = hit; node; node = node.parentElement ?? node.getRootNode().host) {
+      if (node === document.scrollingElement) break;
+      if (node.scrollHeight > node.clientHeight && /^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowY)) {
+        const before = node.scrollTop;
+        node.scrollBy({ top: pixels, behavior: 'instant' });
+        if (node.scrollTop !== before) return true;
+      }
+      if (node === dialog) return false;
+    }
+    const before = scrollY;
+    window.scrollBy({ top: pixels, behavior: 'instant' });
+    return scrollY !== before;
+  }
+
   async function apply(action, observedRevision, expected) {
+    if (observedRevision !== revision || observedURL !== location.href) {
+      return { ok: false, message: 'Trang đã thay đổi. Đọc lại trang.' };
+    }
     if (action.kind === 'scroll') {
-      showPointer(innerWidth / 2, innerHeight / 2, 'scroll');
-      window.scrollBy({ top: action.pixels, behavior: 'instant' });
-      return { ok: true, message: 'Đã cuộn trang.' };
+      const moved = scrollPage(action.pixels);
+      return { ok: moved, message: moved ? 'Đã cuộn trang.' : 'Vị trí không đổi. Kiểm tra giới hạn cuộn.' };
     }
     if (action.kind === 'keypress') {
       showPointer(cursorX, cursorY, action.kind);
-      const target = document.activeElement || document.body;
-      const key = action.key || 'Enter';
-      for (const type of ['keydown', 'keypress', 'keyup']) {
-        target.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true }));
+      const target = focusedElement();
+      if (!target || target !== observedFocus || (target !== document.body && isSensitiveField(target))) {
+        return { ok: false, message: 'Ô đang nhập đã đổi hoặc không thể thao tác. Đọc lại trang.' };
       }
-      if (key === 'Enter' && target instanceof HTMLElement && target.form) {
-        const submit = target.form.querySelector('button[type="submit"], input[type="submit"]');
-        if (submit instanceof HTMLElement) submit.click();
+      const key = { enter: 'Enter', escape: 'Escape', tab: 'Tab' }[action.key?.trim().toLowerCase()];
+      if (!key) return { ok: false, message: 'Phím không được hỗ trợ.' };
+      if (key === 'Enter' && target !== document.body) {
+        const index = elements.findIndex(entry => entry.node === target);
+        if (index < 0 || !targetFor({ kind: elements[index].kind, target: index + 1 }, observedRevision)) {
+          return { ok: false, message: 'Nội dung hoặc vị trí nhập đã đổi. Đọc lại trang trước khi gửi.' };
+        }
+      }
+      let handled = false;
+      const form = target.form;
+      const submitted = () => { handled = true; };
+      form?.addEventListener('submit', submitted, { capture: true, once: true });
+      watchRender();
+      for (const type of ['keydown', 'keypress', 'keyup']) {
+        if (type === 'keypress' && (key !== 'Enter' || handled)) continue;
+        const event = new KeyboardEvent(type, { key, code: key, bubbles: true, composed: true, cancelable: true });
+        if (!target.dispatchEvent(event)) handled = true;
+      }
+      form?.removeEventListener('submit', submitted, true);
+      if (!handled && key === 'Enter' && target instanceof HTMLInputElement &&
+          target.isConnected && target.form === form && form && focusedElement() === target) {
+        const submit = form.querySelector('button[type="submit"], input[type="submit"]');
+        if (submit && !submit.disabled && visible(submit) && hitPoint(submit)) submit.click();
       }
       return { ok: true, message: `Đã nhấn phím ${key}.` };
     }
     if (action.kind === 'wait_for_selector') {
       showPointer(cursorX, cursorY, action.kind);
-      const deadline = Date.now() + 3000;
-      while (Date.now() < deadline) {
-        if (action.text && document.querySelector(action.text)) {
-          return { ok: true, message: `Đã thấy phần tử ${action.text}.` };
-        }
-        await new Promise((r) => setTimeout(r, 150));
-      }
-      return { ok: false, message: `Không thấy phần tử ${action.text}.` };
+      return waitForSelector(action.text);
     }
-    let entry = targetFor(action, observedRevision);
+    const entry = targetFor(action, observedRevision);
     if (!entry) return { ok: false, message: 'Phần tử đã đổi hoặc bị che. Đọc lại trang.' };
     showPointer(entry.x, entry.y, action.kind);
-    if (running && visualsAllowed && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      await new Promise((resolve) => setTimeout(resolve, 185));
-      if (!running) return { ok: false, message: 'Lượt thao tác đã dừng.' };
-      entry = targetFor(action, observedRevision);
-      if (!entry) return { ok: false, message: 'Phần tử đã đổi hoặc bị che. Đọc lại trang.' };
-    }
     if (expected) {
       const details = clickDetails(entry);
       if (details.path !== expected.path || details.effect !== expected.effect) {
@@ -625,18 +790,24 @@
       }
     }
     if (action.kind === 'hover') {
-      entry.node.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-      entry.node.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+      const init = { clientX: entry.x, clientY: entry.y, composed: true, bubbles: true };
+      watchRender();
+      entry.node.dispatchEvent(new PointerEvent('pointerover', { ...init, pointerType: 'mouse' }));
+      entry.node.dispatchEvent(new MouseEvent('mouseover', init));
+      entry.node.dispatchEvent(new MouseEvent('mouseenter', { ...init, bubbles: false }));
       return { ok: true, message: `Đã di chuột qua ${entry.label}.` };
     }
     if (action.kind === 'select' && entry.node instanceof HTMLSelectElement) {
       const want = (action.text ?? '').trim().toLowerCase();
-      const option = Array.from(entry.node.options).find((o) => o.value.toLowerCase() === want || o.textContent.trim().toLowerCase() === want);
-      if (!option) return { ok: false, message: `Không tìm thấy tùy chọn "${action.text}".` };
-      entry.node.value = option.value;
+      const options = Array.from(entry.node.options).filter((o) => !o.matches(':disabled') &&
+        (o.value.toLowerCase() === want || o.label.trim().toLowerCase() === want));
+      if (options.length !== 1) return { ok: false, message: 'Không xác định được một tùy chọn duy nhất.' };
+      const [option] = options;
+      entry.node.selectedIndex = option.index;
       entry.node.dispatchEvent(new Event('input', { bubbles: true }));
       entry.node.dispatchEvent(new Event('change', { bubbles: true }));
-      return { ok: true, message: `Đã chọn ${option.textContent.trim()}.` };
+      if (!option.selected) return { ok: false, message: 'Trang chưa giữ tùy chọn. Đọc lại trang.' };
+      return { ok: true, message: `Đã chọn ${option.label.trim()}.` };
     }
     if (action.kind === 'upload') {
       document.querySelectorAll('[data-kabin-upload-target]').forEach((el) => el.removeAttribute('data-kabin-upload-target'));
@@ -645,6 +816,7 @@
       return { ok: true, message: `Sẵn sàng gắn tệp vào ${entry.label}.` };
     }
     if (action.kind === 'click' || action.kind === 'download') {
+      if (action.kind === 'click') watchRender();
       if (entry.node instanceof HTMLAnchorElement && entry.node.target === '_blank') {
         entry.node.target = '_self';
       }
@@ -652,7 +824,10 @@
       return { ok: true, message: `Đã bấm ${entry.label}. Kiểm tra kết quả trên trang.` };
     }
     const node = entry.node;
-    node.focus();
+    node.focus({ preventScroll: true });
+    if (focusedElement() !== node || !node.isConnected || !writable(node)) {
+      return { ok: false, message: 'Không thể đặt con trỏ vào ô nhập. Đọc lại trang.' };
+    }
     if (node.isContentEditable) {
       const selection = getSelection();
       const range = document.createRange();
@@ -666,7 +841,13 @@
       const prototype = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(prototype, 'value').set.call(node, action.text);
       node.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertText', data: action.text }));
-      if (node.value !== action.text) return { ok: false, message: 'Ô nhập chưa giữ nội dung mới. Đọc lại trang.' };
+    }
+    // Let controlled inputs reconcile their value before reporting success.
+    await Promise.resolve();
+    const actual = node.isContentEditable ? node.innerText : node.value;
+    const normalize = (text) => text?.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
+    if (!node.isConnected || normalize(actual) !== normalize(action.text)) {
+      return { ok: false, message: 'Ô nhập chưa giữ đúng nội dung mới. Đọc lại trang trước khi gửi.' };
     }
     return { ok: true, message: `Đã nhập vào ${entry.label}. Chưa gửi.` };
   }
@@ -675,5 +856,5 @@
     return { title: clean(document.title, 180), text: visibleText() };
   }
 
-  globalThis.kabinBrowserPage = { read, observe, preview, apply, clearPointer, beginRun, showRunVisuals, setStage, endRun };
+  globalThis.kabinBrowserPage = { read, observe, observeNext, preview, apply, clearPointer, beginRun, showRunVisuals, setStage, endRun };
 })();

@@ -10,7 +10,7 @@ type DesktopRuntime = {
 };
 const runtime = () => (window as Window & { runtime?: DesktopRuntime }).runtime;
 
-export function CopyChatText({ text, label }: { text: string; label: Message }) {
+export function CopyChatText({ text, label, iconOnly }: { text: string; label: Message; iconOnly?: boolean }) {
   const t = useText();
   const [result, setResult] = useState<Message>();
   useEffect(() => {
@@ -29,9 +29,10 @@ export function CopyChatText({ text, label }: { text: string; label: Message }) 
   };
 
   return (
-    <button type="button" className="chat-copy" data-result={result} aria-label={t(label)} onClick={() => void copy()}>
-      <Icon name={result === 'chatCopied' ? 'check' : 'copy'} />
-      <span aria-hidden="true">{t(result ?? label)}</span>
+    <button type="button" className="chat-copy" data-result={result} aria-label={t(label)}
+      title={iconOnly ? t(result ?? label) : undefined} onClick={() => void copy()}>
+      <Icon name={result === 'chatCopied' ? 'check' : result === 'chatCopyFailed' ? 'alert' : 'copy'} />
+      {!iconOnly && <span aria-hidden="true">{t(result ?? label)}</span>}
       <span className="sr-only" role="status">{result && t(result)}</span>
     </button>
   );

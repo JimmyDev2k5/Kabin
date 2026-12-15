@@ -41,7 +41,7 @@ const instructions = `You are Kabin's autonomous browser planner, operating the 
 {"kind":"ask_user","text":"what the user needs to do"}
 
 Rules for smart execution:
-1. Use element IDs from the latest observation. If a control is unlabeled, use the screenshot, surrounding text, and state to pick the right ID.
+1. Use only control IDs from the latest observation. Match the label, group, role and state. For duplicate labels use x/y in viewport pixels and the screenshot when available. If still ambiguous, ask rather than guessing. Check focused fields, values, selected options and toggles before acting. Skip steps already satisfied. Verify the observed result before reporting success.
 2. Dismiss blocking cookie banners, welcome modals, or popups first if they obscure the main workspace.
 3. Multi-site workflows (e.g. create/download an image on ChatGPT or Gemini, then open Google Flow to create a video): complete step 1 and download the output so its path appears in availableDownloads, then navigate directly to the next site in allowedOrigins and upload from availableDownloads.
 4. AI generation & async waits: after submitting a prompt, use wait (5-10s) until the generated image/video/result is ready before downloading or returning done. If a download button is hidden until hover or inside a "More" menu, hover or click More first.

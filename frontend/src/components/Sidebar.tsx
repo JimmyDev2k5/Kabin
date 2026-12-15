@@ -4,6 +4,7 @@ import { KabinBot } from './KabinBot';
 import { useLanguage, useText } from '../i18n';
 import type { ConversationRecord } from '../types/kabin';
 import { ChoiceSelect } from './ChoiceSelect';
+import type { DeleteTarget } from './DeleteChatDialog';
 import { ConversationTitle, measureConversationTitle } from './ConversationTitle';
 import { Icon, type IconName } from './Icon';
 import { MotionDisclosure } from './MotionDisclosure';
@@ -12,8 +13,7 @@ interface SidebarProps {
   onAddProject: () => void;
   onOpenCLIs: () => void;
   onNewConversation: (projectId?: string | null) => void;
-  onDeleteConversation: (conversationId: string) => void;
-  onClearAllChats: () => void;
+  onRequestDelete: (target: DeleteTarget) => void;
   pickingProject: boolean;
 }
 
@@ -39,8 +39,7 @@ export function Sidebar({
   onAddProject,
   onOpenCLIs,
   onNewConversation,
-  onDeleteConversation,
-  onClearAllChats,
+  onRequestDelete,
   pickingProject,
 }: SidebarProps) {
   const t = useText();
@@ -132,7 +131,7 @@ export function Sidebar({
         <div className="sidebar-conversation-actions">
           <button type="button" className="icon-button sidebar-conversation-delete"
             aria-label={t('deleteConversation')} title={t('deleteConversation')}
-            onClick={() => onDeleteConversation(conversation.id)}>
+            aria-haspopup="dialog" onClick={() => onRequestDelete({ kind: 'one', chat: conversation })}>
             <Icon name="trash" />
           </button>
         </div>
@@ -252,9 +251,10 @@ export function Sidebar({
                   <button type="button" className="sidebar-item" onClick={() => startConversation(null)}>
                     <Icon name="compose" />{t('newGeneralChat')}
                   </button>
-                  <button type="button" className="sidebar-item clear-chats" onClick={() => {
+                  <button type="button" className="sidebar-item clear-chats" aria-haspopup="dialog" onClick={() => {
                     if (options.current) options.current.open = false;
-                    onClearAllChats();
+                    options.current?.querySelector('summary')?.focus();
+                    onRequestDelete({ kind: 'all' });
                   }}><Icon name="trash" />{t('clearAllChats')}</button>
                 </div>
               </details>

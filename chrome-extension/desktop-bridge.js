@@ -163,8 +163,8 @@ async function pageCall(task, name, args = [], documentId = task.documentId) {
   return injection.result;
 }
 
-async function bindDocument(task) {
-  let state = await readiness(task);
+async function bindDocument(task, state) {
+  state ??= await readiness(task);
   for (let attempt = 0; attempt < 10 && state.status === 'loading'; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 200));
     state = await readiness(task);
@@ -229,7 +229,10 @@ async function cleanup(task) {
 
 async function captureJPEG(tab) {
   try {
+    if (!tab.active) return '';
     const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 75 });
+    const latest = await chrome.tabs.get(tab.id);
+    if (!latest.active || latest.windowId !== tab.windowId || latest.url !== tab.url) return '';
     const b64 = dataUrl.replace(/^data:image\/jpeg;base64,/, '');
     return b64.length <= 470000 ? b64 : '';
   } catch {
@@ -238,20 +241,29 @@ async function captureJPEG(tab) {
 }
 
 async function observe(task, request) {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const state = await readiness(task);
-    if (state.status === 'ready') break;
-    await new Promise((resolve) => setTimeout(resolve, 250));
+  task.page = undefined;
+  task.preview = undefined;
+  // Reuse the isolated world pinned to this document. Only reads may be
+  // replayed after navigation, including reloads that preserve the URL.
+  let page, tab;
+  for (let pass = 0; pass < 2; pass++) {
+    let state = await readiness(task);
+    for (let attempt = 0; attempt < 22 && state.status === 'loading'; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, Math.min(40 * (attempt + 1), 250)));
+      state = await readiness(task);
+    }
+    if (state.status !== 'ready' || !task.documentId) await bindDocument(task, state);
+    if (active !== task) throw new Error('Lượt Chrome đã dừng.');
+    page = await pageCall(task, 'observeNext').catch(() => null);
+    tab = await tabFor(task);
+    if (page?.url && tab.url === page.url && task.documentId) break;
+    task.documentId = undefined;
+    page = null;
   }
-  await bindDocument(task);
-  await pageCall(task, 'setStage', ['read']);
-  const page = await pageCall(task, 'observe');
+  if (!page) throw new Error('Website vừa đổi trong lúc đọc. Kiểm tra tab trước khi chạy lại.');
   const url = new URL(page.url);
-  const tab = await tabFor(task);
-  if (tab.url !== page.url) throw new Error('Website vừa đổi trong lúc đọc. Kiểm tra tab trước khi chạy lại.');
   task.page = page;
   task.lastUrl = page.url;
-  task.preview = undefined;
   let image = '';
   if (request?.captureImage) image = await captureJPEG(tab);
   await pageCall(task, 'setStage', ['think']).catch(() => {});
@@ -287,19 +299,28 @@ async function operate(task, request) {
     const image = await captureJPEG(tab);
     return { status: 'ready', image, url: tab.url, message: image ? 'Đã chụp màn hình.' : 'Không chụp được ảnh màn hình.' };
   }
-  const click = kind === 'click' || kind === 'download';
-  if (!previewing && click && (task.preview?.kind !== kind || task.preview?.target !== target)) {
+  const needsPreview = kind === 'click' || kind === 'download';
+  if (!previewing && needsPreview && (task.preview?.kind !== kind || task.preview?.target !== target)) {
     return { status: 'retry', message: 'Kabin cần đọc lại thao tác này trước khi bấm.' };
   }
   const startedAt = Date.now();
-  const outcome = await pageCall(task, request.command, [request.action, task.page.revision, previewing ? false : task.preview]);
+  const preview = task.preview;
   task.preview = undefined;
+  const revision = task.page.revision;
+  const outcome = await pageCall(task, request.command, [request.action, revision, previewing ? false : preview]).catch(async error => {
+    const current = await chrome.tabs.get(tab.id);
+    if (current.url !== tab.url || current.status === 'loading' || /No document|No frame|Frame .*removed/i.test(error.message)) {
+      return { ok: false, message: 'Trang vừa chuyển. Kiểm tra kết quả trước khi thao tác lại.' };
+    }
+    throw error;
+  });
+  if (active !== task) throw new Error('Lượt Chrome đã dừng.');
+  if (!outcome) return { status: 'retry', message: 'Kiểm tra lại trang trước khi thao tác tiếp.' };
   if (!outcome.ok) return { status: 'retry', message: outcome.message };
   if (previewing) {
     task.preview = { kind, target, effect: outcome.effect, path: outcome.path };
     return { status: 'ready', label: outcome.label, effect: outcome.effect, path: outcome.path };
   }
-  if (request.action.kind === 'click' || request.action.kind === 'keypress') await new Promise((resolve) => setTimeout(resolve, 450));
   if (request.action.kind === 'upload') {
     const target = { tabId: tab.id };
     await chrome.debugger.attach(target, '1.3');

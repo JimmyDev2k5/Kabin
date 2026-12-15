@@ -1,11 +1,12 @@
 import { useDeferredValue } from 'react';
 import { Icon } from '../../components/Icon';
-import { useLanguage, useText, type Message } from '../../i18n';
+import { useText, type Message } from '../../i18n';
 import { useKabinStore } from '../../stores/useKabinStore';
 import type { AttachmentPreview, ChatReply, ChatTurn, PendingPermission, StreamDelta } from '../../types/kabin';
-import { AgentActivity } from './AgentActivity';
+import { AgentActivity, Elapsed } from './AgentActivity';
 import { AttachmentList } from './AttachmentList';
-import { ChatMarkdown, CopyChatText } from './ChatMarkdown';
+import { MessageActions } from './MessageActions';
+import { ChatMarkdown } from './ChatMarkdown';
 import { ClarificationCard } from './ClarificationCard';
 import { ChatResponse } from './ChatResponse';
 
@@ -51,7 +52,6 @@ export function appendLiveReply(reply: ChatReply, runId: string, deltas?: Stream
 
 export function AgentReply({ reply, turn, name, live, permissions, onPermission, fetchGeneratedFile, onInspectActivity, onManageAgents, onAnswer }: Props) {
   const t = useText();
-  const locale = useLanguage((s) => s.locale);
   const deltas = useKabinStore((state) => live ? state.streamsByAgent[reply.agentId] : undefined);
   const text = appendLiveReply(reply, turn.runId, deltas);
   const deferredText = useDeferredValue(text);
@@ -84,10 +84,16 @@ export function AgentReply({ reply, turn, name, live, permissions, onPermission,
     : reply.errorStage === 'session/prompt' ? 'chatReplyFailed' : 'chatConnectionFailed');
   if (!live && !text && !clarification && !tools.length && !plan.length && !files.length && !reply.thought && !failed) return null;
 
+  const startedAt = turn.replies.length === 1 ? turn.startedAt : undefined;
+  const showDuration = phase === 'done' && startedAt !== undefined && turn.endedAt !== undefined;
   return (
-    <ChatResponse name={name} phase={waiting || clarification ? 'waiting' : failed ? 'failed' : active ? 'active' : 'settled'}>
+    <ChatResponse name={name} phase={waiting || clarification ? 'waiting' : failed ? 'failed' : active ? 'active' : 'settled'}
+      actions={!active && !clarification && (text || showDuration) && (
+        <MessageActions side="reply" text={text} timestamp={turn.endedAt ?? turn.startedAt}
+          duration={showDuration && <Elapsed since={startedAt} until={turn.endedAt} asSummary />} />
+      )}>
       <AgentActivity name={name} phase={phase} active={active} currentTool={currentTool} tools={tools} plan={plan}
-        startedAt={turn.replies.length === 1 ? turn.startedAt : undefined} endedAt={turn.endedAt}
+        startedAt={startedAt} endedAt={turn.endedAt}
         onInspect={onInspectActivity} />
       {!!permissions.length && <div className="chat-permissions">
         {permissions.map((request) => <button key={request.id} type="button" onClick={() => onPermission(request)}>
@@ -114,18 +120,6 @@ export function AgentReply({ reply, turn, name, live, permissions, onPermission,
           {t(access === 'chatSignInRequired' ? 'manageAgents' : 'chooseAnotherAgent')}
         </button>}
       </div>}
-      {text && !active && !clarification && (
-        <footer className="chat-reply-actions">
-          <CopyChatText text={text} label="chatCopyReply" />
-          {(turn.endedAt ?? turn.startedAt) !== undefined && (() => {
-            const ms = (turn.endedAt ?? turn.startedAt)!;
-            const d = new Date(ms);
-            const loc = locale === 'vi' ? 'vi-VN' : 'en-US';
-            const short = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit', hour12: false });
-            return <span className="chat-turn-time" title={d.toLocaleString(loc)}>{short}</span>;
-          })()}
-        </footer>
-      )}
     </ChatResponse>
   );
 }

@@ -19,7 +19,7 @@ interface Props {
   onInspect: () => void;
 }
 
-function Elapsed({ since, until, asSummary }: { since: number; until?: number; asSummary: boolean }) {
+export function Elapsed({ since, until, asSummary = false }: { since: number; until?: number; asSummary?: boolean }) {
   const t = useText();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -76,10 +76,11 @@ export function AgentActivity({ name, phase, active, currentTool, tools, plan, s
   const trigger = useRef<HTMLButtonElement>(null);
   const detailsId = useId();
   const count = tools.length + plan.length;
-  const hasDuration = startedAt !== undefined && (active || endedAt !== undefined);
-  const showWorkTime = phase === 'done' && hasDuration;
+  const finished = phase === 'done';
+  if (finished && !count) return null;
+  const hasDuration = !finished && startedAt !== undefined && (active || endedAt !== undefined);
   const phaseIcon = phase === 'failed' ? 'alert' : phase === 'waitingPermission' ? 'shield' :
-    phase === 'awaitingClarification' ? 'message' : phase === 'done' ? 'check' :
+    phase === 'awaitingClarification' ? 'message' :
       phase === 'cancelled' || phase === 'chatWorkInterrupted' ? 'stopsquare' : 'sparkles';
   const busy = active && phase !== 'waitingPermission' && phase !== 'awaitingClarification';
   const toolCount = t(tools.length === 1 ? 'chatSingleTool' : 'chatToolCount', { count: tools.length });
@@ -91,15 +92,13 @@ export function AgentActivity({ name, phase, active, currentTool, tools, plan, s
   const canExpand = hasMoreSteps || tools.some((tool) => tool.note || (tool.title?.length ?? 0) > 48);
 
   const label = <>
-    <span className="chat-phase-icon" data-phase={phase}>
+    {!finished && <span className="chat-phase-icon" data-phase={phase}>
       {phase === 'chatWorking' ? <BrainCircuit aria-hidden="true" /> :
         phase === 'chatWriting' ? <Feather aria-hidden="true" /> : <Icon name={phaseIcon} />}
-    </span>
-    <span className="chat-phase-label">
-      {showWorkTime ? <Elapsed since={startedAt} until={endedAt} asSummary /> : t(phase)}
-    </span>
+    </span>}
+    {(!finished || !tools.length) && <span className="chat-phase-label">{t(finished ? 'chatWorkingPlan' : phase)}</span>}
     {busy && <span className="phase-dots" aria-hidden="true"><i /><i /><i /></span>}
-    {hasDuration && !showWorkTime && <Elapsed since={startedAt} until={endedAt} asSummary={false} />}
+    {hasDuration && <Elapsed since={startedAt} until={endedAt} />}
     {tools.length > 0 && <span className="chat-tool-count">{toolCount}</span>}
   </>;
 

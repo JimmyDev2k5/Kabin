@@ -52,6 +52,9 @@ h1, p {
 }
 
 h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 20px;
 }
 

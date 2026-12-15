@@ -108,7 +108,7 @@ button:focus-visible, select:focus-visible, summary:focus-visible {
   border-right: 1px solid var(--sidebar-border); color: var(--sidebar-ink);
 }
 .sidebar-brand { display: flex; align-items: center; gap: 8px; margin: 0 0 18px; }
-.brand-mark { display: grid; flex: none; width: 39px; height: 39px; place-items: center; }
+.brand-mark { display: block; flex: none; width: 39px; height: 39px; object-fit: contain; }
 .sidebar-brand-text { flex: 1; }
 .sidebar-brand-text strong { font: 800 24px/1.2 var(--font-heading); letter-spacing: -.055em; }
 .sidebar .icon-button { color: var(--sidebar-muted); }

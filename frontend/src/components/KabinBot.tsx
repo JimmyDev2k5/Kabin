@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-// Unique paint servers let the sidebar, welcome screen and replies share the same mark.
+// Unique paint servers let the welcome screen and replies share the same mascot.
 export function KabinBot() {
   const id = useId();
   const paint = (name: string) => `url(#${id}-${name})`;

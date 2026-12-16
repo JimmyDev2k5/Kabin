@@ -12,11 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
-
-	"golang.org/x/sys/windows"
-	"kabin/internal/winproc"
 )
 
 //go:embed adapters.json
@@ -88,12 +84,10 @@ func (defaultProbeRunner) LookPath(file string) (string, error) {
 }
 
 func (defaultProbeRunner) RunProbe(ctx context.Context, binary string, args []string) (string, int, error) {
-	program, command, err := winproc.CommandLine(binary, args)
+	cmd, err := probeCommand(ctx, binary, args)
 	if err != nil {
 		return "", -1, err
 	}
-	cmd := exec.CommandContext(ctx, program)
-	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: command, CreationFlags: windows.CREATE_NO_WINDOW}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {

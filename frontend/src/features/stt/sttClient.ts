@@ -36,7 +36,7 @@ export class STTClient {
       });
     } catch (err) {
       const msg = err instanceof DOMException && err.name === 'NotAllowedError'
-        ? 'Trình duyệt hoặc Windows đang chặn quyền micro.'
+        ? 'Trình duyệt hoặc hệ điều hành đang chặn quyền micro.'
         : 'Không mở được micro trên máy này.';
       throw new Error(msg);
     }

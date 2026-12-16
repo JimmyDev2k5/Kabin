@@ -7,7 +7,7 @@
   // Each path can move independently inside the same 24px icon.
   const tray = ['M3 16v3q0 2 2 2h14q2 0 2-2v-3'];
   const stages = {
-    read: ['Đọc trang', '#076455', '#87ffe1', [
+    read: ['Đọc trang', '#5341c5', '#ceefff', [
       ['M1.5 12Q12 -3 22.5 12Q12 27 1.5 12Z'],
       ['M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0', 'solid gaze'],
     ]],
@@ -18,7 +18,7 @@
     fill: ['Đang nhập', '#204eaa', '#a4deff', [
       ['M2 7h10M2 12h7M2 17h10'], ['M16 4h5m-2.5 0v16M16 20h5', 'accent blink'],
     ]],
-    click: ['Đang bấm', '#096252', '#94ffda', [
+    click: ['Đang bấm', '#6734be', '#f5c8ff', [
       ['M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0', 'solid press'],
       ['M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2', 'accent burst'],
     ]],
@@ -28,9 +28,9 @@
     wait: ['Đang chờ', '#804311', '#ffdf96', [
       ['M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0'], ['M12 12V6', 'accent hand'], ['M12 12l4 2'],
     ]],
-    download: ['Đang tải ảnh', '#086052', '#97ffdc', [tray, ['M12 3v12m-5-5 5 5 5-5', 'accent down']]],
+    download: ['Đang tải ảnh', '#3b50b8', '#aafaff', [tray, ['M12 3v12m-5-5 5 5 5-5', 'accent down']]],
     upload: ['Đang tải tệp lên', '#244ca2', '#a4deff', [tray, ['M12 16V4m-5 5 5-5 5 5', 'accent up']]],
-    select: ['Đang chọn', '#086052', '#97ffdc', [
+    select: ['Đang chọn', '#3b50b8', '#aafaff', [
       ['M13 3H5q-2 0-2 2v14q0 2 2 2h14q2 0 2-2v-8'], ['M8 11l4 4L21 4', 'accent check'],
     ]],
     hover: ['Di chuột', '#445098', '#becfff', []],
@@ -60,8 +60,8 @@
     .cursor { position:absolute; width:0; height:0 }
     .marker {
       position:absolute; display:grid; place-items:center; width:32px; height:32px;
-      border-radius:50%; color:white; background:linear-gradient(145deg,#fff2,transparent 65%),var(--tone);
-      box-shadow:0 0 0 2px white,0 3px 10px #10153045;
+      border-radius:50%; color:white; background:linear-gradient(140deg,#8763fa, var(--tone) 85%);
+      box-shadow:0 0 0 2px white,0 0 0 5px #8a64fc28,0 4px 12px #37257847;
     }
     .arrow { display:none; width:24px; height:26px; filter:drop-shadow(0 2px 5px #163d32a0) }
     .moving .arrow, .hover .arrow { display:block }
@@ -70,13 +70,13 @@
     .badge {
       position:absolute; display:flex; align-items:center; gap:7px; direction:ltr;
       box-sizing:border-box; width:max-content; max-width:calc(100vw - 12px);
-      padding:5px 11px; border-radius:18px; color:white;
+      padding:6px 12px; border-radius:11px; color:white;
       font:600 12px/18px system-ui; white-space:nowrap;
-      background:linear-gradient(115deg,#ffffff12,transparent 55%,#0002),var(--tone);
+      background:linear-gradient(110deg,#262049,#3d3068);
       box-shadow:inset 0 0 0 1px #ffffff42,0 2px 5px #10153030,0 6px 16px #10153024;
     }
     .badge span { overflow:hidden; text-overflow:ellipsis }
-    .badge b { padding-right:8px; border-right:1px solid #ffffff4d }
+    .badge b { color:#e0d4ff; padding-right:8px; border-right:1px solid #ffffff42 }
     .icon {
       width:22px; height:22px; fill:none; stroke:currentColor;
       stroke-width:2.1; stroke-linecap:round; stroke-linejoin:round;
@@ -120,6 +120,48 @@
     @keyframes flash { 30% { transform:scale(1.5) } 60% { transform:scale(.4); opacity:.4 } }
   `);
 
+  // Keep the page transparent. Only the narrow strips at its edges animate.
+  const frameStyles = new CSSStyleSheet();
+  frameStyles.replaceSync(`
+    .frame {
+      position:absolute; inset:0; overflow:hidden; pointer-events:none;
+      border-radius:clamp(10px, 1.25vmin, 18px);
+      box-shadow:inset 0 0 8px 2px #8a6aff55, inset 0 0 23px 2px #795bff28;
+      background:radial-gradient(ellipse 32% 26px at top right,#ff8dc64a,transparent),
+        radial-gradient(ellipse 30% 26px at bottom left,#8187ff55,transparent),
+        radial-gradient(ellipse 25px 32% at left top,#53caff47,transparent),
+        radial-gradient(ellipse 25px 32% at right bottom,#b664ff44,transparent);
+    }
+    .frame::before {
+      content:""; position:absolute; inset:0; border-radius:inherit; padding:3px;
+      background:linear-gradient(115deg, #59caff 0%, #6465ff 23%, #ac68ff 45%, #ff90d6 62%, #9c69ff 82%, #579fff);
+      -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+      -webkit-mask-composite:xor;
+    }
+    .edge { position:absolute; inset:0; height:3px; overflow:hidden; }
+    .edge:nth-child(2) { inset:auto 0 0; transform:rotate(180deg); }
+    .edge:nth-child(n+3) { height:100%; width:3px; }
+    .edge:nth-child(3) { left:auto; }
+    .edge:nth-child(4) { transform:rotate(180deg); }
+    @media (prefers-reduced-motion:no-preference) {
+      .frame { animation:appear .22s ease-out both; }
+      .edge::after {
+        content:""; display:block; width:35%; height:100%;
+        background:linear-gradient(90deg, transparent, #d5fbff85 46%, #fff 70%, transparent);
+        animation:sweep 6s linear infinite;
+      }
+      .edge:nth-child(n+3)::after {
+        width:100%; height:35%;
+        background:linear-gradient(180deg, transparent, #e5e2ff88 46%, white 70%, transparent);
+        animation-name:descend;
+      }
+      @keyframes appear { from { opacity:0 } to { opacity:1 } }
+      @keyframes sweep { from { transform:translateX(-100%) } 55%,to { transform:translateX(290%) } }
+      @keyframes descend { from,48% { transform:translateY(-100%) } to { transform:translateY(290%) } }
+    }
+    @media (forced-colors:active) { .frame { border:3px solid Highlight } }
+  `);
+
   let elements = [];
   let revision = 0;
   let observedURL;
@@ -128,6 +170,7 @@
   let pointerTimer;
   let glow;
   let glowTimer;
+  let previewTimer;
   let visualsAllowed = true;
   let running = false;
   let stage = 'read';
@@ -524,7 +567,17 @@
     pointer = undefined;
   }
 
+  function previewVisuals() {
+    if (running) return false;
+    beginRun(true);
+    showPointer(innerWidth * .42, innerHeight * .46, 'read');
+    previewTimer = setTimeout(endRun, 3500);
+    return true;
+  }
+
   function beginRun(enabled = true) {
+    // A real run always supersedes a preview, including its cleanup timer.
+    clearTimeout(previewTimer);
     running = true;
     showRunVisuals(enabled);
   }
@@ -541,14 +594,17 @@
     glow.setAttribute('aria-hidden', 'true');
     glow.style.cssText = 'all:initial!important;position:fixed!important;inset:0!important;z-index:2147483646!important;pointer-events:none!important';
     const shadow = glow.attachShadow({ mode: 'closed' });
-    const border = document.createElement('div');
-    border.style.cssText = 'position:absolute;inset:0;pointer-events:none;box-sizing:border-box;border:2px solid #60d6b1;box-shadow:inset 0 0 17px 3px #37b58980';
-    shadow.append(border);
+    shadow.adoptedStyleSheets = [frameStyles];
+    const frame = document.createElement('div');
+    frame.className = 'frame';
+    for (let side = 0; side < 4; side++) {
+      const edge = document.createElement('div');
+      edge.className = 'edge';
+      frame.append(edge);
+    }
+    shadow.append(frame);
     document.documentElement.append(glow);
     showPointer(cursorX, cursorY);
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      border.animate([{ opacity: .65 }, { opacity: 1 }, { opacity: .65 }], { duration: 2200, iterations: Infinity });
-    }
     glowTimer = setTimeout(endRun, 9 * 60 * 1000);
   }
 
@@ -560,6 +616,7 @@
   }
 
   function endRun() {
+    clearTimeout(previewTimer);
     running = false;
     revision++;
     elements = [];
@@ -656,23 +713,17 @@
   function watchRender() {
     finishSettling?.();
     settling = new Promise((resolve) => {
-      let frame, quietTimer, quietFrames = 0;
+      // Two frames can finish before a deferred update (especially at 120 Hz).
+      // Wait for a short quiet interval, bounded even on continuously updating pages.
+      let quietTimer;
       const observer = new MutationObserver(() => {
-        quietFrames = 0;
-        // A throttled tab may not paint a frame for several hundred ms.
         clearTimeout(quietTimer);
-        quietTimer = setTimeout(finish, 40);
-        if (!frame) frame = requestAnimationFrame(checkFrame);
+        quietTimer = setTimeout(finish, 60);
       });
-      const checkFrame = () => {
-        if (++quietFrames >= 2) finish();
-        else frame = requestAnimationFrame(checkFrame);
-      };
       const finish = () => {
         observer.disconnect();
         clearTimeout(limit);
         clearTimeout(quietTimer);
-        cancelAnimationFrame(frame);
         finishSettling = undefined;
         resolve();
       };
@@ -856,5 +907,5 @@
     return { title: clean(document.title, 180), text: visibleText() };
   }
 
-  globalThis.kabinBrowserPage = { read, observe, observeNext, preview, apply, clearPointer, beginRun, showRunVisuals, setStage, endRun };
+  globalThis.kabinBrowserPage = { read, observe, observeNext, preview, apply, clearPointer, beginRun, previewVisuals, showRunVisuals, setStage, endRun };
 })();

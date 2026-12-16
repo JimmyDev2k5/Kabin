@@ -25,7 +25,6 @@ type clickDecision struct {
 var (
 	sensitiveControl = regexp.MustCompile(`\b(delete|remove|unsubscribe|erase|purchase|checkout|buy|pay|transfer|sign[ -]?(?:in|out|up)|log[ -]?(?:in|out)|password|passcode|one-time-code|otp|credit.?card|captcha|verify|xoa|thanh toan|mua|chuyen tien|dang (?:nhap|xuat|ky)|mat khau|xac minh)\b`)
 	tier1Control     = regexp.MustCompile(`\b(send|submit|continue|confirm|allow|accept|approve|publish|post|delete|remove|upload|gui|tiep tuc|xac nhan|cho phep|chap nhan|dong y|xoa|dang bai|tai len)\b`)
-	promptFilePath   = regexp.MustCompile(`(?i)(?:[a-z]:[\\/][^\s"'<>|*?]+|\\\\[^\s"'<>|*?]+)`)
 	searchGoal       = regexp.MustCompile(`\b(tim|tra cuu|loc|search|find|filter)\b`)
 	noSearchSubmit   = regexp.MustCompile(`\b((?:khong|dung|chua) (?:can |duoc )?(?:bam|nhan|gui|tim kiem)|(?:do not|don't) (?:click|press|submit|search)|without (?:clicking|pressing|submitting|searching))\b`)
 )
@@ -39,7 +38,7 @@ func isLocalhostURL(u *url.URL) bool {
 }
 
 func extractPromptFilePaths(prompt string) []string {
-	matches := promptFilePath.FindAllString(prompt, -1)
+	matches := promptPaths(prompt)
 	if len(matches) == 0 {
 		return nil
 	}

@@ -1,0 +1,43 @@
+:root {
+  color-scheme: light;
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --ink: #211d40;
+  --muted: #686681;
+  --accent: #5c40c9;
+  --cta: linear-gradient(115deg, #534eed, #8141d7);
+  --surface: #fff;
+  --canvas: #f7f7fd;
+  --tint: #f0ecff;
+  --line: #e6e5f2;
+  --switch-off: #c7c8d8;
+  --ring: #8166f4;
+  --shadow: 0 5px 18px #38327109, 0 1px 3px #38327106;
+  --error: #a52d51;
+  --success: #087258;
+  --sky: radial-gradient(ellipse at 93% 8%, #ffdbf09c, transparent 52%),
+    radial-gradient(ellipse at 20% -10%, #c4d9ff, transparent 58%),
+    linear-gradient(180deg, #ded6ff, transparent);
+  background: var(--canvas);
+  color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: #f6f5ff;
+    --muted: #bbb9d3;
+    --accent: #c4b4ff;
+    --cta: linear-gradient(115deg, #6255ea, #873fce);
+    --surface: #21223d;
+    --canvas: #14152a;
+    --tint: #36305e;
+    --line: #3a3b59;
+    --switch-off: #61627c;
+    --ring: #b39eff;
+    --shadow: 0 5px 18px #07091924;
+    --error: #ff9cb9;
+    --success: #72e4c2;
+    --sky: radial-gradient(ellipse at 93% 0%, #78397999, transparent 55%),
+      radial-gradient(ellipse at 20% 0%, #313d80, transparent 55%),
+      linear-gradient(180deg, #393161, transparent);
+  }
+}

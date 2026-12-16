@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"kabin/internal/winproc"
 )
 
 func localAgentPath(name string) (string, error) {
@@ -72,4 +73,14 @@ func packagedCodexPath() string {
 		}
 	}
 	return ""
+}
+
+func probeCommand(ctx context.Context, binary string, args []string) (*exec.Cmd, error) {
+	program, command, err := winproc.CommandLine(binary, args)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, program)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: command, CreationFlags: windows.CREATE_NO_WINDOW}
+	return cmd, nil
 }

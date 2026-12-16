@@ -1,42 +1,23 @@
-:root {
-  color-scheme: light;
-  background: #f8f6ee;
-  color: #1b2d27;
-  font: 14px/1.45 "Segoe UI", sans-serif;
-}
+@import url('theme.css');
 
-body {
-  margin: 0;
-}
-
-.launcher {
-  width: 300px;
-}
-
+* { box-sizing: border-box; }
+body { margin: 0; background-image: var(--sky); background-size: 100% 340px; background-repeat: no-repeat; }
+.launcher { width: 320px; }
 .permission-page {
-  min-height: 100dvh;
-  box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  box-shadow: inset 0 0 0 2px #60d6b1;
+  display: grid; place-items: center; padding: 20px; min-height: 100dvh;
+  background-size: 100% 85vh;
 }
-
-.permission-page .permission-card {
-  box-sizing: border-box;
+.permission-card {
   width: min(100%, 430px);
-  padding: 28px;
-  border: 1px solid #b9c4b5;
-  border-radius: 16px;
-  background: #fffdf7;
+  border: 1px solid var(--line); border-radius: 24px;
+  background: var(--surface); box-shadow: 0 18px 68px #2714621a;
 }
-
+.permission-card h1 { font-size: 22px; letter-spacing: -.035em; }
 #permission-site {
-  color: #135a4c;
-  font-weight: 600;
+  padding: 11px 14px; background: var(--tint); color: var(--accent);
+  font-size: 15px; font-weight: 650; border-radius: 12px;
 }
-
-.permission-page #grant { margin-top: 6px; }
+#grant { margin-top: 4px; overflow-wrap: anywhere; }
 
 main {
   display: grid;
@@ -45,6 +26,7 @@ main {
   margin: auto;
   padding: 16px;
 }
+main.permission-card { padding: 28px; gap: 17px; }
 
 h1, p {
   margin: 0;
@@ -59,11 +41,11 @@ h1 {
 }
 
 #site, #status {
-  color: #535f55;
+  color: var(--muted);
 }
 
 #status[data-error] {
-  color: #a02748;
+  color: var(--error);
 }
 
 form, details[open], #approval:not([hidden]), #download-choice:not([hidden]) {
@@ -85,10 +67,10 @@ label, summary {
 
 textarea, select {
   min-width: 0;
-  border: 1px solid #b9c4b5;
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
   padding: 10px;
-  background: #fffdf7;
+  background: var(--surface);
   color: inherit;
   font: inherit;
 }
@@ -98,7 +80,7 @@ textarea {
 }
 
 a {
-  color: #135a4c;
+  color: var(--accent);
 }
 
 .actions {
@@ -110,10 +92,10 @@ a {
 button {
   min-height: 44px;
   padding: 8px;
-  border: 1px solid #135a4c;
-  border-radius: 8px;
-  background: #fffdf7;
-  color: #135a4c;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--accent);
   font: inherit;
   font-weight: 600;
 }
@@ -123,16 +105,17 @@ button:enabled {
 }
 
 button:enabled:hover {
-  background: #e1efe3;
+  background: var(--tint);
 }
 
 #start:enabled, #approve:enabled, #grant:enabled {
-  background: #135a4c;
+  background: var(--cta);
+  border-color: transparent;
   color: #fff;
 }
 
 #start:enabled:hover, #approve:enabled:hover, #grant:enabled:hover {
-  background: #0b463a;
+  filter: brightness(.94);
 }
 
 button:disabled {
@@ -140,22 +123,22 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: 2px solid #347a67;
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
 #result, #approval, #details, #download-choice, #download-status {
   padding: 10px 12px;
-  border: 1px solid #b9c4b5;
-  border-radius: 8px;
-  background: #fffdf7;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
 }
 
 #result, #details {
   white-space: pre-wrap;
 }
 
-img {
+#screenshot {
   width: 100%;
   max-height: 240px;
   object-fit: contain;

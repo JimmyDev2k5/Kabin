@@ -19,6 +19,8 @@ ALLOWED_HOSTS = {"wails.localhost", "localhost", "127.0.0.1"}
 
 
 def is_allowed_origin(origin: str | None) -> bool:
+    if sys.platform == "darwin" and origin == "wails://wails":
+        return True
     if not origin:
         return False
     try:

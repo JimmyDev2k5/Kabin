@@ -36,7 +36,7 @@ if (taskId) {
   document.body.classList.replace('launcher', 'permission-page');
   const task = await chrome.runtime.sendMessage({ type: 'desktop_permission', taskId }).catch(() => null);
   if (task) {
-    document.querySelector('h1').textContent = 'Cấp quyền cho Kabin';
+    document.querySelector('h1').lastChild.textContent = 'Cấp quyền cho Kabin';
     showGrant(task.origin, task.permission, true);
   } else {
     status.textContent = 'Lượt Chrome đã kết thúc. Gửi yêu cầu mới từ Chat Kabin.';

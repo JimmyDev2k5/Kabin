@@ -60,8 +60,7 @@ func importImage(message request) error {
 
 func readDownloadedImage(item downloadedImage) (store.GeneratedFilePreview, error) {
 	var preview store.GeneratedFilePreview
-	volume := filepath.VolumeName(item.Path)
-	if !filepath.IsAbs(item.Path) || len(volume) != 2 || volume[1] != ':' || item.Size <= 0 || item.Size > maxDownloadedImage {
+	if item.Size <= 0 || item.Size > maxDownloadedImage || !localDownload(item.Path) {
 		return preview, errors.New("Kabin chỉ nhập ảnh tải xuống tối đa 12 MiB từ ổ đĩa cục bộ.")
 	}
 	info, err := os.Lstat(item.Path)

@@ -5,12 +5,18 @@ Gửi yêu cầu ngay trong ô chat của Kabin Desktop. Kabin nhận diện l�
 ## Dùng popup trên tab đang mở
 
 - **Cấp quyền** lưu quyền cho đúng website của tab hiện tại. Khi đã cấp, nút **Thu hồi** gỡ quyền lưu đó.
-- **Con trỏ Kabin** bật hoặc tắt con trỏ và viền sáng trong các lượt Browser Use.
-- **Nút prompt trên trang** hiện biểu tượng ở góc dưới bên phải để giao việc cho tab. Bấm biểu tượng, nhập yêu cầu rồi chọn **Gửi vào Chat**. Nút chỉ hoạt động trên tab và website đã cấp quyền.
+- **Con trỏ và viền sáng** bật hoặc tắt hiệu ứng khi Kabin thao tác. Trên tab web, bấm **Xem thử** để xem trong 3,5 giây. Bản xem thử chạy cục bộ, không gọi AI.
+- **Nút Kabin trên trang** hiện biểu tượng ở góc dưới bên phải để giao việc cho tab. Bấm biểu tượng, nhập yêu cầu rồi chọn **Gửi vào Chat**. Nút chỉ hoạt động trên tab và website đã cấp quyền.
 - **Đọc trang** hiện tiêu đề và văn bản trong vùng đang nhìn thấy ngay trong popup. Chế độ này dùng quyền tạm của tab khi bạn mở tiện ích.
-- Nhập yêu cầu rồi chọn **Gửi vào Chat** để Kabin Desktop thao tác trên tab đang mở và lưu kết quả trong Chat. Chức năng này cần Kabin Desktop đang mở và website đã được cấp quyền.
+- Nhập yêu cầu rồi bấm **Cmd+Enter** trên Mac, **Ctrl+Enter** trên Windows hoặc chọn **Gửi vào Chat** để Kabin Desktop thao tác trên tab đang mở và lưu kết quả trong Chat. Chức năng này cần Kabin Desktop đang mở và website đã được cấp quyền.
 
 Thử yêu cầu **Tìm video hướng dẫn pha cà phê trên YouTube**. Con trỏ hiển thị biểu tượng theo từng bước khi Kabin đọc trang, chọn thao tác, nhập từ khóa và bấm tìm kiếm.
+
+## Cài trên macOS
+
+1. Từ thư mục gốc dự án, chạy `./chrome-extension/setup-host-macos.sh` với Go và Node.js. Script đăng ký cầu nối trong `~/Library/Application Support/Google/Chrome/NativeMessagingHosts` cho người dùng hiện tại.
+2. Mở `chrome://extensions`, bật **Developer mode**, chọn **Load unpacked** và chọn thư mục `chrome-extension` của dự án. ID là `bhmikabbpaageeioobfhhkolcchmlnnh`.
+3. [Mở Kabin Desktop](../docs/macos.md), kiểm tra trạng thái agent rồi cấp quyền cho từng website khi cần. Sau khi cập nhật mã cầu nối, chạy lại script và bấm **Reload** trên thẻ extension.
 
 ## Cài trên Windows
 
@@ -32,15 +38,17 @@ Mở `chrome-extension/tests/actions.html` trong Chrome để kiểm tra trực 
 
 Sau khi cập nhật extension, bấm **Reload** cho Kabin Browser Use trong `chrome://extensions/` và tải lại tab thử nghiệm. Khi Chrome không cấp quyền chụp tab, agent vẫn nhận văn bản, tọa độ và trạng thái của các điều khiển mà Kabin đọc được trên trang.
 
-Từ `E:\Kabin`, chạy server cục bộ bằng Python 3:
+Từ thư mục gốc dự án, chạy máy chủ thử nghiệm bằng Python 3. Trên Windows có thể dùng lệnh `python` thay cho `python3`.
 
-```powershell
-python -m http.server 8765 --bind 127.0.0.1 --directory chrome-extension/tests
+```sh
+python3 -m http.server 8765 --bind 127.0.0.1 --directory chrome-extension
 ```
 
-Gửi prompt này trong ô chat:
+Mở [bộ kiểm thử thao tác](http://127.0.0.1:8765/tests/actions.html) và kiểm tra số ca đạt ở đầu trang. Nếu vừa sửa `page.js`, tải lại không dùng bộ nhớ đệm bằng Cmd+Shift+R trên macOS hoặc Ctrl+Shift+R trên Windows.
 
-> Mở http://127.0.0.1:8765/fixture.html, nhập Chào Kabin vào ô Nội dung thử, bấm Hiển thị nội dung, rồi tải ảnh kiểm thử PNG.
+Mở [trang mẫu](http://127.0.0.1:8765/tests/fixture.html) rồi mở popup **Kabin Browser Use**. Kiểm tra trạng thái **Đã kết nối**, bấm **Đọc trang** và đối chiếu tiêu đề `Kabin Extension Fixture`. Thử **Cấp quyền** để giao việc từ popup hoặc nút prompt trên trang. Để kiểm tra chiều từ ứng dụng sang Chrome, thu hồi quyền rồi gửi yêu cầu sau trong Chat Kabin.
+
+> Mở http://127.0.0.1:8765/tests/fixture.html, nhập Chào Kabin vào ô Nội dung thử, bấm Hiển thị nội dung, rồi tải ảnh kiểm thử PNG.
 
 | Ca kiểm thử | Kết quả mong đợi |
 |---|---|
@@ -52,7 +60,9 @@ Gửi prompt này trong ô chat:
 | Đổi tab hoặc đóng tab | Trong lúc chạy, đổi sang tab khác trong cửa sổ chính hoặc đóng tab đã chọn. Kabin dừng lượt. |
 | Tải ảnh vào Chat | Chrome tải file gốc. Lượt tương ứng có thẻ `fixture-image.png`. Bấm thẻ để xem ảnh. |
 
-Sau khi sửa mã JavaScript hoặc manifest, bấm **Reload** trên thẻ extension ở `chrome://extensions/`. Sau khi sửa Go, chạy lại `setup-host.ps1` và khởi động lại Kabin Desktop khi không có lượt đang chạy. Nếu không kết nối được, kiểm tra ID extension và đảm bảo bạn chạy script dưới cùng tài khoản Windows đang mở Chrome.
+Sau khi thử xong, thu hồi quyền của 127.0.0.1 trong popup và dừng máy chủ bằng Ctrl+C. Chrome cấp quyền theo giao thức và tên máy chủ, áp dụng cho mọi cổng trên cùng máy chủ đó.
+
+Sau khi sửa mã JavaScript hoặc manifest, bấm **Reload** trên thẻ extension ở `chrome://extensions/`. Sau khi sửa Go, chạy lại `setup-host-macos.sh` trên macOS hoặc `setup-host.ps1` trên Windows và khởi động lại Kabin Desktop khi không có lượt đang chạy. Nếu không kết nối được, kiểm tra ID extension và đảm bảo bạn chạy script dưới cùng tài khoản đang mở Chrome.
 
 ## Thử Gemini
 

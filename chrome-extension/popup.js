@@ -4,6 +4,7 @@ const cursor = find('cursor');
 const pagePrompt = find('page-prompt');
 const prompt = find('prompt');
 const read = find('read');
+const preview = find('preview');
 const send = find('send');
 const feedback = find('feedback');
 const connection = find('connection');
@@ -24,16 +25,20 @@ function notice(message = '', error = false) {
 function render() {
   access.hidden = !permission;
   access.disabled = busy;
+  access.toggleAttribute('data-granted', granted);
   access.querySelector('span').textContent = granted ? 'Thu hồi' : 'Cấp quyền';
   if (url) {
     access.setAttribute('aria-label', `${granted ? 'Thu hồi quyền của' : 'Cấp quyền cho'} ${url.host}`);
-    find('scope').textContent = granted ? 'Đã cấp quyền cho website' : 'Quyền tạm cho tab hiện tại';
+    find('scope').textContent = granted ? 'Đã cấp quyền truy cập' : 'Chỉ đọc tab hiện tại';
+    prompt.placeholder = granted ? 'Bạn muốn Kabin làm gì trên trang này?' : 'Cấp quyền cho trang để gửi yêu cầu.';
   }
   read.disabled = !url || busy;
   pagePrompt.disabled = !granted || busy;
-  find('page-prompt-hint').textContent = granted ? 'Giao việc từ góc dưới của tab' : 'Cấp quyền website để bật';
+  find('page-prompt-hint').textContent = granted ? 'Giao việc từ góc dưới bên phải' : url ? 'Cấp quyền truy cập để bật' : 'Hiện trên trang đã cấp quyền';
   prompt.disabled = !url || busy;
-  send.disabled = !url || !prompt.value.trim() || busy;
+  send.disabled = !granted || !prompt.value.trim() || busy;
+  send.title = url && !granted ? 'Cấp quyền cho trang để gửi yêu cầu' : '';
+  find('shortcut').hidden = !granted;
 }
 
 async function updateAccess() {
@@ -49,14 +54,19 @@ async function call(type, extra = {}) {
 }
 
 async function checkConnection() {
+  find('retry').disabled = true;
+  find('retry').textContent = 'Đang thử…';
   try {
     await call('popup_status');
     connected = true;
   } catch {
     connected = false;
   }
-  connection.lastChild.textContent = connected ? 'Đã kết nối' : 'Kabin Desktop chưa kết nối';
+  connection.textContent = connected ? 'Đã kết nối' : 'Chưa kết nối';
   connection.dataset.state = connected ? 'ready' : 'offline';
+  find('offline').hidden = connected;
+  find('retry').disabled = false;
+  find('retry').textContent = 'Kết nối lại';
 }
 
 async function perform(work) {
@@ -72,9 +82,36 @@ async function perform(work) {
   }
 }
 
-find('site').textContent = url?.host || 'Tab này không được hỗ trợ';
+find('site').textContent = url?.host || 'Tab này chưa hỗ trợ Kabin';
 if (url) find('site').title = url.host;
-else find('scope').textContent = 'Mở một website trong tab Chrome.';
+else {
+  find('scope').textContent = 'Mở một trang web để bắt đầu.';
+  prompt.placeholder = 'Chuyển sang trang web bạn muốn thao tác.';
+}
+
+find('retry').addEventListener('click', checkConnection);
+find('shortcut').textContent = navigator.platform.startsWith('Mac') ? '⌘ Enter' : 'Ctrl Enter';
+prompt.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing || !(event.metaKey || event.ctrlKey)) return;
+  event.preventDefault();
+  if (!send.disabled) find('composer').requestSubmit(send);
+});
+
+preview.hidden = !url;
+preview.addEventListener('click', async () => {
+  preview.disabled = true;
+  try {
+    await call('popup_preview', { tabId: tab.id, url: tab.url });
+    preview.textContent = 'Đang xem…';
+    setTimeout(() => {
+      preview.disabled = false;
+      preview.textContent = 'Xem thử';
+    }, 3500);
+  } catch (error) {
+    preview.disabled = false;
+    notice(error.message, true);
+  }
+});
 
 cursor.checked = (await chrome.storage.local.get({ showCursor: true })).showCursor;
 cursor.disabled = false;
@@ -89,6 +126,9 @@ cursor.addEventListener('change', async () => {
 
 access.addEventListener('click', () => void perform(async () => {
   const wasGranted = granted;
+  // Chrome on macOS may dismiss the popup when the permission sheet opens.
+  // Send the tab identity first, without awaiting and losing the user gesture.
+  if (!wasGranted) void call('popup_grant_start', { tabId: tab.id, url: tab.url }).catch(() => {});
   const changed = await (wasGranted ? chrome.permissions.remove(permission) : chrome.permissions.request(permission));
   await updateAccess();
   if (!changed) {
@@ -99,7 +139,7 @@ access.addEventListener('click', () => void perform(async () => {
   } else {
     await call('popup_page_prompt', { tabId: tab.id, url: tab.url, enabled: true });
     pagePrompt.checked = true;
-    notice('Đã cấp quyền và hiện nút prompt trên trang.');
+    notice('Đã cấp quyền và hiện nút Kabin trên trang.');
   }
 }));
 
@@ -117,9 +157,17 @@ pagePrompt.addEventListener('change', () => {
 read.addEventListener('click', () => void perform(async () => {
   const result = await call('popup_read', { tabId: tab.id, url: tab.url });
   find('reading-title').textContent = result.page.title || 'Nội dung trang';
+  find('reading-title').title = result.page.title || '';
   find('reading-text').textContent = result.page.text || 'Chưa có văn bản hiển thị trong vùng này.';
   find('reading').hidden = false;
+  find('reading-text').scrollTop = 0;
+  find('dismiss').focus({ preventScroll: true });
 }));
+
+find('dismiss').addEventListener('click', () => {
+  find('reading').hidden = true;
+  read.focus();
+});
 
 find('composer').addEventListener('submit', (event) => {
   event.preventDefault();

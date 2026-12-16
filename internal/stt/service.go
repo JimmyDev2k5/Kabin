@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || darwin
 
 package stt
 
@@ -13,14 +13,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
-	"golang.org/x/sys/windows"
 	"kabin/internal/winproc"
 )
-
-const startupTimeout = 10 * time.Second
 
 // Config describes the connection details for the local Speech-to-Text WebSocket server.
 type Config struct {
@@ -79,12 +75,12 @@ func (s *Service) EnsureRunning(ctx context.Context) Config {
 
 	pythonExe := s.pythonPath
 	if pythonExe == "" {
-		pythonExe = filepath.Join(s.rootDir, ".venv", "Scripts", "python.exe")
+		pythonExe = venvPython(s.rootDir)
 	}
 	if info, err := os.Stat(pythonExe); err != nil || info.IsDir() {
 		return Config{
 			Ready: false,
-			Error: "Chưa cài môi trường PhoWhisper. Hãy chạy script Kabin-Speech-To-Text\\setup.ps1 trước khi dùng micro.",
+			Error: setupHint,
 		}
 	}
 
@@ -93,13 +89,12 @@ func (s *Service) EnsureRunning(ctx context.Context) Config {
 		script = filepath.Join(s.rootDir, "stt_server.py")
 	}
 	if info, err := os.Stat(script); err != nil || info.IsDir() {
-		return Config{Ready: false, Error: "Thiếu tệp Kabin-Speech-To-Text\\stt_server.py."}
+		return Config{Ready: false, Error: "Thiếu tệp " + script}
 	}
 
 	token := strings.ToLower(rand.Text() + rand.Text())
 	cmd := exec.Command(pythonExe, script)
 	cmd.Dir = s.rootDir
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	cmd.Env = append(os.Environ(), "KABIN_STT_TOKEN="+token, "PYTHONUNBUFFERED=1")
 
 	stdout, err := cmd.StdoutPipe()
@@ -109,22 +104,18 @@ func (s *Service) EnsureRunning(ctx context.Context) Config {
 
 	pg, err := winproc.NewProcessGroup()
 	if err != nil {
-		return Config{Ready: false, Error: fmt.Sprintf("Không tạo được Job Object STT: %v", err)}
+		return Config{Ready: false, Error: fmt.Sprintf("Không tạo được nhóm tiến trình STT: %v", err)}
 	}
 
-	if err := cmd.Start(); err != nil {
+	if err := startServer(pg, cmd); err != nil {
+		_ = stdout.Close()
 		_ = pg.Close()
 		return Config{Ready: false, Error: fmt.Sprintf("Không khởi chạy được tiến trình STT: %v", err)}
 	}
 
-	if handle, openErr := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid)); openErr == nil {
-		_ = pg.Assign(handle)
-		_ = windows.CloseHandle(handle)
-	}
-
 	done := make(chan struct{})
 	go func() {
-		_ = cmd.Wait()
+		waitServer(pg, cmd)
 		close(done)
 	}()
 

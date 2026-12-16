@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -82,6 +83,13 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func resolveSTTDir() string {
+	if goruntime.GOOS == "darwin" {
+		// The app bundle can move. Keep Python and the model outside it.
+		if cfg, err := os.UserConfigDir(); err == nil {
+			return filepath.Join(cfg, "Kabin", "Kabin-Speech-To-Text")
+		}
+		return ""
+	}
 	if cwd, err := os.Getwd(); err == nil {
 		candidate := filepath.Join(cwd, "Kabin-Speech-To-Text")
 		if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {

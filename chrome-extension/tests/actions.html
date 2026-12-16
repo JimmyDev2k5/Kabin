@@ -9,6 +9,7 @@
   #results { white-space: pre-wrap; }
 </style>
 <h1>Kabin · Kiểm thử thao tác</h1>
+<output id="summary" aria-live="polite">Đang kiểm thử…</output>
 <div id="fixture"></div>
 <pre id="results"></pre>
 <script src="../page.js"></script>
@@ -131,6 +132,23 @@
     check(controls.length === 1 && controls[0].state.includes('selected'));
   });
 
+  test('Viền không chặn thao tác và biến mất khi tắt hiệu ứng', async () => {
+    const frame = () => document.querySelector('[data-kabin-glow]');
+    check(!frame() && !api.previewVisuals());
+    api.showRunVisuals(true);
+    check(getComputedStyle(frame()).pointerEvents === 'none');
+    fixture.innerHTML = '<button>Thử bấm</button>';
+    let clicked = false;
+    fixture.firstChild.onclick = () => { clicked = true; };
+    check((await action('click')()).ok && clicked);
+    api.showRunVisuals(false);
+    check(!frame() && !document.querySelector('[data-kabin-pointer]'));
+    api.endRun();
+    check(api.previewVisuals() && frame());
+    api.endRun();
+    check(!frame() && !document.querySelector('[data-kabin-pointer]'));
+  });
+
   let failures = 0;
   for (const { name, fn } of tests) {
     api.beginRun(false);
@@ -146,6 +164,7 @@
     }
   }
   document.documentElement.dataset.failures = failures;
+  document.querySelector('#summary').textContent = `${tests.length - failures}/${tests.length} đạt · ${failures} lỗi`;
 })();
 </script>
 </html>

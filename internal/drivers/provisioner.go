@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -133,6 +134,11 @@ func (m *Manager) InstallAdapter(ctx context.Context, id string, job *winproc.Pr
 func (m *Manager) npmEntry(node string) (string, error) {
 	dirs := []string{filepath.Dir(node)}
 	if npm, err := m.runner.LookPath("npm"); err == nil {
+		if runtime.GOOS == "darwin" {
+			if entry, err := filepath.EvalSymlinks(npm); err == nil && filepath.Base(entry) == "npm-cli.js" {
+				return entry, nil
+			}
+		}
 		dirs = append(dirs, filepath.Dir(npm))
 	}
 	for _, dir := range dirs {

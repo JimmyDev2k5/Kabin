@@ -20,9 +20,14 @@
     <header class="masthead">
       <img class="brand-image" src="icons/kabin-128.png" alt="">
       <div class="brand-name"><h1>Kabin</h1><p>Browser Use</p></div>
-      <p id="connection" class="connection" data-state="checking" role="status"><span></span>Đang kết nối</p>
+      <span class="sparkles" aria-hidden="true"></span>
+      <p id="connection" class="connection" data-state="checking" role="status">Đang kết nối</p>
     </header>
     <main>
+      <div id="offline" hidden>
+        <span>Mở Kabin Desktop để gửi yêu cầu.</span>
+        <button id="retry" type="button">Kết nối lại</button>
+      </div>
       <section class="controls" aria-label="Quyền và con trỏ">
         <div class="website">
           <div class="feature-icon"><svg aria-hidden="true"><use href="#website-icon"/></svg></div>
@@ -34,28 +39,42 @@
             <svg aria-hidden="true"><use href="#shield-icon"/></svg><span>Cấp quyền</span>
           </button>
         </div>
-        <label class="cursor">
-          <span class="feature-icon"><svg aria-hidden="true"><use href="#cursor-icon"/></svg></span>
-          <span class="row-text"><strong>Con trỏ Kabin</strong><span id="cursor-hint">Hiện con trỏ và viền sáng khi chạy</span></span>
-          <input id="cursor" type="checkbox" role="switch" aria-describedby="cursor-hint" aria-label="Con trỏ Kabin" disabled>
-        </label>
+        <div class="cursor">
+          <label for="cursor" class="feature-icon"><svg aria-hidden="true"><use href="#cursor-icon"/></svg></label>
+          <div class="row-text">
+            <label for="cursor"><strong>Con trỏ và viền sáng</strong></label>
+            <div class="preview-line">
+              <span id="cursor-hint">Khi Kabin thao tác</span>
+              <button id="preview" type="button" hidden>Xem thử</button>
+            </div>
+          </div>
+          <input id="cursor" type="checkbox" role="switch" aria-describedby="cursor-hint" disabled>
+        </div>
         <label class="cursor">
           <span class="feature-icon"><svg aria-hidden="true"><use href="#prompt-icon"/></svg></span>
-          <span class="row-text"><strong>Nút prompt trên trang</strong><span id="page-prompt-hint">Giao việc từ góc dưới của tab</span></span>
-          <input id="page-prompt" type="checkbox" role="switch" aria-describedby="page-prompt-hint" aria-label="Nút prompt trên trang" disabled>
+          <span class="row-text"><strong>Nút Kabin trên trang</strong><span id="page-prompt-hint">Giao việc từ góc dưới của tab</span></span>
+          <input id="page-prompt" type="checkbox" role="switch" aria-describedby="page-prompt-hint" aria-label="Nút Kabin trên trang" disabled>
         </label>
       </section>
       <form id="composer">
-        <label for="prompt">Gửi yêu cầu cho Kabin</label>
-        <textarea id="prompt" name="prompt" rows="2" maxlength="2400" placeholder="Ví dụ tìm video hướng dẫn pha cà phê" spellcheck="false" disabled></textarea>
-        <div class="actions">
-          <button id="read" class="button" type="button" disabled><svg aria-hidden="true"><use href="#read-icon"/></svg>Đọc trang</button>
-          <button id="send" class="button primary" type="submit" disabled><svg aria-hidden="true"><use href="#send-icon"/></svg>Gửi vào Chat</button>
+        <div class="composer-title">
+          <label for="prompt">Giao việc cho Kabin</label>
+          <kbd id="shortcut" hidden></kbd>
+        </div>
+        <div class="editor">
+          <textarea id="prompt" name="prompt" rows="3" maxlength="2400" placeholder="Bạn muốn Kabin làm gì trên trang này?" spellcheck="false" disabled></textarea>
+          <div class="actions">
+            <button id="read" class="button" type="button" disabled><svg aria-hidden="true"><use href="#read-icon"/></svg>Đọc trang</button>
+            <button id="send" class="button primary" type="submit" disabled>Gửi vào Chat<svg aria-hidden="true"><use href="#send-icon"/></svg></button>
+          </div>
         </div>
       </form>
       <p id="feedback" role="status" hidden></p>
       <section id="reading" aria-labelledby="reading-title" hidden>
-        <h2 id="reading-title"></h2>
+        <header>
+          <h2 id="reading-title"></h2>
+          <button id="dismiss" type="button" aria-label="Đóng nội dung trang"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></svg></button>
+        </header>
         <p id="reading-text" tabindex="0"></p>
       </section>
     </main>

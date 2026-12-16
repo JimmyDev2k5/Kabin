@@ -9,13 +9,16 @@
   const shadow = host.attachShadow({ mode: 'closed' });
   shadow.innerHTML = `
     <style>
-      :host { color-scheme: light; }
+      form { --ink: #211d40; --panel: #fff; --field: #faf9ff; --tint: #efebff; --line: #dedaf3; }
+      @media (prefers-color-scheme: dark) {
+        form { --ink: #f5f3ff; --panel: #21223d; --field: #15162d; --tint: #39355e; --line: #494669; }
+      }
       * { box-sizing: border-box; }
       [hidden] { display: none !important; }
       button, textarea { font: inherit; }
       button { cursor: pointer; border: 0; }
       button:disabled { cursor: default; opacity: .6; }
-      :focus-visible { outline: 2px solid #43876e; outline-offset: 3px; }
+      :focus-visible { outline: 2px solid #8563f0; outline-offset: 3px; }
       #launch {
         display: grid; place-items: center; width: 49px; height: 49px; margin-left: auto;
         padding: 0; border: 1px solid #d9d3ff; border-radius: 17px; background: #fff;
@@ -26,24 +29,25 @@
       #launch[aria-expanded="true"] { background: #ede8ff; }
       form {
         width: min(335px, calc(100vw - 40px)); margin: 0 0 10px; display: grid; gap: 10px;
-        padding: 13px; background: #f9fcf5; color: #142d24; border: 1px solid #a5c7b5;
-        border-radius: 17px; box-shadow: 0 8px 25px #142d2445; font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+        padding: 15px; background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+        border-radius: 20px; box-shadow: 0 10px 44px #23165f33; font: 14px/1.45 system-ui, sans-serif;
         animation: appear .17s ease-out both;
       }
       @keyframes appear { from { opacity: .4; transform: translateY(5px); } }
-      header { display: flex; align-items: center; gap: 8px; color: #174e3e; }
+      header { display: flex; align-items: center; gap: 8px; color: var(--ink); }
       label { flex: 1; font-weight: 700; }
-      #close { display: grid; place-items: center; min-width: 30px; min-height: 30px; border-radius: 8px; color: #174e3e; background: #e4f0e7; }
-      textarea { width: 100%; min-height: 84px; max-height: 160px; resize: vertical; padding: 9px 10px; background: white; color: #142d24; border: 1px solid #b4cbbb; border-radius: 10px; }
-      #submit { display: flex; align-items: center; gap: 6px; justify-content: center; min-height: 42px; border-radius: 10px; background: #175641; color: white; font-weight: 650; }
-      #submit:hover:not(:disabled) { background: #103d2f; }
-      p { margin: 0; font-size: 12px; color: #285645; }
+      #close { display: grid; place-items: center; min-width: 30px; min-height: 30px; border-radius: 8px; color: var(--ink); background: var(--tint); }
+      textarea { width: 100%; min-height: 84px; max-height: 160px; resize: vertical; padding: 9px 10px; background: var(--field); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; }
+      #submit { display: flex; align-items: center; gap: 6px; justify-content: center; min-height: 42px; border-radius: 10px; background: linear-gradient(115deg,#534eed,#8141d7); color: white; font-weight: 650; }
+      #submit:hover:not(:disabled) { filter: brightness(.94); }
+      p { margin: 0; font-size: 12px; color: var(--ink); }
       p[data-error] { color: #9b2537; }
+      @media (prefers-color-scheme: dark) { p[data-error] { color: #ffacbe; } }
       @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
     </style>
     <form id="prompt-form" hidden>
-      <header>${promptIcon}<label for="prompt">Giao việc cho Kabin trên tab này</label><button id="close" type="button" aria-label="Đóng ô prompt">${icon('m6 6 12 12M18 6 6 18', 16)}</button></header>
-      <textarea id="prompt" rows="3" maxlength="2400" placeholder="Ví dụ tìm video học tiếng Anh" spellcheck="false"></textarea>
+      <header>${promptIcon}<label for="prompt">Giao việc cho Kabin</label><button id="close" type="button" aria-label="Đóng ô prompt">${icon('m6 6 12 12M18 6 6 18', 16)}</button></header>
+      <textarea id="prompt" rows="3" maxlength="2400" placeholder="Bạn muốn Kabin làm gì trên trang này?" spellcheck="false"></textarea>
       <button id="submit" type="submit" disabled>${icon('M12 19V5m-6 6 6-6 6 6', 17)}Gửi vào Chat</button>
       <p id="status" role="status" hidden></p>
     </form>
@@ -78,6 +82,7 @@
   shadow.getElementById('close').addEventListener('click', (event) => { if (event.isTrusted) toggle(false); });
   form.addEventListener('keydown', (event) => {
     event.stopPropagation();
+    if (event.isComposing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       toggle(false);

@@ -2,6 +2,7 @@ package browseruse
 
 import (
 	"net/url"
+	"path/filepath"
 	"testing"
 )
 
@@ -59,8 +60,9 @@ func TestRoutePromptForceBrowser(t *testing.T) {
 }
 
 func TestEvaluateUploadAction(t *testing.T) {
-	downloads := []string{`C:\Users\Test\Downloads\doraemon.png`}
-	canonical, d := evaluateUploadAction(`C:\Users\Test\Downloads\..\Downloads\doraemon.png`, downloads, "")
+	dir := t.TempDir()
+	downloads := []string{filepath.Join(dir, "Downloads", "doraemon.png")}
+	canonical, d := evaluateUploadAction(dir+filepath.FromSlash("/Downloads/../Downloads/doraemon.png"), downloads, "")
 	if d.tier != tier0Auto || !d.allowed || canonical == "" {
 		t.Fatalf("expected session download upload to be Tier 0 auto, got tier=%v allowed=%v canonical=%q", d.tier, d.allowed, canonical)
 	}

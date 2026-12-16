@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -119,6 +120,9 @@ func TestLoadManifestAndDiscoverClassification(t *testing.T) {
 }
 
 func TestProbeRunsWindowsNpmShim(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows cmd shim")
+	}
 	shim := filepath.Join(t.TempDir(), "windows cli.cmd")
 	if err := os.WriteFile(shim, []byte("@echo off\r\n echo %~1\r\n"), 0o644); err != nil {
 		t.Fatal(err)

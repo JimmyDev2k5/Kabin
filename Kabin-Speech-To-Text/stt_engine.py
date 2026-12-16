@@ -52,6 +52,8 @@ MAX_INITIAL_PROMPT_CHARS = 200
 
 def default_model_dir() -> str:
     local_app_data = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    if sys.platform == "darwin":
+        local_app_data = os.path.expanduser("~/Library/Application Support")
     root = os.path.join(local_app_data, "Kabin", "stt-models")
     medium_dir = os.path.join(root, "PhoWhisper-medium-ct2")
     if os.path.isfile(os.path.join(medium_dir, "model.bin")):

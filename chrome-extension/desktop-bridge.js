@@ -18,7 +18,7 @@ async function showPagePrompt(tab, url, enabled) {
     await chrome.tabs.sendMessage(tab.id, { type: 'page_prompt_hide' }, { frameId: 0 }).catch(() => {});
     return;
   }
-  if (!await chrome.permissions.contains(sitePermissions(url))) throw new Error('Cấp quyền website trước khi đặt nút prompt trên trang.');
+  if (!await chrome.permissions.contains(sitePermissions(url))) throw new Error('Cấp quyền truy cập trước khi hiện nút Kabin trên trang.');
   const [{ documentId }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['page-prompt.js'] });
   await chrome.scripting.executeScript({
     target: { tabId: tab.id, documentIds: [documentId] }, args: [url.origin],
@@ -135,7 +135,10 @@ async function readiness(task) {
   }
   if (!granted) throw new Error('Chrome đã thu hồi quyền truy cập website. Gửi lại yêu cầu trong Chat để cấp quyền.');
   const tab = await tabFor(task);
-  if (tab.status === 'loading' || !tab.url || tab.url === 'about:blank') return { status: 'loading' };
+  if (tab.status === 'loading' || tab.url === 'about:blank') return { status: 'loading' };
+  if (!tab.url) {
+    throw new Error('Kabin chưa có quyền đọc trang sau khi chuyển hướng. Mở tiện ích trên tab đích và chọn Cấp quyền.');
+  }
   const curOrigin = new URL(tab.url).origin;
   const allowed = task.allowedOrigins ?? [task.origin];
   if (!allowed.includes(curOrigin)) {
@@ -219,11 +222,45 @@ async function cleanup(task) {
   if (active !== task) return;
   active = undefined;
   if (task.documentId) await pageCall(task, 'endRun').catch(() => {});
+  if (task.grantTab) await closeGrantTab(task.grantTab);
   if (task.permissionPage && task.tabId !== undefined) {
     const tab = await chrome.tabs.get(task.tabId).catch(() => null);
     if (tab?.url === task.permissionPage || tab?.pendingUrl === task.permissionPage) {
       await chrome.tabs.remove(tab.id).catch(() => {});
     }
+  }
+}
+
+async function closeGrantTab(grant) {
+  const tab = await chrome.tabs.get(grant.id).catch(() => null);
+  if (tab?.url === grant.page || tab?.pendingUrl === grant.page) {
+    await chrome.tabs.remove(grant.id).catch(() => {});
+  }
+}
+
+// A multi-site run needs a separate grant for each new host. Keep the
+// original tab intact until the user grants access to the destination.
+async function requestDestination(task, url) {
+  const permission = sitePermissions(url).origins[0];
+  if (await chrome.permissions.contains({ origins: [permission] })) return permission;
+  const page = chrome.runtime.getURL(`launch.html?task=${encodeURIComponent(task.id)}&grant=${crypto.randomUUID()}`);
+  const opening = chrome.tabs.create({ url: page, active: true });
+  task.destination = { page, opening, permission, origin: url.origin };
+  const tab = await opening;
+  const grant = { page, id: tab.id };
+  task.grantTab = grant;
+  try {
+    while (active === task) {
+      if (await chrome.permissions.contains({ origins: [permission] })) return permission;
+      const current = await chrome.tabs.get(tab.id).catch(() => null);
+      if (current?.url !== page && current?.pendingUrl !== page) break;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    throw new Error('Đã dừng chờ quyền truy cập website.');
+  } finally {
+    task.destination = undefined;
+    task.grantTab = undefined;
+    await closeGrantTab(grant);
   }
 }
 
@@ -284,7 +321,11 @@ async function operate(task, request) {
   if (!previewing && kind === 'navigate') {
     const nextUrl = new URL(request.action.url);
     if (!['http:', 'https:'].includes(nextUrl.protocol)) throw new Error('Địa chỉ website không hợp lệ.');
+    const permission = await requestDestination(task, nextUrl);
+    const current = await chrome.tabs.get(tab.id);
+    if (active !== task || current.url !== tab.url) throw new Error('Tab đã thay đổi trong lúc chờ quyền.');
     await pageCall(task, 'setStage', [kind]).catch(() => {});
+    task.permission = permission;
     task.lastUrl = nextUrl.href;
     await chrome.tabs.update(tab.id, { url: nextUrl.href });
     return { status: 'ready', message: `Đã chuyển đến ${nextUrl.href}.` };
@@ -469,12 +510,14 @@ async function dispatch(message) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type !== 'desktop_permission') return;
   const task = active;
-  if (task?.id !== message.taskId || !task.permissionPage || sender.url !== task.permissionPage) {
+  const page = task?.destination?.page ?? task?.permissionPage;
+  if (!page || task.id !== message.taskId || sender.url !== page) {
     sendResponse(null);
     return;
   }
-  void task.opening.then((tab) => {
-    sendResponse(active === task && sender.tab?.id === tab.id ? { origin: task.origin, permission: task.permission } : null);
+  const grant = task.destination ?? task;
+  void grant.opening.then((tab) => {
+    sendResponse(active === task && sender.tab?.id === tab.id ? { origin: grant.origin, permission: grant.permission } : null);
   }, () => sendResponse(null));
   return true;
 });
@@ -485,7 +528,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === 'page_prompt_send' && sender.frameId === 0 && sender.tab?.id !== undefined) {
     request = sendPagePrompt(sender.tab.id, sender.url, message.prompt);
   } else if (sender.url === chrome.runtime.getURL('popup.html') &&
-      ['popup_status', 'popup_read', 'popup_prompt', 'popup_page_prompt', 'popup_page_prompt_status'].includes(message?.type)) {
+      ['popup_status', 'popup_read', 'popup_preview', 'popup_prompt', 'popup_page_prompt', 'popup_page_prompt_status', 'popup_grant_start'].includes(message?.type)) {
     request = handlePopup(message);
   } else {
     return;
@@ -494,8 +537,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
+// Finish enabling the prompt even when Chrome closed the popup during consent.
+let pendingGrant;
+chrome.permissions.onAdded.addListener(({ origins }) => {
+  const grant = pendingGrant;
+  if (!grant || Date.now() > grant.expires || !origins?.includes(grant.pattern)) return;
+  pendingGrant = undefined;
+  void popupTab(grant.tabId, grant.url).then(tab => setPagePrompt(tab, new URL(tab.url), true)).catch(() => {});
+});
+
 async function handlePopup(message) {
   if (message.type === 'popup_status') return callDesktop('popup_status');
+  if (message.type === 'popup_grant_start') {
+    pendingGrant = { tabId: message.tabId, url: message.url, expires: Date.now() + 120000,
+      pattern: sitePermissions(new URL(message.url)).origins[0] };
+    return { status: 'ready' };
+  }
   const tab = await popupTab(message.tabId, message.url);
   const url = new URL(tab.url);
   if (message.type === 'popup_page_prompt_status') {
@@ -505,8 +562,16 @@ async function handlePopup(message) {
     await setPagePrompt(tab, url, message.enabled === true);
     return { status: 'ready' };
   }
-  if (message.type === 'popup_read') {
+  if (message.type === 'popup_read' || message.type === 'popup_preview') {
     const [{ documentId }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['page.js'] });
+    if (message.type === 'popup_preview') {
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, documentIds: [documentId] },
+        func: () => globalThis.kabinBrowserPage.previewVisuals(),
+      });
+      if (!result) throw new Error('Hãy đợi Kabin hoàn tất tác vụ trước khi xem thử.');
+      return { status: 'ready' };
+    }
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id, documentIds: [documentId] },
       func: () => globalThis.kabinBrowserPage.read(),
@@ -520,7 +585,7 @@ async function handlePopup(message) {
 async function sendPagePrompt(tabId, requestedUrl, text) {
   const tab = await popupTab(tabId, requestedUrl);
   const url = new URL(tab.url);
-  if (!await promptSetting(tab.id, url)) throw new Error('Bật Nút prompt trên trang trong popup Kabin.');
+  if (!await promptSetting(tab.id, url)) throw new Error('Bật “Nút Kabin trên trang” trong popup Kabin.');
   return submitPrompt(tab, url, text);
 }
 

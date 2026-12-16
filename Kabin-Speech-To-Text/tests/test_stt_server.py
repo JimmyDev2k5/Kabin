@@ -198,3 +198,15 @@ def test_stt_engine_falls_back_to_cpu_when_cuda_priming_fails(monkeypatch: pytes
     assert eng.device == "cpu"
     assert eng.compute_type == "int8"
     assert calls == [("cuda", "int8_float16"), ("cpu", "int8")]
+
+
+def test_macos_wails_origin(monkeypatch: pytest.MonkeyPatch) -> None:
+    from stt_server import is_allowed_origin
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert is_allowed_origin("wails://wails")
+    assert not is_allowed_origin("https://wails")
+    assert not is_allowed_origin("wails://wails.example.com")
+    assert not is_allowed_origin("null")
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert not is_allowed_origin("wails://wails")

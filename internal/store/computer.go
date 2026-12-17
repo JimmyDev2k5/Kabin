@@ -26,9 +26,14 @@ func (s *SQLiteStore) EnableComputer(ctx context.Context, on bool) error {
 
 // ComputerPreferences is separate from chat model choices and Browser Use.
 type ComputerPreferences struct {
-	Editor    bool `json:"editor"`
-	Chrome    bool `json:"chrome"`
-	AutoCodex bool `json:"autoCodex"`
+	DisableWord       bool `json:"disableWord"`
+	DisableAI         bool `json:"disableAI"`
+	DisableCalculator bool `json:"disableCalculator"`
+	DisablePaint      bool `json:"disablePaint"`
+	DisableExplorer   bool `json:"disableExplorer"`
+	Editor            bool `json:"editor"`
+	Chrome            bool `json:"chrome"`
+	AutoCodex         bool `json:"autoCodex"`
 }
 
 func (s *SQLiteStore) ComputerPreferences(ctx context.Context) (ComputerPreferences, error) {

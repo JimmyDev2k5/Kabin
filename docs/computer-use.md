@@ -1,6 +1,25 @@
 # Computer Use trong Kabin · Bản thử nghiệm
 
-Computer Use mặc định tắt. Bản Preview có lệnh cục bộ trên cả hai hệ điều hành. Lập kế hoạch với văn bản thật chỉ bật cho cấu hình Codex đã thử trên macOS. Không chạy đồng thời nhiều bản Kabin.
+Computer Use mặc định tắt. Windows dùng Ollama trên máy cho câu lệnh tự nhiên, macOS dùng cấu hình Codex đã kiểm định. Cả hai hệ điều hành đều hỗ trợ lệnh mẫu cục bộ. Không chạy đồng thời nhiều bản Kabin.
+
+## AI cục bộ trên Windows
+
+1. Mở Ollama. Kiểm tra `ollama list` có `qwen2.5:3b-instruct-q4_K_M`. Trên máy chưa có model, dùng `ollama pull qwen2.5:3b-instruct-q4_K_M`.
+2. Vào **Computer Use → Lập kế hoạch** và bật **Ollama · Qwen 2.5 3B**. Kiểm tra các công tắc ứng dụng trong **Điều khiển**.
+3. Trong Chat ngoài dự án, bật Computer Use cho lượt này. Bấm **Thử AI** hoặc nhập `Giúp mình tính 24 nhân 7, rồi mở Paint chọn bút chì, rồi mở thư mục Tải xuống`.
+4. Kiểm tra thứ tự, tên ứng dụng, phép tính và nội dung. Bấm **Cho phép một lần** để chạy hoặc **Từ chối** nếu cần sửa. Lần nạp model đầu có thể mất hơn một phút. AI có thể bỏ sót hoặc hiểu sai một bước.
+
+Kabin gửi câu lệnh tới Ollama tại `127.0.0.1:11434`. Phần lập kế hoạch này không gửi ảnh màn hình hoặc nội dung tài liệu đang mở. Lệnh mẫu khớp chính xác vẫn đi theo quy trình cục bộ riêng. Có thể tắt Ollama trong cài đặt mà vẫn dùng các lệnh mẫu.
+
+| Ứng dụng | Thao tác AI hỗ trợ |
+|---|---|
+| Calculator | Mở cửa sổ mới hoặc tính một phép cộng, trừ, nhân, chia với hai số nguyên không âm, mỗi số tối đa 7 chữ số. Dùng chế độ Standard. |
+| Microsoft Word | Bật Word trong phần Điều khiển. Chọn **Word · 100 từ** hoặc nhập `Mở Word và viết 100 từ về một buổi sáng ở Sài Gòn`. Có thể yêu cầu 10–1.000 từ hoặc nhập `Gõ vào Word: Xin chào.` để dùng nội dung có sẵn. Duyệt bản nháp trước khi chạy. Kabin chỉ nhập vào tài liệu trắng mới trong Microsoft Word cài trên máy, kiểm tra số từ và để bạn tự lưu. |
+| Paint | Mở cửa sổ mới, chọn bút chì hoặc tẩy. Không vẽ hoặc sửa ảnh đang mở. |
+| File Explorer | Mở Downloads, Documents hoặc Pictures theo vị trí Windows cấu hình trên ổ cục bộ. |
+| Notepad | Mở, soạn và gõ một dòng trên trang trắng hoặc đếm từ trong tài liệu đang mở. |
+
+Mỗi kế hoạch có tối đa 8 bước chạy lần lượt. Các thao tác Chrome vẫn sử dụng luồng Browser Use và các lệnh Chrome đã hỗ trợ. Viền và con trỏ chỉ báo hoạt động. Khi cửa sổ đích ở phía trước, con trỏ ảo trỏ tới các nút Calculator và Paint mà Windows cung cấp vị trí.
 
 ## Thiết lập trong Kabin
 
@@ -9,6 +28,23 @@ Computer Use mặc định tắt. Bản Preview có lệnh cục bộ trên cả
 3. Trong **Điều khiển**, bật hoặc tắt từng ứng dụng. Kabin lưu lựa chọn khi tắt Computer Use. Thu hồi quyền của ứng dụng sẽ yêu cầu dừng tác vụ Computer Use đang dùng ứng dụng đó. Các xác nhận cho thao tác nhạy cảm vẫn giữ nguyên.
 4. Để dùng Chrome, chọn **Google Chrome → Cài đặt** rồi làm theo hướng dẫn trong Kabin. Nếu thấy **Đã kết nối**, bạn có thể bỏ qua bước này.
 5. Bấm **Quay lại Kabin**, mở Chat ngoài dự án và kiểm tra nút **Computer Use** đang sáng trước khi gửi lệnh.
+
+## Lệnh nhanh và chuỗi lệnh
+
+Khi bật Computer Use cho lượt hiện tại và ô chat còn trống, bấm **Gõ văn bản**, **Đếm từ**, **Lưu ghi chú** hoặc **Chuỗi lệnh** để điền mẫu. Bạn có thể sửa nội dung trước khi gửi. Trên Windows, thử `Mo Notepad`, `Nhập vào Notepad: Xin chào` hoặc `Mở Notepad rồi gõ: Xin chào`. Trên Mac, thay Notepad bằng TextEdit.
+
+Để làm nhiều việc, đặt `Chuỗi lệnh:` ở dòng đầu và viết 2–8 lệnh, mỗi dòng một lệnh. Dùng Shift + Enter để xuống dòng.
+
+```text
+Chuỗi lệnh:
+Gõ vào Notepad: Xin chào Việt Nam
+Đếm từ tài liệu đang mở trong Notepad
+Lưu ghichu.txt từ tài liệu đang mở trong Notepad
+```
+
+Kabin kiểm tra cú pháp và quyền ứng dụng trước khi chạy. Các lệnh dùng chung một phiên và chạy lần lượt. Nếu có lỗi, Kabin dừng và giữ lại kết quả đã hoàn thành. Kiểm tra kết quả trước khi chạy lại để tránh lặp thao tác. Lệnh ghi đè và điền ô tìm kiếm vẫn cần xác nhận riêng. Chuỗi không hỗ trợ lệnh cần AI, báo cáo hoặc lệnh thử.
+
+Trên Windows, viền lam tím mảnh đánh dấu màn hình đang hoạt động. Con trỏ ảo ẩn nhãn trong lúc di chuyển và hiện thao tác tại đích. Khi ứng dụng không cung cấp tọa độ, con trỏ nằm cạnh thanh điều khiển. Viền và con trỏ ẩn khi bạn tiếp quản. Chuột hệ thống vẫn do bạn điều khiển.
 
 ## Nhập vào ứng dụng thật
 

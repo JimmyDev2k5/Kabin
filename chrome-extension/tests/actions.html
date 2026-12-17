@@ -28,7 +28,6 @@
     const target = controls.find(item => item.kind === kind)?.id;
     return () => api.apply({ kind, target, ...args }, revision);
   }
-
   test('Không bấm nút thay thế trùng nhãn', async () => {
     fixture.innerHTML = '<button>Chọn</button>';
     const click = action('click');
@@ -147,6 +146,56 @@
     check(api.previewVisuals() && frame());
     api.endRun();
     check(!frame() && !document.querySelector('[data-kabin-pointer]'));
+  });
+
+  test('Xem thử chuyển trạng thái và nhường chỗ cho tác vụ thật', async () => {
+    api.endRun();
+    const phase = () => document.querySelector('[data-kabin-pointer]')?.dataset.phase;
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    check(api.previewVisuals() && phase() === 'read');
+    await wait(900);
+    check(phase() === 'click');
+    await wait(850);
+    check(phase() === 'fill');
+    await wait(850);
+    check(phase() === 'select');
+    api.beginRun(true, 'next');
+    api.setStage('scroll');
+    await wait(900);
+    check(phase() === 'scroll');
+    api.endRun('next');
+    check(!phase());
+  });
+
+  test('Mũi tên chỉ hiện khi di chuyển hoặc rê chuột', async () => {
+    let root;
+    const attach = Element.prototype.attachShadow;
+    // Inspect only this fixture's pointer. The production shadow stays closed.
+    Element.prototype.attachShadow = function(options) {
+      const result = attach.call(this, options);
+      if (this.hasAttribute('data-kabin-pointer')) root = result;
+      return result;
+    };
+    try { api.showRunVisuals(true); }
+    finally { Element.prototype.attachShadow = attach; }
+    const visible = selector => getComputedStyle(root.querySelector(selector)).display !== 'none';
+    for (const stage of ['click', 'fill', 'select', 'scroll', 'wait', 'upload', 'hover']) {
+      api.setStage(stage);
+      check(visible('.arrow') === (stage === 'hover'));
+      check(visible('.marker') === (stage !== 'hover'));
+    }
+    fixture.innerHTML = '<input style="position:fixed;right:4px;bottom:4px;width:40px">';
+    check(api.preview({kind:'fill',target:1},api.observe().revision).ok);
+    const cursor = root.querySelector('.cursor');
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      check(visible('.arrow') && !visible('.marker'));
+      const animations = cursor.getAnimations();
+      for (const animation of animations) animation.finish();
+      await Promise.all(animations.map(animation => animation.finished));
+    }
+    check(!visible('.arrow') && visible('.marker'));
+    const box = root.querySelector('.badge').getBoundingClientRect();
+    check(box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight);
   });
 
   let failures = 0;

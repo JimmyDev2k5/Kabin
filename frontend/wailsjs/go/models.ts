@@ -874,6 +874,11 @@ export namespace store {
 	
 	
 	export class ComputerPreferences {
+	    disableAI: boolean;
+	    disableCalculator: boolean;
+	    disablePaint: boolean;
+	    disableWord: boolean;
+	    disableExplorer: boolean;
 	    editor: boolean;
 	    chrome: boolean;
 	    autoCodex: boolean;
@@ -884,6 +889,11 @@ export namespace store {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.disableAI = source["disableAI"];
+	        this.disableCalculator = source["disableCalculator"];
+	        this.disablePaint = source["disablePaint"];
+	        this.disableWord = source["disableWord"];
+	        this.disableExplorer = source["disableExplorer"];
 	        this.editor = source["editor"];
 	        this.chrome = source["chrome"];
 	        this.autoCodex = source["autoCodex"];

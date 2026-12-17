@@ -2,6 +2,8 @@
 
 Gửi yêu cầu ngay trong ô chat của Kabin Desktop. Kabin nhận diện lệnh thao tác trên website và yêu cầu tạo ảnh, chọn Codex hoặc Antigravity, rồi kết nối với Chrome đang mở để đọc trang và thực hiện các bước phù hợp. Extension chạy nền. Viền sáng quanh vùng trang và con trỏ **Kabin** hiện trong lúc thao tác.
 
+Mở [bảng mẫu con trỏ](tests/cursor.html) để xem từng hành động trên nền sáng hoặc tối. Nút **Xem viền và con trỏ** chạy thử bốn trạng thái đọc, bấm, nhập và chọn mà không điều khiển trang.
+
 ## Nâng cấp lên 0.10.0
 
 Kết thúc lượt đang chạy, thoát Kabin cũ rồi mở bản mới. Nếu đã cài cầu nối theo đường dẫn mặc định, bản đóng gói tự cập nhật cầu nối trước khi nhận kết nối từ Chrome. Tiện ích 0.10.0 sẽ kết nối lại sau vài giây khi Chrome đang mở. Kabin giữ nguyên quyền từng website và không tự cài tiện ích vào hồ sơ mới.

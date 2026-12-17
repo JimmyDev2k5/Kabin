@@ -5,17 +5,31 @@
 <title>Kabin · Xem thử con trỏ</title>
 <style>
   body { margin: 5vh auto; padding: 0 20px; max-width: 880px; font: 15px system-ui; color: #14372e; background: #f2f6f5 }
+  header { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:20px }
+  h1 { flex:1; font-size:22px; min-width:200px; margin:0 }
+  #demo { color:white; background:#6044ce; border-color:transparent }
+  #demo:disabled { opacity:.6 }
   main { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr)); gap:12px }
-  iframe { border:0; background:white; border-radius:18px; width:100%; height:116px; box-shadow:0 1px 4px #173b3012 }
-  button { float:right; padding:9px 15px; border-radius:20px; border:1px solid #89aba0; background:transparent; color:inherit; cursor:pointer }
+  iframe { border:0; background:white; border-radius:16px; width:100%; height:116px; box-shadow:0 1px 4px #34267115 }
+  button { padding:9px 15px; border-radius:20px; border:1px solid #a9a2d6; background:transparent; color:inherit; cursor:pointer }
   body.dark { color:white; background:#10151c }
   .dark iframe { background:#202933 }
 </style>
-<button type="button">Đổi nền</button>
-<button type="button" id="move" style="margin-right:8px">Thử di chuyển</button>
+<header>
 <h1>Kabin · Con trỏ</h1>
+<button type="button">Đổi nền</button>
+<button type="button" id="move">Thử di chuyển</button>
+<button type="button" id="demo">Xem viền và con trỏ</button>
+</header>
 <main></main>
+<script src="../page.js"></script>
 <script>
+  const demo = document.querySelector('#demo');
+  demo.onclick = () => {
+    if (!kabinBrowserPage.previewVisuals()) return;
+    demo.disabled = true;
+    setTimeout(() => { demo.disabled = false; }, 3500);
+  };
   document.querySelector('button').onclick = () => document.body.classList.toggle('dark');
   let right = false;
   document.querySelector('#move').onclick = () => {
@@ -37,7 +51,7 @@
     // Anchor the thinking cursor at the same location as the other examples.
     frame.srcdoc = `<style>input{position:absolute;left:24px;top:35px;width:2px;height:2px;border:0;padding:0;opacity:.01}</style>
       <input tabindex="-1"><script src="../page.js"><\/script>
-      <script>kabinBrowserPage.beginRun();
+      <script>kabinBrowserPage.beginRun(); kabinBrowserPage.observe();
       document.querySelector('[data-kabin-glow]').style.setProperty('display','none','important');
       kabinBrowserPage.setStage('${stage}');<\/script>`;
     document.querySelector('main').append(frame);

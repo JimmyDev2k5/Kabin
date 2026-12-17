@@ -1,5 +1,6 @@
 import type { computeruse, main } from '../../wailsjs/go/models';
-import { Monitor } from 'lucide-react';
+import { Pause, Play, Square, Sparkles } from 'lucide-react';
+import { ComputerMark } from './ComputerMark';
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { AttachmentList } from '../features/chat/AttachmentList';
 import { maxAttachmentBytes, maxAttachments, readPromptAttachment } from '../features/chat/attachments';
@@ -110,7 +111,8 @@ export function PromptComposer({
   const locked = Boolean(activeConversationId) && mode === 'fanout';
   const isFanOut = mode === 'fanout';
   const hasContent = Boolean(draft.trim() || attachments.length);
-  const canDispatch = canRouteBrowser && Boolean(draft.trim()) && !attachments.length && !retryTurn;
+  const canRouteComputer = desktop?.enabled && explicit && !project && !forceBrowser;
+  const canDispatch = (canRouteBrowser || canRouteComputer) && Boolean(draft.trim()) && !attachments.length && !retryTurn;
   const canSend = hasContent && !pending && !readingFiles && !isRunning && !historyLoading && !updatingAgent &&
     (canDispatch || !agentIssue);
   const canStartFresh = codingIssue === 'historicalConversation' || codingIssue === 'savedAgentInvalid';
@@ -231,28 +233,66 @@ export function PromptComposer({
   const retryAfterDispatch = retryTurn?.status !== 'Failed' || retryTurn.replies.some((reply) =>
     reply.status === 'Done' || reply.errorStage === 'session/prompt');
 
+  const editor = desktop?.editor;
+  const typeExample = vi ? `Gõ vào ${editor}: Xin chào` : `Type into ${editor}: Hello`;
+  const countExample = vi ? `Đếm từ tài liệu đang mở trong ${editor}` : `Count words open document in ${editor}`;
+  const localAI = editor === 'Notepad' && !desktop?.preferences.disableAI;
+  const examples = desktop?.preferences.editor ? [
+    [vi ? 'Mở ứng dụng' : 'Open editor', vi ? `Mở ${editor}` : `Open ${editor}`],
+    [vi ? 'Gõ văn bản' : 'Type text', typeExample],
+    [vi ? 'Đếm từ' : 'Count words', countExample],
+    [vi ? 'Lưu ghi chú' : 'Save note', vi ? 'Lưu ghichu.txt: Xin chào' : 'Save note.txt: Hello'],
+    [vi ? 'Chuỗi lệnh' : 'Batch', `${vi ? 'Chuỗi lệnh' : 'Batch'}:\n${typeExample}\n${countExample}`],
+  ] : [];
+  if (localAI && desktop) {
+    const tasks = [
+      !desktop.preferences.disableCalculator && (vi ? 'tính 24 nhân 7' : 'calculate 24 times 7'),
+      !desktop.preferences.disablePaint && (vi ? 'mở Paint chọn bút chì' : 'select the pencil in Paint'),
+      !desktop.preferences.disableExplorer && (vi ? 'mở thư mục Tải xuống' : 'open Downloads'),
+    ].filter(Boolean);
+    if (!desktop.preferences.disableWord) examples.unshift([vi ? 'Word · 100 từ' : 'Word · 100 words', vi ? 'Mở Word và viết 100 từ về một buổi sáng ở Sài Gòn' : 'Open Word and write 100 words about a morning in Saigon']);
+    if (tasks.length) examples.unshift([vi ? 'Thử AI' : 'Try AI', (vi ? 'Giúp mình ' : 'Please ') + tasks.join(vi ? ', rồi ' : ', then ')]);
+  }
   return (
     <div className="composer-dock" hidden={hidden}>
       <form className="composer-frame" data-expanded={expanded} onSubmit={submit} aria-label={t('promptComposer')}>
         {desktop?.enabled && explicit && !computer && <div className="cu-hint">
+          <div className="cu-heading">
+            <ComputerMark /><strong>Computer Use</strong>
+            <button type="button" className="cu-settings-link" onClick={onComputerSettings}>
+              <Icon name="settings" />{vi ? 'Cài đặt' : 'Settings'}</button>
+          </div>
           {desktop.blocked ? (vi ? 'Đang chờ xác minh thao tác trước.' : 'Previous action unresolved.') :
            !desktop.available && desktop.editor === 'Notepad' ? (vi ? 'Mở khóa Windows và quay lại phiên desktop thường.' : 'Unlock Windows and return to the interactive desktop.') :
            !desktop.available ? (vi ? 'Cần cấp quyền cho Kabin trên macOS.' : 'Kabin needs macOS permissions.') :
+           localAI ? (vi ? 'Mô tả việc bạn muốn làm. Duyệt kế hoạch của Qwen trước khi chạy.' : 'Describe your task and review Qwen’s plan before running it.') :
            !desktop.preferences.editor ? (vi ? 'Đã tắt trình soạn thảo.' : 'Editor control is off.') :
            (vi ? `Gõ vào ${desktop.editor}: Xin chào · Dùng trang trắng mới.` :
              `Type into ${desktop.editor}: Hello · Use a new blank document.`)}
-          <button type="button" className="cu-settings-link" onClick={onComputerSettings}>
-            <Icon name="settings" />{vi ? 'Cài đặt' : 'Settings'}</button>
+          {desktop.available && examples.length > 0 && !desktop.blocked && !hasContent && !isRunning &&
+            !pending && sttState === 'idle' && !retryTurn && <div className="cu-examples">
+              {examples.map(([label, command]) => <button type="button" key={label} title={command}
+                onClick={() => {
+                  setDraft(command);
+                  setError(null);
+                  setSendError(false);
+                  inputRef.current?.focus();
+                }}>{(label === 'Thử AI' || label === 'Try AI') && <Sparkles aria-hidden="true" />}{label}</button>)}
+            </div>}
+          {/^(chuỗi lệnh|chuoi lenh|batch):/i.test(draft.trimStart()) && <small>{vi ?
+            '2–8 lệnh chạy lần lượt. Shift + Enter để thêm dòng. Gặp lỗi sẽ dừng.' :
+            '2–8 commands in order. Shift + Enter adds a line. Stops on error.'}</small>}
           {desktop.trial && <small>{vi ? 'Thử ACP với Antigravity bằng lệnh “ACP demo”. Chỉ dùng văn bản mẫu Hello Kabin.' :
             'Select Antigravity and type “ACP demo” to run the Hello Kabin sample.'}</small>}
           <small>{plannerSelected ? (vi ? 'Codex nhận yêu cầu AI và văn bản bạn chỉ định.' :
             'Codex receives AI requests and the text you specify.') :
+            localAI ? (vi ? 'AI chạy trên máy qua Ollama. Lệnh mẫu chạy trực tiếp.' : 'Local AI via Ollama. Exact commands run directly.') :
             (vi ? 'Lệnh cục bộ.' : 'Local commands.')}
             {vi ? ' Di chuột hoặc nhấn phím để tiếp quản. Không chụp màn hình.' :
               ' Move the pointer or press a key to take over. No screenshots.'}</small>
         </div>}
         {computer && onComputer && <div className="browser-task-status cu-status">
-          <Monitor aria-hidden="true" /><span role="status">{computer.step} · {computer.message}</span>
+          <ComputerMark /><span role="status"><strong>Computer Use</strong>{computer.message}</span>
           {ownComputerTask && computer.preview && <pre>{computer.preview}</pre>}
           {computer.approval && !ownComputerTask && <span>{vi ? 'Mở cuộc trò chuyện gốc để xem và xác nhận.' :
             'Return to the original chat to review this action.'}</span>}
@@ -260,8 +300,10 @@ export function PromptComposer({
             [[computer.phase === 'paused' ? 'resume' : 'pause', computer.phase === 'paused' ?
               (vi ? 'Tiếp tục' : 'Resume') : (vi ? 'Tạm dừng' : 'Pause')]]).map(([key, label]) =>
             <button key={key} type="button" className="composer-control" disabled={!!pending}
-              onClick={() => void runAction('browser', () => onComputer(key))}>{label}</button>)}
-          <button type="button" className="composer-control" onClick={() => void onComputer('stop')}>{vi ? 'Dừng' : 'Stop'}</button>
+              onClick={() => void runAction('browser', () => onComputer(key))}>
+              {key === 'pause' && <Pause aria-hidden="true" />}{key === 'resume' && <Play aria-hidden="true" />}{label}</button>)}
+          <button type="button" className="composer-control cu-stop" onClick={() => void onComputer('stop')}>
+            <Square aria-hidden="true" />{vi ? 'Dừng' : 'Stop'}</button>
         </div>}
         {browserTask && <div className="browser-task-status"><Icon name="globe" />
           <span role="status">{browserTask.phase === 'permission' ? t('browserSitePermission', { host: browserTask.host }) :
@@ -403,7 +445,7 @@ export function PromptComposer({
               {desktop && onToggleComputer && <button type="button" className="menu-row" aria-pressed={desktop.enabled}
                 disabled={isRunning || pending === 'send' || Boolean(project)}
                 onClick={() => { setPanel(null); void runAction('browser', onToggleComputer); }}>
-                <Monitor />Computer Use<span className="browser-switch" aria-hidden="true" />
+                <ComputerMark />Computer Use<span className="browser-switch" aria-hidden="true" />
               </button>}
               {canRouteBrowser && onToggleForceBrowser && (
                 <button type="button" className="menu-row" aria-pressed={forceBrowser}
@@ -492,7 +534,7 @@ export function PromptComposer({
             </div>
             {desktop?.enabled && !project && !forceBrowser && <button type="button" className="composer-control composer-browser"
               aria-pressed={explicit} title="Computer Use" disabled={isRunning || !!pending} onClick={onExplicit}>
-              <Monitor /><span>Computer Use</span>{explicit && <Icon name="close" />}
+              <ComputerMark /><span>Computer Use</span>{explicit && <Icon name="close" />}
             </button>}
             {canRouteBrowser && onToggleForceBrowser && forceBrowser && (
               <button type="button" className="composer-control composer-browser" aria-pressed="true"
@@ -575,7 +617,7 @@ export function PromptComposer({
                           const finalDraft = joinDraft(baseDraftRef.current, text);
                           setDraft(finalDraft);
                           const st = useKabinStore.getState();
-                          const liveCanDispatch = canRouteBrowser && Boolean(finalDraft.trim()) && !attachments.length && !retryTurn;
+                          const liveCanDispatch = (canRouteBrowser || canRouteComputer) && Boolean(finalDraft.trim()) && !attachments.length && !retryTurn;
                           const liveIssue = composerAgentIssue(st, retryCLIs);
                           const liveRunning = Boolean(browserTask) || runningStatuses.includes(st.runStatus);
                           const liveCanSend = Boolean(finalDraft.trim()) && !pendingRef.current && !readingFiles && !liveRunning && !historyLoading && !updatingAgent && (liveCanDispatch || !liveIssue);

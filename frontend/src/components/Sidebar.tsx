@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useKabinStore } from '../stores/useKabinStore';
 import kabinLogo from '../assets/kabin-liquid.png';
+import { ComputerMark } from './ComputerMark';
 import { useLanguage, useText } from '../i18n';
 import type { ConversationRecord } from '../types/kabin';
 import { ChoiceSelect } from './ChoiceSelect';
@@ -275,7 +276,7 @@ export function Sidebar({
 
       <button type="button" className="sidebar-item sidebar-computer" aria-haspopup="dialog"
         onClick={() => { closeOverlay(); onComputerSettings(); }} aria-label="Computer Use" title="Computer Use">
-        <Icon name="settings" /><span className="sidebar-cli-label">Computer Use</span>
+        <ComputerMark /><span className="sidebar-cli-label">Computer Use</span>
       </button>
       <div className="sidebar-footer">
         <button type="button" className="sidebar-item sidebar-clis" onClick={() => { closeOverlay(); onOpenCLIs(); }}

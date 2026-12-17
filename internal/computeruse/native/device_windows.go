@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -16,10 +17,18 @@ import (
 const Editor = "Notepad"
 
 var user = windows.NewLazySystemDLL("user32.dll")
+var procedures sync.Map
 
 //go:uintptrescapes
-func ui(n string, a ...uintptr) uintptr { v, _, _ := user.NewProc(n).Call(a...); return v }
-func str(s string) *uint16              { v, _ := windows.UTF16PtrFromString(s); return v }
+func ui(n string, a ...uintptr) uintptr {
+	proc, ok := procedures.Load(n)
+	if !ok {
+		proc, _ = procedures.LoadOrStore(n, user.NewProc(n))
+	}
+	v, _, _ := proc.(*windows.LazyProc).Call(a...)
+	return v
+}
+func str(s string) *uint16 { v, _ := windows.UTF16PtrFromString(s); return v }
 func input() uint32 {
 	v := [2]uint32{8, 0}
 	if ui("GetLastInputInfo", uintptr(unsafe.Pointer(&v))) == 0 {
@@ -37,8 +46,11 @@ func Ready() bool {
 }
 
 type winPanel struct {
+	target                            atomic.Pointer[pointerTarget]
 	cmd                               atomic.Int32
-	label, button, window             uintptr
+	button, window                    uintptr
+	status                            string
+	scale                             float64
 	last                              atomic.Uint32
 	closing, paused, changed, revoked atomic.Bool
 	actions                           chan func()
@@ -49,6 +61,12 @@ type winPanel struct {
 var panel atomic.Pointer[winPanel]
 var prev uintptr
 var windowProc = syscall.NewCallback(func(h, m, w, l uintptr) uintptr {
+	if p := panel.Load(); p != nil && p.draw(h, m, l) {
+		if m == 0xf {
+			return 0
+		}
+		return 1
+	}
 	if p := panel.Load(); p != nil && m == 273 {
 		switch w & 65535 {
 		case 1:
@@ -108,21 +126,25 @@ func (p *winPanel) run(ok chan bool, text string) {
 		return v
 	}
 	width := ui("GetSystemMetrics", 0)
-	p.window = create(0x08000088, "STATIC", "Kabin", 0x80000000, (width-448)/2, 12, 448, 52, 0, 0)
+	p.scale = min(max(1, float64(ui("GetDpiForSystem"))/96), float64(width-16)/panelWidth)
+	dip := func(n int) uintptr { return uintptr(px(n, p.scale)) }
+	p.status = text
+	p.window = create(0x08000088, "STATIC", "Kabin · Computer Use", 0x82000000, (width-dip(panelWidth))/2, dip(14), dip(panelWidth), dip(panelHeight), 0, 0)
 	if p.window == 0 {
 		ok <- false
 		return
 	}
 	defer ui("DestroyWindow", p.window)
+	visual := newIndicator()
+	defer visual.close()
 	prev = ui("SetWindowLongPtrW", p.window, ^uintptr(3), windowProc)
-	p.label = create(0, "STATIC", text, 0x50000000, 18, 16, 249, 26, p.window, 0)
-	p.button = create(0, "BUTTON", "Tạm dừng", 0x50000000, 268, 9, 96, 34, p.window, 1)
-	stop := create(0, "BUTTON", "Dừng", 0x50000000, 370, 9, 65, 34, p.window, 2)
-	if prev == 0 || p.label == 0 || p.button == 0 || stop == 0 {
+	p.button = create(0, "BUTTON", "Tạm dừng", 0x5000000b, dip(pauseLeft), dip(buttonTop), dip(pauseWidth), dip(buttonHeight), p.window, 1)
+	stop := create(0, "BUTTON", "Dừng", 0x5000000b, dip(stopLeft), dip(buttonTop), dip(stopWidth), dip(buttonHeight), p.window, 2)
+	if prev == 0 || p.button == 0 || stop == 0 {
 		ok <- false
 		return
 	}
-	r, _, _ := windows.NewLazySystemDLL("gdi32.dll").NewProc("CreateRoundRectRgn").Call(0, 0, 449, 53, 42, 42)
+	r, _, _ := gdi.NewProc("CreateRoundRectRgn").Call(0, 0, dip(panelWidth)+1, dip(panelHeight)+1, dip(48), dip(48))
 	if r != 0 {
 		ui("SetWindowRgn", p.window, r, 1)
 	}
@@ -131,16 +153,25 @@ func (p *winPanel) run(ok chan bool, text string) {
 	p.health.Store(time.Now().UnixMilli())
 	ok <- true
 	var msg [8]uintptr
+	var nextFrame time.Time
 	for !p.closing.Load() {
-		for ui("PeekMessageW", uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 1) != 0 {
+		for i := 0; i < 64 && ui("PeekMessageW", uintptr(unsafe.Pointer(&msg)), 0, 0, 0, 1) != 0; i++ {
 			ui("TranslateMessage", uintptr(unsafe.Pointer(&msg)))
 			ui("DispatchMessageW", uintptr(unsafe.Pointer(&msg)))
 		}
-		p.health.Store(time.Now().UnixMilli())
+		now := time.Now()
+		if now.After(nextFrame) {
+			visual.refresh(p.paused.Load() || p.revoked.Load())
+			nextFrame = nextFrame.Add(time.Second / 60)
+			if nextFrame.Before(now) {
+				nextFrame = now.Add(time.Second / 60)
+			}
+		}
+		p.health.Store(now.UnixMilli())
 		select {
 		case f := <-p.actions:
 			f()
-		case <-time.After(6 * time.Millisecond):
+		case <-time.After(min(6*time.Millisecond, time.Until(nextFrame))):
 		}
 	}
 }
@@ -165,16 +196,19 @@ func (p *winPanel) Event() int {
 	return Idle
 }
 func (p *winPanel) Update(text string, paused bool) {
-	p.paused.Store(paused)
-	label := "Tạm dừng"
-	if paused {
-		label = "Tiếp tục"
-	}
-	for h, s := range map[uintptr]string{p.label: text, p.button: label} {
-		b := str(s)
-		ui("SendMessageTimeoutW", h, 12, 0, uintptr(unsafe.Pointer(b)), 2, 100, 0)
-		runtime.KeepAlive(b)
-	}
+	p.invoke(func() {
+		p.status = text
+		if p.paused.Swap(paused) != paused {
+			label := "Tạm dừng"
+			if paused {
+				label = "Tiếp tục"
+			}
+			ui("SetWindowTextW", p.button, uintptr(unsafe.Pointer(str(label))))
+			ui("InvalidateRect", p.button, 0, 0)
+		}
+		ui("SetWindowTextW", p.window, uintptr(unsafe.Pointer(str("Computer Use · "+text))))
+		ui("InvalidateRect", p.window, 0, 0)
+	})
 }
 func (p *winPanel) Close() { p.closing.Store(true); <-p.done }
 
@@ -184,17 +218,7 @@ func editorPID() uint32 {
 	var pid uint32
 	hwnd := ui("GetForegroundWindow")
 	ui("GetWindowThreadProcessId", hwnd, uintptr(unsafe.Pointer(&pid)))
-	h, e := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	if e != nil {
-		return 0
-	}
-	defer windows.CloseHandle(h)
-	b := make([]uint16, 32768)
-	n := uint32(len(b))
-	if windows.QueryFullProcessImageName(h, 0, &b[0], &n) != nil {
-		return 0
-	}
-	path := strings.ToLower(windows.UTF16ToString(b[:n]))
+	path := processPath(pid)
 	system, e := windows.GetSystemDirectory()
 	if e != nil {
 		return 0
@@ -203,6 +227,19 @@ func editorPID() uint32 {
 		return pid
 	}
 	return 0
+}
+func processPath(pid uint32) string {
+	h, e := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if e != nil {
+		return ""
+	}
+	defer windows.CloseHandle(h)
+	b := make([]uint16, 32768)
+	n := uint32(len(b))
+	if windows.QueryFullProcessImageName(h, 0, &b[0], &n) != nil {
+		return ""
+	}
+	return strings.ToLower(windows.UTF16ToString(b[:n]))
 }
 func (System) Launch(path string) error {
 	sys, e := windows.GetSystemDirectory()

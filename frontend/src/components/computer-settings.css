@@ -34,7 +34,12 @@
 .cu-settings button:disabled { opacity: .55; }
 .cu-toggle { position: relative; width: 36px; height: 21px; border-radius: 20px; background: var(--color-outline); flex: none; }
 .cu-toggle::before { content: ""; position: absolute; width: 17px; height: 17px; border-radius: 50%; top: 2px; left: 2px; background: white; box-shadow: 0 1px 3px #14142c30; }
-.cu-toggle[aria-checked="true"] { background: #3479ef; }
+.cu-toggle[aria-checked="true"] { background: #7457e6; }
+.cu-toggle { cursor: pointer; }
+.cu-toggle:disabled { cursor: default; }
+.cu-toggle::after { content: ""; position: absolute; inset: -11px -4px; }
+.cu-master .cu-toggle { background: #70698a; }
+.cu-master .cu-toggle[aria-checked="true"] { background: #8668fb; }
 .cu-toggle[aria-checked="true"]::before { transform: translateX(15px); }
 @media (prefers-reduced-motion: no-preference) {
   .cu-toggle::before { transition: transform var(--motion-fast) var(--ease-out); }
@@ -58,6 +63,66 @@
 .cu-settings ol { list-style: decimal; padding-left: 1.35em; margin: 20px 0; }
 .cu-settings li { padding: 4px; }
 .cu-warning { padding: 12px; margin-bottom: 14px; border-radius: 12px; color: var(--color-destructive); background: var(--color-danger-tint); overflow-wrap: anywhere; }
+:root {
+  --cu-spectrum: linear-gradient(115deg,#59caff,#6465ff 23%,#ac68ff 45%,#ff90d6 62%,#9c69ff 82%,#579fff);
+  --cu-panel: linear-gradient(110deg,#251f46,#382e60);
+  --cu-lavender: #e6e0ff;
+}
+svg.cu-mark {
+  flex: none; border-radius: 36%; background: linear-gradient(140deg,#9881ff,#6044ce);
+  stroke: none; box-shadow: inset 0 0 0 1px #ffffff26;
+}
+.cu-master {
+  display: flex; align-items: center; gap: 12px; background: var(--cu-panel);
+  color: #fff; border: 1px solid #655892; border-radius: 19px;
+  box-shadow: 0 5px 16px rgb(var(--shadow-ink) / 12%);
+}
+.cu-master { padding: 18px 22px; margin-bottom: 14px; }
+.cu-master .cu-mark { width: 42px; height: 42px; }
+.cu-master .cu-description strong { font-size: 16px; }
+.cu-master .cu-description [role="status"] { color: var(--cu-lavender); }
+.cu-master[data-ready="true"] [role="status"] { color: #87e6cd; }
+.cu-master [role="status"]::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+  background: currentColor; margin-right: 6px; vertical-align: 1px;
+}
+.cu-body .cu-symbol { background: var(--color-tint); border-color: transparent; }
+.composer-frame:has(.cu-hint, .cu-status), [data-theme] .composer-frame:has(.cu-hint, .cu-status) {
+  --rim: var(--cu-spectrum); box-shadow: 0 0 0 4px #8966f51c, 0 14px 36px rgb(var(--shadow-ink) / 14%);
+}
+.cu-hint { margin: 12px 16px 0; font-size: 13px; line-height: 1.55; color: var(--color-foreground); }
+.cu-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 14px; }
+.cu-heading .cu-mark { width: 26px; height: 26px; }
+.cu-heading .cu-settings-link { margin-left: auto; color: var(--color-primary); font-size: 13px; padding: 6px; }
+.cu-hint small { display: block; color: var(--color-muted-foreground); font-size: 12px; }
+.cu-examples { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0; }
+.cu-examples button {
+  display: inline-flex; align-items: center; gap: 5px; font: inherit; font-weight: 550;
+  border: 1px solid var(--color-border); border-radius: 18px; padding: 5px 11px;
+}
+.cu-examples button svg { width: 14px; height: 14px; }
+.cu-examples button:has(svg) { color: var(--color-primary); background: var(--color-tint); }
+.cu-examples button:is(:hover,:focus-visible) { border-color: var(--color-ring); background: var(--color-tint-hover); }
+.composer-frame .cu-status {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  margin: 8px 8px 0; padding: 12px 14px; border-radius: 16px;
+  background: var(--color-card); border: 1px solid var(--color-border); color: var(--color-foreground);
+}
+.composer-frame .cu-status > svg.cu-mark { width: 36px; height: 36px; animation: none; }
+.cu-status [role="status"] { flex: 1 1 150px; color: var(--color-muted-foreground); }
+.cu-status strong { display: block; color: var(--color-foreground); font-size: 14px; }
+.cu-status pre {
+  flex: 1 0 100%; min-width: 0; max-height: min(32vh, 19rem); overflow-wrap: anywhere; overflow: auto; white-space: pre-wrap;
+  font: inherit; line-height: 1.65; user-select: text; background: var(--color-muted); border-radius: 12px; padding: 10px 12px;
+}
+.composer-frame .cu-status .composer-control {
+  display: inline-flex; align-items: center; gap: 6px; color: var(--color-primary); background: var(--color-tint);
+  border-radius: 16px; padding: 8px 13px; min-height: 36px; font-weight: 650;
+}
+.composer-frame .cu-status .cu-stop { color: #b8203b; background: #ffedf0; }
+.cu-status .composer-control svg { width: 13px; height: 13px; fill: currentColor; }
+.composer-frame .cu-status button:hover { filter: brightness(1.1); }
+.cu-status button:focus-visible, .cu-master button:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 3px; }
 @media (max-width: 810px) {
   .cu-settings aside { padding-inline: 8px; font-size: 13px; }
   .cu-body { padding-inline: 22px; }

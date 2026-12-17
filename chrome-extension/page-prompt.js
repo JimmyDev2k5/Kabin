@@ -20,15 +20,15 @@
       button:disabled { cursor: default; opacity: .6; }
       :focus-visible { outline: 2px solid #8563f0; outline-offset: 3px; }
       #launch {
-        display: grid; place-items: center; width: 49px; height: 49px; margin-left: auto;
+        display: grid; place-items: center; width: 42px; height: 42px; margin-left: auto;
         padding: 0; border: 1px solid #d9d3ff; border-radius: 17px; background: #fff;
         box-shadow: 0 5px 18px #31217338; transition: background .16s, transform .16s;
       }
-      #launch img { width: 36px; height: 36px; }
+      #launch img { width: 30px; height: 30px; }
       #launch:hover { background: #f6f3ff; transform: translateY(-2px); }
       #launch[aria-expanded="true"] { background: #ede8ff; }
       form {
-        width: min(335px, calc(100vw - 40px)); margin: 0 0 10px; display: grid; gap: 10px;
+        width: min(310px, calc(100vw - 40px)); margin: 0 0 10px; display: grid; gap: 10px;
         padding: 15px; background: var(--panel); color: var(--ink); border: 1px solid var(--line);
         border-radius: 20px; box-shadow: 0 10px 44px #23165f33; font: 14px/1.45 system-ui, sans-serif;
         animation: appear .17s ease-out both;
@@ -37,7 +37,7 @@
       header { display: flex; align-items: center; gap: 8px; color: var(--ink); }
       label { flex: 1; font-weight: 700; }
       #close { display: grid; place-items: center; min-width: 30px; min-height: 30px; border-radius: 8px; color: var(--ink); background: var(--tint); }
-      textarea { width: 100%; min-height: 84px; max-height: 160px; resize: vertical; padding: 9px 10px; background: var(--field); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; }
+      textarea { width: 100%; min-height: 66px; max-height: 160px; resize: vertical; padding: 9px 10px; background: var(--field); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; }
       #submit { display: flex; align-items: center; gap: 6px; justify-content: center; min-height: 42px; border-radius: 10px; background: linear-gradient(115deg,#534eed,#8141d7); color: white; font-weight: 650; }
       #submit:hover:not(:disabled) { filter: brightness(.94); }
       p { margin: 0; font-size: 12px; color: var(--ink); }

@@ -315,6 +315,12 @@ func (s *SQLiteStore) CreateChatTurn(ctx context.Context, conversation *Conversa
 		return err
 	}
 	defer tx.Rollback()
+	if err := insertChatTurn(ctx, tx, conversation, run, agents); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func insertChatTurn(ctx context.Context, tx *sql.Tx, conversation *ConversationRecord, run RunRecord, agents []AgentSessionRecord) error {
 	now := time.Now().UnixMilli()
 	if conversation != nil {
 		c := *conversation
@@ -351,7 +357,7 @@ func (s *SQLiteStore) CreateChatTurn(ctx context.Context, conversation *Conversa
 	if _, err := tx.ExecContext(ctx, `UPDATE conversations SET updated_at = ?, capability_preset = COALESCE(NULLIF(?, ''), capability_preset) WHERE id = ?`, now, run.CapabilityPreset, run.ConversationID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // DeleteConversation removes a conversation, its runs, and all dependent child rows in a single transaction,
@@ -385,6 +391,9 @@ func (s *SQLiteStore) DeleteConversation(ctx context.Context, convID string) ([]
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM conversations WHERE id = ?`, convID); err != nil {
+		return nil, err
+	}
+	if err := rotateGeneration(ctx, tx); err != nil {
 		return nil, err
 	}
 	return paths, tx.Commit()
@@ -421,6 +430,9 @@ func (s *SQLiteStore) ClearAllChats(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM conversations`); err != nil {
+		return nil, err
+	}
+	if err := rotateGeneration(ctx, tx); err != nil {
 		return nil, err
 	}
 	return paths, tx.Commit()

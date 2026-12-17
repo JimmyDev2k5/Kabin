@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kabin/internal/acp"
+	"kabin/internal/control"
 	"kabin/internal/drivers"
 	"kabin/internal/store"
 	"kabin/internal/winproc"
@@ -60,6 +61,7 @@ type desktopRun struct {
 
 // Desktop owns the planner and browser state for a Chat task.
 type Desktop struct {
+	gate     *control.Gate
 	ctx      context.Context
 	cancel   context.CancelFunc
 	db       *store.SQLiteStore
@@ -73,7 +75,7 @@ type Desktop struct {
 	run      *desktopRun
 }
 
-func NewDesktop(db *store.SQLiteStore, agents *drivers.Manager) (*Desktop, error) {
+func NewDesktop(db *store.SQLiteStore, agents *drivers.Manager, gate *control.Gate) (*Desktop, error) {
 	path, err := bridgePath()
 	if err != nil {
 		return nil, err
@@ -83,7 +85,7 @@ func NewDesktop(db *store.SQLiteStore, agents *drivers.Manager) (*Desktop, error
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Desktop{ctx: ctx, cancel: cancel, db: db, drivers: agents, listener: listener, info: info, path: path}
+	d := &Desktop{gate: gate, ctx: ctx, cancel: cancel, db: db, drivers: agents, listener: listener, info: info, path: path}
 	go d.acceptChrome()
 	return d, nil
 }
@@ -94,7 +96,7 @@ func (d *Desktop) acceptChrome() {
 		if err != nil {
 			return
 		}
-		browserPID, ok := authenticated(conn, d.info.Token)
+		hello, ok := authenticated(conn, d.info.Token)
 		if !ok {
 			_ = conn.Close()
 			continue
@@ -106,12 +108,13 @@ func (d *Desktop) acceptChrome() {
 			continue
 		}
 		var peer *bridgePeer
-		peer = newBridgePeer(conn, browserPID, func(message packet) packet {
+		peer = newBridgePeer(conn, hello, d.gate, func(message packet) packet {
 			d.mu.Lock()
 			d.peer = peer
 			d.mu.Unlock()
-			return d.handlePopup(message)
+			return d.handlePopup(peer, message)
 		})
+		go peer.recover(d.gate.Pending())
 		d.peers = append(d.peers, peer)
 		d.peer = peer
 		d.mu.Unlock()
@@ -137,9 +140,26 @@ func (d *Desktop) acceptChrome() {
 	}
 }
 
-func (d *Desktop) handlePopup(message packet) packet {
+func (d *Desktop) handlePopup(peer *bridgePeer, message packet) packet {
 	switch message.Command {
+	case "popup_exec":
+		id := rand.Text()
+		if message.TabID == nil || d.gate.Reserve(id) != nil {
+			return packet{Status: "error", Message: control.ErrBusy.Error()}
+		}
+		defer d.gate.Release(id)
+		ctx, cancel := context.WithTimeout(d.ctx, 10*time.Second)
+		defer cancel()
+		r, e := peer.call(ctx, packet{TaskID: id, Command: "popup_exec", TabID: message.TabID, URL: message.URL, Label: message.Label, Enabled: message.Enabled})
+		if e != nil {
+			return packet{Status: "error", Message: e.Error()}
+		}
+		r.Seq = 0
+		return r
 	case "popup_status":
+		if !d.gate.Ready() {
+			return packet{Status: "error", Message: control.ErrBusy.Error()}
+		}
 		return packet{Status: "ready"}
 	case "popup_prompt":
 		if message.TabID == nil || *message.TabID < 0 {
@@ -220,12 +240,19 @@ func (d *Desktop) Start(request DesktopRequest, preferredAgents []string) (Deskt
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.peer == nil {
+		return DesktopState{}, errors.New("Mở Chrome và kết nối extension Kabin 0.10.0 cùng Native Host v2.")
+	}
 	if d.ctx.Err() != nil || d.run != nil && d.run.state.Running {
 		return DesktopState{}, errors.New("Kabin đang chạy một lượt Chrome khác.")
 	}
 	id := strings.ToLower(rand.Text())
+	if err = d.gate.Reserve(id); err != nil {
+		return DesktopState{}, err
+	}
 	chat, err := d.db.StartBrowserChat(d.ctx, request.ConversationID, id, u.Host, request.Prompt, agent)
 	if err != nil {
+		d.gate.Release(id)
 		return DesktopState{}, err
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, 15*time.Minute)
@@ -410,35 +437,17 @@ func (d *Desktop) invalidatePeer(dead *bridgePeer) {
 }
 
 func (d *Desktop) waitForChrome(ctx context.Context) (*bridgePeer, error) {
-	connection, cancel := context.WithTimeout(ctx, 40*time.Second)
-	defer cancel()
-	launched := false
-	for {
-		d.mu.Lock()
-		peer := d.peer
-		d.mu.Unlock()
-		if peer != nil {
-			return peer, nil
-		}
-		if !launched {
-			if err := openChrome(); err != nil {
-				return nil, err
-			}
-			launched = true
-		}
-		select {
-		case <-connection.Done():
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, errors.New("Chrome chưa kết nối. Kiểm tra Kabin Browser Use đã được nạp trong hồ sơ đang mở.")
-		case <-time.After(250 * time.Millisecond):
-		}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.peer == nil {
+		return nil, errBridgeDisconnected
 	}
+	return d.peer, nil
 }
-
+func (d *Desktop) Connected() bool { _, e := d.waitForChrome(d.ctx); return e == nil }
 func (d *Desktop) execute(ctx context.Context, run *desktopRun, task DesktopRequest, origin *url.URL, agent string, command drivers.AgentCommand) {
 	defer close(run.done)
+	defer d.gate.Release(run.state.ID)
 	defer run.cancel()
 	result, err := d.work(ctx, run, task, origin, agent, command)
 	status, phase := "Done", "done"
@@ -546,23 +555,6 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 	if err := d.openTaskTab(ctx, run, peer, task.URL, task.TabID); err != nil {
 		return "", err
 	}
-	lastURL := task.URL
-	reconnects := 0
-	reconnectChrome := func() error {
-		if reconnects >= 2 {
-			return errBridgeDisconnected
-		}
-		reconnects++
-		d.phase(run, "connecting", "Chrome đã đóng hoặc mất kết nối. Đang mở lại trình duyệt…")
-		d.invalidatePeer(peer)
-		nextPeer, err := d.waitForChrome(ctx)
-		if err != nil {
-			return err
-		}
-		peer = nextPeer
-		winproc.AllowChromeForeground(peer.browserPID)
-		return d.openTaskTab(ctx, run, peer, lastURL, nil)
-	}
 	d.phase(run, "working", "Đang khởi chạy agent…")
 	plannerCtx, stopPlanner := context.WithCancel(ctx)
 	defer stopPlanner()
@@ -614,18 +606,8 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 		for step := 1; step <= maxSteps; step++ {
 			d.phase(run, "working", "Đang đọc trang và chọn bước tiếp theo…")
 			observed, err := request(packet{Command: "observe", CaptureImage: images})
-			if errors.Is(err, errBridgeDisconnected) {
-				if recErr := reconnectChrome(); recErr != nil {
-					return recErr
-				}
-				observed, err = request(packet{Command: "observe", CaptureImage: images})
-			}
 			if err != nil {
 				return err
-			}
-			reconnects = 0
-			if observed.URL != "" {
-				lastURL = observed.URL
 			}
 			currentOrigin := origin
 			if parsedObs, parseErr := url.Parse(observed.URL); parseErr == nil && parsedObs.Hostname() != "" {
@@ -705,13 +687,6 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 					return result, err
 				})
 				if err != nil {
-					if errors.Is(err, errBridgeDisconnected) {
-						if recErr := reconnectChrome(); recErr != nil {
-							return recErr
-						}
-						setFeedback("Đã mở lại Chrome ở trang gần nhất.")
-						continue
-					}
 					return err
 				}
 				setFeedback("Đã chờ website cập nhật.")
@@ -730,13 +705,6 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 			if choice.Kind == "click" || choice.Kind == "download" || choice.Kind == "fill" || choice.Kind == "select" || choice.Kind == "upload" {
 				var err error
 				preview, err = request(packet{Command: "preview", Action: &choice})
-				if errors.Is(err, errBridgeDisconnected) {
-					if recErr := reconnectChrome(); recErr != nil {
-						return recErr
-					}
-					setFeedback("Đã mở lại Chrome ở trang gần nhất. Hãy đọc lại trang trước khi thao tác.")
-					continue
-				}
 				if err != nil {
 					return err
 				}
@@ -788,18 +756,8 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 				d.phase(run, "working", "Đang chờ Chrome tải ảnh…")
 			}
 			outcome, err := request(packet{Command: "apply", Action: &choice, AllowedOrigins: originKeys(allowedOrigins)})
-			if errors.Is(err, errBridgeDisconnected) {
-				if recErr := reconnectChrome(); recErr != nil {
-					return recErr
-				}
-				setFeedback("Đã mở lại Chrome ở trang gần nhất. Hãy kiểm tra lại trạng thái trang.")
-				continue
-			}
 			if err != nil {
 				return err
-			}
-			if choice.Kind == "navigate" && choice.URL != "" {
-				lastURL = choice.URL
 			}
 			appendHistory(fmt.Sprintf("%s target=%d %s", choice.Kind, choice.Target, preview.Label))
 			if choice.Kind == "screenshot" && outcome.Image != "" {
@@ -816,7 +774,7 @@ func (d *Desktop) work(ctx context.Context, run *desktopRun, task DesktopRequest
 				if err != nil {
 					return err
 				}
-				if err := d.db.ImportBrowserImage(ctx, run.state.RunID, run.state.ID, outcome.Download.DownloadID, currentOrigin.Host, task.Prompt, agent, file); err != nil {
+				if err := d.db.ImportBrowserImage(ctx, run.state.RunID, run.state.ConversationID, outcome.Download.DownloadID, currentOrigin.Host, task.Prompt, agent, file); err != nil {
 					return errors.New("Kabin chưa lưu được ảnh vào Chat. File đã nằm trong Downloads của Chrome.")
 				}
 				if p := filepath.Clean(strings.TrimSpace(outcome.Download.Path)); p != "" && p != "." {

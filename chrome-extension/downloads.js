@@ -48,13 +48,3 @@ export async function verifiedDownload(item) {
     size: completed.fileSize > 0 ? completed.fileSize : completed.totalBytes,
   };
 }
-
-export async function importDownload(item, task) {
-  const download = await verifiedDownload(item);
-  const response = await chrome.runtime.sendNativeMessage('com.kabin.browser_use', {
-    type: 'import_image', prompt: task.prompt, agent: task.agent,
-    download: { ...download, taskId: task.id, origin: task.origin },
-  });
-  if (response?.type !== 'imported') throw new Error(response?.message || 'Kabin host chưa xác nhận đã nhập ảnh.');
-  return downloadName(item);
-}

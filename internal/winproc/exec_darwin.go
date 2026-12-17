@@ -81,12 +81,19 @@ type SpawnedProcess struct {
 }
 
 func SpawnAttached(ctx context.Context, command string, args []string, dir string, extraEnv map[string]string, job *ProcessGroup, omitEnv ...string) (*SpawnedProcess, error) {
+	return spawnAttached(ctx, command, args, dir, extraEnv, job, true, omitEnv...)
+}
+
+func spawnAttached(ctx context.Context, command string, args []string, dir string, extraEnv map[string]string, job *ProcessGroup, inherit bool, omitEnv ...string) (*SpawnedProcess, error) {
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	cmd := exec.Command(command, args...)
 	cmd.Dir = dir
-	env := append(cmd.Environ(), "NO_COLOR=1", "FORCE_COLOR=0", "PYTHONIOENCODING=utf-8")
+	var env []string
+	if inherit {
+		env = append(cmd.Environ(), "NO_COLOR=1", "FORCE_COLOR=0", "PYTHONIOENCODING=utf-8")
+	}
 	for key, value := range extraEnv {
 		env = append(env, key+"="+value)
 	}

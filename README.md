@@ -1,6 +1,6 @@
 # Kabin Blueprint
 
-[Build and run on macOS](docs/macos.md) · [Chrome integration](chrome-extension/README.md)
+[Build and run on macOS](docs/macos.md) · [Chrome integration](chrome-extension/README.md) · [Computer Use preview](docs/computer-use.md)
 
 ## System Overview
 Desktop AI Agent Control Center built with **Wails v2 (Go + React)**.

@@ -11,11 +11,11 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	"kabin/internal/acp"
-	"kabin/internal/drivers"
 )
+
+const ChromeOrigin = "chrome-extension://bhmikabbpaageeioobfhhkolcchmlnnh/"
 
 const maxFrame = 1 << 20
 const maxSteps = 50
@@ -49,6 +49,10 @@ Rules for smart execution:
 6. Error recovery: if an action didn't change the page, never repeat it blindly—scroll, wait, dismiss overlays, or try an alternate control. Ask the user ONLY for login, credentials, 2FA/OTP, payments, CAPTCHA, or missing local files.`
 
 type request struct {
+	Protocol           int              `json:"protocolMajor,omitempty"`
+	Worker             string           `json:"worker,omitempty"`
+	Version            string           `json:"version,omitempty"`
+	Capability         string           `json:"capability,omitempty"`
 	Type               string           `json:"type"`
 	Agent              string           `json:"agent,omitempty"`
 	Prompt             string           `json:"prompt,omitempty"`
@@ -83,110 +87,16 @@ type reply struct {
 	Message string  `json:"message,omitempty"`
 }
 
-// Serve accepts one task from one Chrome Native Messaging connection.
+// Serve accepts only the versioned relay handshake. Direct planner and import messages are retired.
 func Serve(input io.Reader, output io.Writer) error {
 	start, err := readRequest(input)
 	if err != nil {
 		return err
 	}
-	if start.Type == "desktop_bridge" {
-		return relayToDesktop(input, output)
+	if start.Type != "desktop_bridge" || start.Protocol != 2 || len(start.Worker) != 36 || start.Version != "0.10.0" || start.Capability != "guarded-v2" {
+		return writeReply(output, reply{Type: "error", Message: "Cần Kabin Browser Use 0.10.0 và host v2."})
 	}
-	if start.Type == "import_image" {
-		if err := importImage(start); err != nil {
-			return writeReply(output, reply{Type: "error", Message: err.Error()})
-		}
-		return writeReply(output, reply{Type: "imported"})
-	}
-	if start.Type != "start" || strings.TrimSpace(start.Prompt) == "" || len(start.Prompt) > 8000 {
-		return writeReply(output, reply{Type: "error", Message: "Prompt không hợp lệ hoặc quá dài."})
-	}
-	cliID, name := start.Agent, "Codex"
-	if cliID == "agy" {
-		name = "Antigravity"
-	} else if cliID != "codex" {
-		return writeReply(output, reply{Type: "error", Message: "Chọn Codex hoặc Antigravity để chạy tác vụ."})
-	}
-	driver, err := drivers.NewManager("", nil)
-	if err != nil {
-		return writeReply(output, reply{Type: "error", Message: "Không khởi tạo được agent."})
-	}
-	command, err := driver.LaunchCommand(cliID)
-	if err != nil {
-		return writeReply(output, reply{Type: "error", Message: "Kabin chưa tìm thấy CLI hoặc adapter của " + name + ". Kiểm tra trong mục Quản lý agent."})
-	}
-	if cliID == "agy" {
-		command.Args = append(command.Args, "--include-default-customizations=false")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
-	defer cancel()
-	observations := make(chan request)
-	go func() {
-		defer cancel()
-		for {
-			message, err := readRequest(input)
-			if err != nil || message.Type == "stop" {
-				return
-			}
-			select {
-			case observations <- message:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-
-	var planner plannerResponse
-	err = acp.RunTemporarySession(ctx, cliID, command, func(update acp.SessionUpdateParams) {
-		if planner.observe(update) {
-			cancel()
-		}
-	}, func(client *acp.Client, sessionID string) error {
-		images := client.PromptOptions().Images
-		if err := writeReply(output, reply{Type: "ready", Images: images}); err != nil {
-			return err
-		}
-		for range maxSteps {
-			var observation request
-			select {
-			case observation = <-observations:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-			if observation.Type != "observation" || len(observation.Page) == 0 || len(observation.Page) > 128000 {
-				return errors.New("invalid observation")
-			}
-			observation.Prompt = start.Prompt
-			decision, err := planner.choose(ctx, client, sessionID, observationContent(observation, images))
-			if err != nil {
-				return err
-			}
-			if err := writeReply(output, reply{Type: "action", Action: &decision}); err != nil {
-				return err
-			}
-			if decision.Kind == "done" || decision.Kind == "ask_user" {
-				return nil
-			}
-		}
-		return writeReply(output, reply{Type: "error", Message: "Đã hết số bước cho một lượt. Kiểm tra trang trước khi chạy tiếp."})
-	}, "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY")
-	if err == nil || errors.Is(ctx.Err(), context.Canceled) && !planner.wasRejected() {
-		return nil
-	}
-	message := name + " chưa trả về được thao tác. Kiểm tra đăng nhập và kết nối rồi thử lại."
-	switch {
-	case planner.wasRejected():
-		message = name + " đã yêu cầu công cụ ngoài luồng Chrome hoặc trả lời quá dài. Kabin đã dừng lượt này."
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		message = "Lượt điều khiển Chrome đã hết thời gian. Kiểm tra kết quả trên tab trước khi thử lại."
-	case errors.Is(err, errInvalidAction):
-		message = name + " chưa trả về thao tác Chrome hợp lệ. Kiểm tra tab trước khi gửi lại prompt."
-	case acp.AccessFailure(err) == "sign_in":
-		message = "Đăng nhập " + name + " rồi thử lại."
-	case errors.Is(err, errQuota) || acp.AccessFailure(err) == "quota" || acp.AccessFailure(err) == "rate_limit":
-		message = name + " đang giới hạn số lượt sử dụng. Bạn có thể chọn agent khác hoặc thử lại sau."
-	}
-	return writeReply(output, reply{Type: "error", Message: message})
+	return relayToDesktop(input, output, start.Worker)
 }
 
 func observationContent(observation request, images bool) []acp.ContentBlock {

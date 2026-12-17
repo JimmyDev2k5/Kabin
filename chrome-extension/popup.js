@@ -8,6 +8,17 @@ const preview = find('preview');
 const send = find('send');
 const feedback = find('feedback');
 const connection = find('connection');
+
+// A running Chrome can keep the old worker after an unpacked extension's
+// files are upgraded in place. Only reload for this known protocol upgrade.
+if (chrome.runtime.getManifest().version === '0.9.0') {
+  const installed = await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })
+    .then(response => response.json()).catch(() => null);
+  if (installed?.version === '0.10.0') {
+    connection.textContent = 'Đang cập nhật kết nối…';
+    chrome.runtime.reload();
+  }
+}
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 const url = !tab?.incognito && /^https?:\/\//.test(tab?.url ?? '') ? new URL(tab.url) : null;
 const permission = url ? { origins: [`${url.protocol}//${url.hostname}/*`] } : null;
@@ -53,7 +64,20 @@ async function call(type, extra = {}) {
   return result;
 }
 
-async function checkConnection() {
+let checking;
+let statusTimer;
+function checkConnection() {
+  if (!checking) {
+    clearTimeout(statusTimer);
+    checking = refreshStatus().finally(() => {
+      checking = undefined;
+      statusTimer = setTimeout(checkConnection, connected ? 5000 : 2000);
+    });
+  }
+  return checking;
+}
+
+async function refreshStatus() {
   find('retry').disabled = true;
   find('retry').textContent = 'Đang thử…';
   try {

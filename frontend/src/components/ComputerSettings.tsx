@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Bot, Check, ChevronRight, CircleAlert, FilePenLine, Keyboard, LockKeyhole,
+import { ArrowLeft, Bot, Calculator, FileText, Palette, FolderOpen, Check, ChevronRight, CircleAlert, FilePenLine, Keyboard, LockKeyhole,
   Monitor, MousePointer2, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
+import { ComputerMark } from './ComputerMark';
 import type { main } from '../../wailsjs/go/models';
 import { ClipboardSetText } from '../../wailsjs/runtime/runtime';
 import './computer-settings.css';
@@ -105,7 +106,7 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
       <h2>{tr('Cài đặt', 'Settings')}</h2>
       <nav>
         {([
-          ['general', <MousePointer2 />, 'Computer Use'],
+          ['general', <ComputerMark />, 'Computer Use'],
           ['permissions', <ShieldCheck />, permissionsTitle],
           ['chrome', <ChromeIcon />, 'Google Chrome'],
         ] as const).map(([key, icon, title]) =>
@@ -127,9 +128,13 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
         {(error || problem) && <div role="alert" className="cu-warning">{problem || error}</div>}
         {!d && !error && <p role="status">{tr('Đang kiểm tra…', 'Checking…')}</p>}
         {d && page === 'general' && <>
-          <Row icon={<Monitor />} name="Computer Use" detail={<span role="status" className={ready ? 'cu-good' : ''}>{status}</span>}>
+          <div className="cu-master" data-ready={ready}>
+            <ComputerMark />
+            <div className="cu-description"><strong>{tr('Điều khiển máy tính', 'Desktop control')}</strong>
+              <div role="status">{status}</div>
+            </div>
             {toggle('enabled', d.enabled, 'Computer Use')}
-          </Row>
+          </div>
           {showSetup && <div className="cu-assist">
             <Sparkles />
             <p>{d.planner && !d.preferences.autoCodex ?
@@ -143,7 +148,11 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
             <div className="cu-list">
               {d.preferences.editor && <span><FilePenLine />{d.editor}</span>}
               {d.preferences.chrome && <span><ChromeIcon />Google Chrome</span>}
-              {!d.preferences.editor && !d.preferences.chrome && <p>{tr('Chưa có ứng dụng nào', 'None yet')}</p>}
+              {!mac && !d.preferences.disableCalculator && <span><Calculator />Calculator</span>}
+              {!mac && !d.preferences.disableWord && <span><FileText />Microsoft Word</span>}
+              {!mac && !d.preferences.disablePaint && <span><Palette />Paint</span>}
+              {!mac && !d.preferences.disableExplorer && <span><FolderOpen />File Explorer</span>}
+              {!d.preferences.editor && !d.preferences.chrome && (mac || d.preferences.disableCalculator && d.preferences.disableWord && d.preferences.disablePaint && d.preferences.disableExplorer) && <p>{tr('Chưa có ứng dụng nào', 'None yet')}</p>}
             </div>
           </section>
           <section><h2>{control}</h2>
@@ -156,6 +165,18 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
             <Row icon={<FilePenLine />} name={d.editor} detail={tr('Đọc văn bản bạn chỉ định và nhập vào trang trắng.', 'Read requested text and type in a blank document.')}>
               {toggle('editor', d.preferences.editor, d.editor)}
             </Row>
+            {!mac && <>
+              <Row icon={<Calculator />} name="Calculator" detail={tr('Mở và tính cộng, trừ, nhân, chia.', 'Open and perform basic arithmetic.')}>
+                {toggle('calculator', !d.preferences.disableCalculator, 'Calculator')}
+              </Row>
+              <Row icon={<Palette />} name="Paint" detail={tr('Mở và chọn bút chì hoặc tẩy.', 'Open and select pencil or eraser.')}>
+                {toggle('word', !d.preferences.disableWord, 'Microsoft Word')}
+                {toggle('paint', !d.preferences.disablePaint, 'Paint')}
+              </Row>
+              <Row icon={<FolderOpen />} name="File Explorer" detail={tr('Mở thư mục Tải xuống, Tài liệu hoặc Hình ảnh.', 'Open Downloads, Documents or Pictures.')}>
+                {toggle('explorer', !d.preferences.disableExplorer, 'File Explorer')}
+              </Row>
+            </>}
             <Row icon={<ShieldCheck />} name={permissionsTitle} detail={mac ?
               (needsPermission ? tr('Cần cấp thêm quyền trên Mac.', 'Additional Mac permissions required.') : tr('Đã cấp cả hai quyền.', 'Both permissions granted.')) :
               tr('Sử dụng phiên Windows đã mở khóa.', 'Use an unlocked Windows session.')}>
@@ -163,11 +184,14 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
             </Row>
           </section>
           <section><h2>{tr('Lập kế hoạch', 'Planning')}</h2>
-            <Row icon={<Bot />} name={tr('Tự chọn Codex qua ACP', 'Automatically use Codex via ACP')}
+            {!mac ? <Row icon={<Bot />} name="Ollama · Qwen 2.5 3B"
+              detail={tr('Hiểu yêu cầu tự nhiên trên máy. Xem và duyệt kế hoạch trước khi chạy. Cần Ollama với qwen2.5:3b-instruct-q4_K_M.', 'Plan locally and review before running. Requires Ollama with qwen2.5:3b-instruct-q4_K_M.')}>
+              {toggle('localAI', !d.preferences.disableAI, 'Ollama')}
+            </Row> : <Row icon={<Bot />} name={tr('Tự chọn Codex qua ACP', 'Automatically use Codex via ACP')}
               detail={d.planner ? tr('Dùng gpt-6.2-sol · medium cho lượt Computer Use cần AI. Không đổi model Chat.', 'Use gpt-6.2-sol · medium for AI tasks in Computer Use. Chat settings stay unchanged.') :
                 tr('Chưa có cấu hình ACP tương thích. Bạn vẫn có thể dùng lệnh cục bộ.', 'No compatible ACP profile. Local commands remain available.')}>
               {toggle('autoCodex', d.preferences.autoCodex && d.planner, 'Codex ACP', !d.planner)}
-            </Row>
+            </Row>}
           </section>
           <p className="cu-foot">{tr('Di chuột hoặc nhấn phím để tiếp quản. Thao tác nhạy cảm vẫn cần xác nhận. Quyền ở đây chỉ áp dụng cho Computer Use.', 'Move the pointer or press a key to take over. Sensitive actions still require confirmation. These controls apply only to Computer Use.')}</p>
         </>}

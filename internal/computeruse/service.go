@@ -33,6 +33,7 @@ type Browser interface {
 	ReadSelection(context.Context, string, string) (string, error)
 }
 type Service struct {
+	LocalAI             localPlanner
 	Trial               NextStep
 	PreferLocalCommands bool
 	DB                  *store.SQLiteStore
@@ -50,6 +51,7 @@ type Service struct {
 	task                *task
 }
 type task struct {
+	progress    string
 	targets     targets
 	lastGesture int
 	planner     NextStep
@@ -87,7 +89,7 @@ func (s *Service) Snapshot(id string) *Snapshot {
 }
 func (s *Service) update(t *task, phase, msg string) {
 	t.Phase = phase
-	t.Message = msg
+	t.Message = t.progress + msg
 	t.Revision++
 	if phase != "approval" {
 		t.Approval = ""
@@ -140,18 +142,28 @@ func (s *Service) Start(req Request) (Snapshot, error) {
 		}
 		planner = s.Trial
 		p = plan{agent: &scope{input: true, compose: true}}
-	} else if req.Explicit && editorInput.MatchString(strings.TrimSpace(req.Prompt)) {
+	} else if prompt := strings.TrimSpace(req.Prompt); req.Explicit && (batchHeader.MatchString(prompt) || typeInput.MatchString(prompt) || editorInput.MatchString(prompt)) {
 		if e != nil {
 			return Snapshot{}, e
 		}
-		if _, ok := s.Device.(native.DraftDevice); !ok {
+		needsDraft := p.editor
+		for _, child := range p.batch {
+			needsDraft = needsDraft || child.editor
+			if _, ok := s.Device.(native.DocumentReader); child.document && !ok {
+				return Snapshot{}, native.ErrUnavailable
+			}
+			if _, ok := s.Web.(searchBrowser); child.search && !ok {
+				return Snapshot{}, native.ErrUnavailable
+			}
+		}
+		if _, ok := s.Device.(native.DraftDevice); needsDraft && !ok {
 			return Snapshot{}, native.ErrUnavailable
 		}
 	} else if p.trial {
 		if s.Recipient == nil {
 			return Snapshot{}, native.ErrUnavailable
 		}
-	} else if !p.search && !p.report && s.Next != nil && req.Explicit && (p.summarize || e != nil || !s.PreferLocalCommands) {
+	} else if !p.search && !p.report && !(s.LocalAI != nil && e == ErrHelp && wordRequest.MatchString(req.Prompt)) && s.Next != nil && req.Explicit && (p.summarize || e != nil || !s.PreferLocalCommands) {
 		cap, err := scopeFor(req, p)
 		if err != nil {
 			return Snapshot{}, err
@@ -163,6 +175,9 @@ func (s *Service) Start(req Request) (Snapshot, error) {
 			return Snapshot{}, native.ErrUnavailable
 		}
 		p.agent = &cap
+	} else if e == ErrHelp && s.LocalAI != nil && req.Explicit && strings.TrimSpace(req.Prompt) != "" &&
+		len(req.Prompt) <= 2048 && !protected.MatchString(req.Prompt) && !privateText.MatchString(req.Prompt) && !negation.MatchString(req.Prompt) {
+		p = plan{localAI: true}
 	} else if e != nil {
 		return Snapshot{}, e
 	}
@@ -171,6 +186,9 @@ func (s *Service) Start(req Request) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	used := p.targets()
+	if used.localAI && prefs.DisableAI {
+		return Snapshot{}, ErrHelp
+	}
 	if used.editor && !prefs.Editor {
 		return Snapshot{}, errors.New("Bật " + native.Editor + " trong cài đặt Computer Use để tiếp tục.")
 	}
@@ -288,7 +306,14 @@ func (s *Service) StopFor(conv string) { s.start.Lock(); defer s.start.Unlock();
 func (s *Service) run(t *task, r Request, p plan) {
 	defer close(t.done)
 	defer t.cancel()
-	panel, e := s.Device.Open("Kabin  ·  Computer Use")
+	var e error
+	if p.localAI {
+		p, e = s.planWindows(t, r.Prompt)
+	}
+	var panel native.Panel
+	if e == nil {
+		panel, e = s.Device.Open("Kabin  ·  Computer Use")
+	}
 	msg := ""
 	if e == nil {
 		s.mu.Lock()
@@ -438,9 +463,10 @@ func (s *Service) approve(t *task, preview string) error {
 	t.Approval = rand.Text()
 	t.Preview = preview
 	t.allowed = false
+	hasPanel := t.panel != nil
 	s.update(t, "approval", "Xác nhận trong Chat")
 	s.mu.Unlock()
-	if s.Compact != nil {
+	if hasPanel && s.Compact != nil {
 		s.Compact(false)
 	}
 	for {
@@ -460,15 +486,51 @@ func (s *Service) approve(t *task, preview string) error {
 		if !allow {
 			return errors.New("Bạn đã từ chối thao tác.")
 		}
-		if s.Compact != nil {
+		if hasPanel && s.Compact != nil {
 			s.Compact(true)
 		}
 		return nil
 	}
 }
 func (s *Service) execute(t *task, r Request, p plan) (string, error) {
+	if p.windowsAction != "" {
+		device, ok := s.Device.(windowsDevice)
+		if !ok {
+			return "", native.ErrUnavailable
+		}
+		var result string
+		err := s.step(t, p.label, func(ctx context.Context) error {
+			return s.effect(t, ctx, "windows_app", func() error {
+				var err error
+				result, err = device.WindowsAction(ctx, p.windowsAction, p.text)
+				return err
+			})
+		})
+		return result, err
+	}
+	if len(p.batch) > 0 {
+		var results strings.Builder
+		for i, child := range p.batch {
+			s.mu.Lock()
+			t.progress = fmt.Sprintf("[%d/%d] ", i+1, len(p.batch))
+			s.mu.Unlock()
+			msg, err := s.execute(t, r, child)
+			s.mu.Lock()
+			t.progress = ""
+			s.mu.Unlock()
+			fmt.Fprintf(&results, "%d. %s", i+1, msg)
+			if err != nil {
+				return results.String(), err
+			}
+			results.WriteByte('\n')
+		}
+		return strings.TrimSpace(results.String()), nil
+	}
 	if p.search {
-		if e := s.fillSearch(t, p.site, p.text, 0); e != nil {
+		s.mu.Lock()
+		epoch := t.epoch
+		s.mu.Unlock()
+		if e := s.fillSearch(t, p.site, p.text, epoch); e != nil {
 			return "", e
 		}
 		return "Đã điền và kiểm tra ô tìm kiếm. Kabin không nhấn Enter.", nil

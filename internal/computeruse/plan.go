@@ -28,6 +28,9 @@ type Request struct {
 	Locale       string `json:"locale"`
 }
 type plan struct {
+	localAI                                    bool
+	windowsAction, label                       string
+	batch                                      []plan
 	document                                   bool
 	search                                     bool
 	report, lookup                             bool
@@ -39,10 +42,12 @@ type plan struct {
 
 var (
 	localDocument = regexp.MustCompile(`(?i)^(đếm từ|count words|lưu|save)(?: ([\pL\pN _-]{1,72}\.txt))? (?:từ |from )?(?:tài liệu đang mở trong|open document in) (textedit|notepad)$`)
-	editorInput   = regexp.MustCompile(`(?is)^(?:gõ vào|type into) (textedit|notepad) *: *(.*)$`)
+	batchHeader   = regexp.MustCompile(`(?i)^(?:chuỗi lệnh|chuoi lenh|batch):[ \t]*\r?\n`)
+	editorInput   = regexp.MustCompile(`(?is)^(?:(?:mở|mo|open) +)?(textedit|notepad) +(?:rồi gõ|roi go|và nhập|and type) *: *(.*)$`)
+	typeInput     = regexp.MustCompile(`(?is)^(?:(?:gõ|go|nhập|nhap|viết|viet)(?: vào| vao)?|type into|type in) +(textedit|notepad) *: *(.*)$`)
 	editorCompose = regexp.MustCompile(`(?i)^(?:soạn|viết|write|draft|tóm tắt|summarize|dịch|translate) .+ (?:rồi gõ vào|và gõ vào|and type into) (textedit|notepad)[.!]?$`)
 	trialInput    = regexp.MustCompile(`(?i)^(gõ thử|type test):[ ]*(.+)$`)
-	launch        = regexp.MustCompile(`(?i)^(mở|open|launch) (textedit|notepad)[.!]?$`)
+	launch        = regexp.MustCompile(`(?i)^(mở|mo|bật|bat|open|launch) +(textedit|notepad)[.!]?$`)
 	note          = regexp.MustCompile(`(?is)^(lưu|save|ghi đè|replace) ([\pL\pN _-]{1,72}\.txt)\s*:\s*(.+)$`)
 	selection     = regexp.MustCompile(`(?i)^(đếm từ|count words|tóm tắt|summarize|lưu|save)(?: ([\pL\pN _-]{1,72}\.txt))? (?:từ vùng chọn|vùng chọn|selection|from selection) (?:trong |in )?(textedit|notepad|https?://[^\s]+)$`)
 	submission    = regexp.MustCompile(`^[A-Za-z0-9_-]{16,80}$`)
@@ -51,9 +56,14 @@ var (
 func Route(q Request) string {
 	s := strings.TrimSpace(q.Prompt)
 	switch {
+	case q.Explicit && batchHeader.MatchString(s):
+		if strings.Contains(s, "://") {
+			return "mixed"
+		}
+		return "desktop"
 	case q.Explicit && (reportCommand.MatchString(s) || searchCommand.MatchString(s) || searchCompose.MatchString(s)):
 		return "mixed"
-	case (editorInput.MatchString(s) || editorCompose.MatchString(s)) && q.Explicit:
+	case (typeInput.MatchString(s) || editorInput.MatchString(s) || editorCompose.MatchString(s)) && q.Explicit:
 		if editorCompose.MatchString(s) && strings.Contains(s, "://") {
 			return "mixed"
 		}
@@ -80,6 +90,21 @@ func parse(q Request) (plan, error) {
 	if len(s) > 8000 || strings.ContainsRune(s, 0) || store.RedactSecrets(s) != s {
 		return plan{}, errors.New("Yêu cầu quá dài hoặc có dữ liệu nhạy cảm.")
 	}
+	if header := batchHeader.FindString(s); q.Explicit && header != "" {
+		lines := strings.Split(s[len(header):], "\n")
+		if len(lines) < 2 || len(lines) > 8 {
+			return plan{}, errors.New("Chuỗi lệnh cần 2–8 lệnh, mỗi dòng một lệnh.")
+		}
+		var result plan
+		for i, line := range lines {
+			child, err := parse(Request{Prompt: line, Explicit: true})
+			if err != nil || child.trial || child.summarize || child.report {
+				return plan{}, fmt.Errorf("Dòng %d cần một lệnh cục bộ hợp lệ. %w", i+1, ErrHelp)
+			}
+			result.batch = append(result.batch, child)
+		}
+		return result, nil
+	}
 	if m := searchCommand.FindStringSubmatch(s); m != nil && q.Explicit {
 		if !searchURL(m[1]) || !native.Printable(m[2]) || privateText.MatchString(m[2]) {
 			return plan{}, ErrHelp
@@ -96,7 +121,11 @@ func parse(q Request) (plan, error) {
 		}
 		return plan{selection: true, document: true, count: count, name: m[2], open: !count}, nil
 	}
-	if m := editorInput.FindStringSubmatch(s); m != nil && q.Explicit {
+	input := typeInput.FindStringSubmatch(s)
+	if input == nil {
+		input = editorInput.FindStringSubmatch(s)
+	}
+	if m := input; m != nil && q.Explicit {
 		if !strings.EqualFold(m[1], native.Editor) || !native.Printable(m[2]) || privateText.MatchString(m[2]) {
 			return plan{}, ErrHelp
 		}

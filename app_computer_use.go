@@ -10,6 +10,7 @@ import (
 	"kabin/internal/store"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 )
 
 type ComputerReadiness struct {
@@ -71,6 +72,9 @@ func (a *App) initComputer(dir string, g *control.Gate) {
 				runtime.WindowUnminimise(a.ctx)
 			}
 		}}
+	if goruntime.GOOS == "windows" {
+		a.computer.LocalAI = computeruse.OllamaPlan
+	}
 	if a.browser != nil {
 		a.computer.Web = a.browser
 	}

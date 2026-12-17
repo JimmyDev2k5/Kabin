@@ -72,7 +72,7 @@ func scopeFor(r Request, p plan) (scope, error) {
 		if !strings.EqualFold(editor[1], native.Editor) {
 			return scope{}, ErrHelp
 		}
-	} else if editorInput.MatchString(q) {
+	} else if typeInput.MatchString(q) || editorInput.MatchString(q) {
 		return scope{}, ErrHelp
 	}
 	if match := searchCompose.FindStringSubmatch(q); match != nil {

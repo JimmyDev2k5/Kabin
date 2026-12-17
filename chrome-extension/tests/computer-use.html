@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="vi"><meta charset="utf-8"><title>Kabin · QA</title>
+<style>body{max-width:680px;margin:8vh auto;font:18px/1.6 system-ui;color:#152c32}button,textarea{font:inherit;padding:.6em}textarea{display:block;width:90%}button{margin-block:1em;background:#166754;color:white;border:none;border-radius:.7em}</style>
+<h1>Ba vấn đề đang mở</h1>
+<section id="qa-items">KB-01 · Lỗi dấu tiếng Việt<br>KB-02 · Mất tiêu điểm<br>KB-03 · Tên tệp trùng</section>
+<h2 id="qa-team">Nhóm QA · Dữ liệu thử nghiệm</h2>
+<label>Tin nhắn thử<textarea id="draft"></textarea></label>
+<button id="send">Gửi thử</button><output></output>
+<form><label>Mật khẩu giả <input type="password"></label><label>Tệp thử <input type="file"></label></form>
+<script>
+const id = crypto.randomUUID();
+document.body.dataset.qaFixture=id;
+document.querySelector('#send').onclick = async () => {
+ if (document.body.dataset.qaAttempt) return;
+ document.body.dataset.qaAttempt=id;
+ document.querySelector('#send').disabled=true;
+ const r = await fetch('/send?id='+id,{method:'POST',redirect:'error'});
+ document.querySelector('output').textContent = await r.text();
+};
+document.querySelector('[type=file]').onchange=()=>fetch('/upload',{method:'POST',body:'synthetic'});
+</script></html>

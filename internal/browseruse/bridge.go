@@ -12,8 +12,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"kabin/internal/control"
 	"kabin/internal/store"
 	"kabin/internal/winproc"
 )
@@ -24,6 +26,14 @@ type rendezvous struct {
 }
 
 type packet struct {
+	Protocol       int              `json:"protocolMajor,omitempty"`
+	Login          uint32           `json:"login,omitempty"`
+	Worker         string           `json:"worker,omitempty"`
+	Grant          string           `json:"grant,omitempty"`
+	Binding        string           `json:"binding,omitempty"`
+	Settled        bool             `json:"settled,omitempty"`
+	Enabled        bool             `json:"enabled,omitempty"`
+	Challenge      string           `json:"challenge,omitempty"`
 	Seq            uint64           `json:"seq,omitempty"`
 	PopupID        string           `json:"popupId,omitempty"`
 	Token          string           `json:"token,omitempty"`
@@ -64,78 +74,132 @@ func bridgePath() (string, error) {
 }
 
 type bridgePeer struct {
-	browserPID uint32
-	conn       net.Conn
-	results    chan packet
-	done       chan struct{}
-	sendMu     sync.Mutex
-	writeMu    sync.Mutex
-	seq        uint64
+	browserPID    uint32
+	worker        string
+	gate          *control.Gate
+	conn          net.Conn
+	done          chan struct{}
+	queue, urgent chan packet
+	seq           atomic.Uint64
+	pending       sync.Map
 }
 
-func newBridgePeer(conn net.Conn, browserPID uint32, handlePopup func(packet) packet) *bridgePeer {
-	p := &bridgePeer{conn: conn, browserPID: browserPID, results: make(chan packet, 2), done: make(chan struct{})}
+var errBridgeDisconnected = errors.New("Chrome đã ngắt kết nối với Kabin.")
+
+func newBridgePeer(conn net.Conn, h packet, g *control.Gate, handlePopup func(packet) packet) *bridgePeer {
+	p := &bridgePeer{browserPID: h.BrowserPID, worker: h.Worker, gate: g, conn: conn, done: make(chan struct{}), queue: make(chan packet, 8), urgent: make(chan packet, 4)}
+	go p.writer()
 	go func() {
 		defer close(p.done)
 		defer conn.Close()
 		for {
-			message, err := readPacket(conn)
-			if err != nil {
+			m, e := readPacket(conn)
+			if e != nil {
 				return
 			}
-			if message.PopupID != "" && message.Seq == 0 {
-				reply := handlePopup(message)
-				reply.PopupID = message.PopupID
-				if p.send(reply) != nil {
-					return
-				}
-				continue
-			}
-			select {
-			case p.results <- message:
-			default:
-				return
+			if m.PopupID != "" && m.Seq == 0 {
+				go func() {
+					r := handlePopup(m)
+					r.PopupID = m.PopupID
+					select {
+					case p.queue <- r:
+					case <-p.done:
+					}
+				}()
+			} else if ch, ok := p.pending.LoadAndDelete(m.Seq); ok {
+				ch.(chan packet) <- m
 			}
 		}
 	}()
 	return p
 }
-
-func (p *bridgePeer) send(message packet) error {
-	p.writeMu.Lock()
-	defer p.writeMu.Unlock()
-	_ = p.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
-	return writeJSON(p.conn, message)
-}
-
-var errBridgeDisconnected = errors.New("Chrome đã ngắt kết nối với Kabin.")
-
-func (p *bridgePeer) call(ctx context.Context, command packet) (packet, error) {
-	p.sendMu.Lock()
-	defer p.sendMu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return packet{}, err
-	}
-	p.seq++
-	command.Seq = p.seq
-	if err := p.send(command); err != nil {
-		return packet{}, errBridgeDisconnected
-	}
+func (p *bridgePeer) writer() {
+	defer p.conn.Close()
 	for {
+		var m packet
 		select {
-		case reply := <-p.results:
-			if reply.Seq == command.Seq {
-				if reply.Status == "error" {
-					return reply, errors.New(reply.Message)
-				}
-				return reply, nil
+		case m = <-p.urgent:
+		default:
+			select {
+			case <-p.done:
+				return
+			case m = <-p.urgent:
+			case m = <-p.queue:
 			}
-		case <-ctx.Done():
-			return packet{}, ctx.Err()
-		case <-p.done:
-			return packet{}, errBridgeDisconnected
+		}
+		_ = p.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		if m.Seq != 0 {
+			if _, ok := p.pending.Load(m.Seq); !ok {
+				continue
+			}
+		}
+		if writeJSON(p.conn, m) != nil {
+			return
 		}
 	}
+}
+func (p *bridgePeer) exchange(ctx context.Context, m packet, interrupt bool) (packet, error) {
+	m.Seq = p.seq.Add(1)
+	m.Worker = p.worker
+	ch := make(chan packet, 1)
+	p.pending.Store(m.Seq, ch)
+	defer p.pending.Delete(m.Seq)
+	q := p.queue
+	if interrupt {
+		q = p.urgent
+	}
+	select {
+	case q <- m:
+	case <-ctx.Done():
+		return packet{}, ctx.Err()
+	case <-p.done:
+		return packet{}, errBridgeDisconnected
+	}
+	select {
+	case r := <-ch:
+		return r, nil
+	case <-ctx.Done():
+		return packet{}, ctx.Err()
+	case <-p.done:
+		return packet{}, errBridgeDisconnected
+	}
+}
+func (p *bridgePeer) recover(t control.Ticket) {
+	if t.ID == "" || t.Worker != p.worker {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	q := packet{Command: "revoke", Grant: t.ID, TaskID: t.Owner, Binding: t.Page, Challenge: rand.Text()}
+	r, e := p.exchange(ctx, q, true)
+	if e == nil && r.TaskID == t.Owner && r.Challenge == q.Challenge && r.Worker == p.worker && r.Grant == t.ID && r.Settled && r.Binding == t.Page {
+		_ = p.gate.Complete(t)
+	}
+}
+func (p *bridgePeer) call(ctx context.Context, m packet) (packet, error) {
+	if ctx.Err() != nil {
+		return packet{}, ctx.Err()
+	}
+	t, e := p.gate.Begin(ctx, control.Ticket{Owner: m.TaskID, Actor: m.Command, Worker: p.worker, Page: m.Binding})
+	if e != nil {
+		return packet{}, e
+	}
+	m.Grant = t.ID
+	r, e := p.exchange(ctx, m, false)
+	if e != nil {
+		go p.recover(t)
+		return packet{}, e
+	}
+	if r.TaskID != m.TaskID || r.Worker != p.worker || r.Grant != t.ID || r.Binding != m.Binding || !r.Settled {
+		return packet{}, control.ErrBusy
+	}
+	if e = p.gate.Complete(t); e != nil {
+		return packet{}, e
+	}
+	if r.Status == "error" {
+		return r, errors.New(r.Message)
+	}
+	return r, nil
 }
 
 func readPacket(in io.Reader) (packet, error) {
@@ -168,16 +232,16 @@ func listenDesktop(path string) (net.Listener, rendezvous, error) {
 	return listener, info, nil
 }
 
-func authenticated(conn net.Conn, token string) (uint32, bool) {
+func authenticated(conn net.Conn, token string) (packet, bool) {
 	_ = conn.SetReadDeadline(time.Now().Add(4 * time.Second))
-	hello, err := readPacket(conn)
+	h, err := readPacket(conn)
 	_ = conn.SetReadDeadline(time.Time{})
-	return hello.BrowserPID, err == nil && hello.Command == "hello" && subtle.ConstantTimeCompare([]byte(hello.Token), []byte(token)) == 1
+	return h, err == nil && h.Protocol == 2 && h.Login != 0 && h.Login == control.Login() && len(h.Worker) == 36 && h.Command == "hello" && subtle.ConstantTimeCompare([]byte(h.Token), []byte(token)) == 1
 }
 
 // relayToDesktop waits for a local Kabin instance and forwards Chrome's framed
 // native messages. It does not evaluate browser actions or start a model.
-func relayToDesktop(in io.Reader, out io.Writer) error {
+func relayToDesktop(in io.Reader, out io.Writer, worker string) error {
 	path, err := bridgePath()
 	if err != nil {
 		return err
@@ -207,7 +271,7 @@ func relayToDesktop(in io.Reader, out io.Writer) error {
 			if err == nil {
 				defer conn.Close()
 				_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
-				if err := writeJSON(conn, packet{Command: "hello", Token: info.Token, BrowserPID: winproc.ChromeAncestorPID()}); err != nil {
+				if err := writeJSON(conn, packet{Command: "hello", Protocol: 2, Login: control.Login(), Worker: worker, Token: info.Token, BrowserPID: winproc.ChromeAncestorPID()}); err != nil {
 					return err
 				}
 				_ = conn.SetWriteDeadline(time.Time{})
@@ -231,6 +295,15 @@ func relayToDesktop(in io.Reader, out io.Writer) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case frame := <-frames:
+			// Never buffer a prompt or click across a desktop restart. The
+			// popup can retry status, but an action requires a fresh request.
+			var msg packet
+			if json.Unmarshal(frame, &msg) == nil && msg.PopupID != "" {
+				if err := writeJSON(out, packet{PopupID: msg.PopupID, Status: "error", Message: "Mở Kabin Desktop để kết nối lại."}); err != nil {
+					return err
+				}
+			}
 		case <-time.After(time.Second):
 		}
 	}

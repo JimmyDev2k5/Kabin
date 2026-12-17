@@ -11,6 +11,9 @@ import (
 
 // RunTemporarySession runs an ACP agent in an empty workspace without a permission broker.
 func RunTemporarySession(ctx context.Context, cliID string, command drivers.AgentCommand, onUpdate func(SessionUpdateParams), use func(*Client, string) error, omitEnv ...string) error {
+	return runTemporary(ctx, cliID, command, onUpdate, use, nil, omitEnv...)
+}
+func runTemporary(ctx context.Context, cliID string, command drivers.AgentCommand, onUpdate func(SessionUpdateParams), use func(*Client, string) error, guard *plannerGuard, omitEnv ...string) error {
 	cwd, err := os.MkdirTemp("", "kabin-acp-")
 	if err != nil {
 		return err
@@ -28,7 +31,7 @@ func RunTemporarySession(ctx context.Context, cliID string, command drivers.Agen
 		return err
 	}
 	go func() { _, _ = io.Copy(io.Discard, sp.Stderr) }()
-	client := NewClient(ctx, "preview", cliID, sp.Stdin, sp.Stdout, nil, onUpdate, nil)
+	client := makeClient(ctx, "preview", cliID, sp.Stdin, sp.Stdout, nil, onUpdate, nil, guard)
 	defer func() {
 		_ = job.Close()
 		_, _ = sp.Wait()

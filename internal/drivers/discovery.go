@@ -278,6 +278,10 @@ type AgentCommand struct {
 	Env     map[string]string
 }
 
+// CodexPlannerPath resolves only the native binary. The planner provides
+// its own constrained ACP adapter and must never launch the Coding adapter.
+func (m *Manager) CodexPlannerPath() (string, error) { return m.runner.LookPath("codex") }
+
 // LaunchCommand resolves the ACP executable and adapter environment for an agent.
 func (m *Manager) LaunchCommand(id string) (AgentCommand, error) {
 	spec, ok := m.FindSpec(id)

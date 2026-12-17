@@ -1,4 +1,6 @@
+import type { computeruse, main } from '../wailsjs/go/models';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { ComputerSettings } from './components/ComputerSettings';
 import { CliSetupModal } from './components/CliSetupModal';
 import { DeleteChatDialog, type DeleteTarget } from './components/DeleteChatDialog';
 import { Icon, type IconName } from './components/Icon';
@@ -36,6 +38,18 @@ import type {
 } from './types/kabin';
 
 interface WailsAppBridge extends AgentProfilesBridge {
+  SetComputerPreference?: (key: string, value: boolean) => Promise<void>;
+  SetupComputerChrome?: () => Promise<string>;
+  OpenComputerPermission?: (kind: string) => Promise<void>;
+  GetComputerUseReadiness?: () => Promise<main.ComputerReadiness>;
+  SetComputerUseEnabled?: (enabled: boolean) => Promise<void>;
+  GetComputerTask?: (id: string) => Promise<computeruse.Snapshot | null>;
+  StartComputerTask?: (req: computeruse.Request) => Promise<computeruse.Snapshot>;
+  RouteComputerPrompt?: (req: computeruse.Request) => Promise<string>;
+  PauseComputerTask?: (id: string) => Promise<void>;
+  ResumeComputerTask?: (id: string, revision: number) => Promise<void>;
+  StopComputerTask?: (id: string) => Promise<void>;
+  ResolveComputerApproval?: (id: string, revision: number, token: string, allow: boolean) => Promise<void>;
   DiscoverCLIs?: () => Promise<CLIStatus[]>;
   InstallAdapter?: (id: string) => Promise<void>;
   UpdateAgent?: (id: string) => Promise<void>;
@@ -150,6 +164,26 @@ export function App() {
   const [welcomeIndex, setWelcomeIndex] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [permissionRequest, setPermissionRequest] = useState<{ id: string; conversationId: string | null }>();
+  const [computer, setComputer] = useState<computeruse.Snapshot | null>(null);
+  const [computerSettings, setComputerSettings] = useState(false);
+  const [desktopError, setDesktopError] = useState('');
+  const desktopRevision = useRef(0);
+  const refreshDesktop = useCallback(async () => {
+    const seq = ++desktopRevision.current;
+    try {
+      const value = await getAppBridge().GetComputerUseReadiness!();
+      if (seq === desktopRevision.current) {
+        setDesktop(value);
+        setDesktopError('');
+      }
+      return value;
+    } catch (error) {
+      if (seq === desktopRevision.current) setDesktopError(String(error));
+      throw error;
+    }
+  }, []);
+  const [desktop, setDesktop] = useState<main.ComputerReadiness | null>(null);
+  const [explicit, setExplicit] = useState(false);
   const [browserTask, setBrowserTask] = useState<BrowserTask | null>(null);
   const [preferences, setPreferences] = usePromptPreferences();
   const scope = draftScope(selectedProjectId, activeConversationId);
@@ -161,7 +195,7 @@ export function App() {
   const conversationListRequest = useRef(0);
   const sendingScopes = useRef(new Set<string>());
   const runningBrowserChat = browserTask?.running && browserTask.conversationId === activeConversationId;
-  const chat = useChatHistory(activeConversationId, activeRunId, runStatus === 'WaitingWorkers' || !!runningBrowserChat, fetchChat);
+  const chat = useChatHistory(activeConversationId, activeRunId, runStatus === 'WaitingWorkers' || !!runningBrowserChat || !!computer?.running, fetchChat);
   const reloadChat = chat.reload;
   const lastTurn = chat.recent?.turns[0];
   const retryTurn = submitted !== undefined && lastTurn?.runId === entry?.runId &&
@@ -486,6 +520,60 @@ export function App() {
   };
 
   const [forceBrowser, setForceBrowser] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const api = getAppBridge();
+    if (!api.GetComputerTask) return;
+    const refresh = async () => {
+      const v = await api.GetComputerTask!('');
+      if (alive) setComputer(old => old?.runId === v?.runId && (old?.revision ?? 0) >= (v?.revision ?? 0) ? old : v);
+    };
+    const readiness = () => void refreshDesktop().catch(() => {});
+    const poll = computerSettings ? window.setInterval(readiness, 2200) : undefined;
+    readiness();
+    window.addEventListener('focus', readiness);
+    void refresh().catch(console.warn);
+    const timer = window.setInterval(() => void refresh().catch(console.warn), computer?.running ? 220 : 1600);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.clearInterval(poll);
+      window.removeEventListener('focus', readiness);
+    };
+  }, [computer?.running, computerSettings, refreshDesktop]);
+
+  useEffect(() => {
+    if (computer && !computer.running && computer.conversationId === activeConversationId) reloadChat();
+  }, [computer, activeConversationId, reloadChat]);
+
+  const configureComputer = async (key: string, value: boolean) => {
+    const api = getAppBridge();
+    if (key === 'enabled') {
+      await api.SetComputerUseEnabled!(value);
+      setForceBrowser(false);
+      setExplicit(value && !selectedProjectId);
+    } else {
+      await api.SetComputerPreference!(key, value);
+    }
+    return refreshDesktop();
+  };
+  const toggleComputer = async () => {
+    const next = await configureComputer('enabled', !desktop?.enabled);
+    if (next.enabled && !next.available) setComputerSettings(true);
+  };
+  const handleComputer = async (action: string) => {
+    if (!computer) return;
+    const api = getAppBridge();
+    const { runId, revision, approval } = computer;
+    if (action === 'stop') await api.StopComputerTask?.(runId);
+    if (action === 'pause') await api.PauseComputerTask?.(runId);
+    if (action === 'resume') await api.ResumeComputerTask?.(runId, revision);
+    if (approval && computer.conversationId === activeConversationId && computer.preview && (action === 'allow' || action === 'deny')) {
+      await api.ResolveComputerApproval?.(runId, revision, approval, action === 'allow');
+    }
+    setComputer(await api.GetComputerTask!(''));
+  };
+  const submission = useRef<computeruse.Request | null>(null);
 
   const handleSendPrompt = useCallback(
     async (prompt: string, clarificationRunId?: string) => {
@@ -509,6 +597,37 @@ export function App() {
       const proj = projects.find((p) => p.id === selectedProjectId);
       let res: SendPromptResult;
       try {
+        if (!clarificationRunId && !retry && !forceBrowser && desktop?.enabled && prompt) {
+          if (explicit && (sentAttachments.length || proj)) throw new Error(language === 'vi'
+            ? 'Dùng Computer Use trong Chat không có dự án và tệp đính kèm.' : 'Use Computer Use in General Chat without attachments.');
+          if (!proj && !sentAttachments.length) {
+            const agent = composerCliIds.length === 1 ? composerCliIds[0] : '';
+            const previous = submission.current;
+            const req = previous?.prompt === prompt && previous.conversationId === (activeConversationId ?? '') ? previous : {
+              prompt, agent, generation: (await bridge.GetComputerUseReadiness!()).generation, explicit,
+              conversationId: activeConversationId ?? '', id: crypto.randomUUID(), locale: language,
+              model: preferences[agent]?.model ?? '', effort: preferences[agent]?.effort ?? '',
+            };
+            if (previous === req || await bridge.RouteComputerPrompt!(req) !== 'existing') {
+              submission.current = req;
+              let task;
+              try { task = await bridge.StartComputerTask!(req); }
+              catch (err) {
+                if (typeof err === 'string') submission.current = null;
+                throw err;
+              }
+              submission.current = null;
+              setComputer(task);
+              setExplicit(false);
+              setDrafts(saved => saved[scope]?.text.trim() === prompt ? { ...saved, [scope]: { text: '' } } : saved);
+              await refreshConversations().catch(console.warn);
+              const next = useKabinStore.getState();
+              const target = next.conversations.find(c => c.id === task.conversationId);
+              if (target && draftScope(next.selectedProjectId, next.activeConversationId) === scope) selectConversation(target);
+              return;
+            }
+          }
+        }
         if (!clarificationRunId && !retry && prompt && sentAttachments.length === 0) {
           const task = await bridge.DispatchBrowserPrompt?.(
             prompt,
@@ -571,7 +690,7 @@ export function App() {
       });
       void refreshConversations().catch(console.error);
     },
-    [attachments, draft, preferences, retryTurn, scope, setActiveTab, setActiveTurn, setDrafts, refreshProjects, refreshConversations, selectConversation],
+    [desktop, explicit, forceBrowser, attachments, draft, preferences, retryTurn, scope, setActiveTab, setActiveTurn, setDrafts, refreshProjects, refreshConversations, selectConversation],
   );
 
   const handleRespondPermission = useCallback(
@@ -661,8 +780,13 @@ export function App() {
   return (
     <div className="app-shell">
       <Sidebar onAddProject={() => void handleAddProject()} onOpenCLIs={() => openAgents()}
+        onComputerSettings={() => setComputerSettings(true)}
         pickingProject={pickingProject} onNewConversation={startFresh}
         onRequestDelete={setDeleteTarget} />
+      {computerSettings && <ComputerSettings desktop={desktop} vi={locale === 'vi'} error={desktopError}
+        onClose={() => setComputerSettings(false)} refresh={refreshDesktop} configure={configureComputer}
+        permission={kind => getAppBridge().OpenComputerPermission!(kind)}
+        setupChrome={() => getAppBridge().SetupComputerChrome!()} />}
       {deleteTarget && <DeleteChatDialog target={deleteTarget} onCancel={() => setDeleteTarget(null)}
         onConfirm={deleteChats} />}
 
@@ -759,8 +883,16 @@ export function App() {
           browserTask={browserTask?.running ? browserTask : null}
           canRouteBrowser={Boolean(getAppBridge().DispatchBrowserPrompt)}
           onGetSTTConfig={getAppBridge().GetSTTConfig ? () => getAppBridge().GetSTTConfig!() : undefined}
+          computer={computer?.running ? computer : null}
+          desktop={desktop}
+          vi={locale === 'vi'}
+          explicit={explicit}
+          onComputer={handleComputer}
+          onToggleComputer={toggleComputer}
+          onComputerSettings={() => setComputerSettings(true)}
+          onExplicit={() => { setExplicit(prev => !prev); setForceBrowser(false); }}
           forceBrowser={forceBrowser}
-          onToggleForceBrowser={() => setForceBrowser((prev) => !prev)}
+          onToggleForceBrowser={() => { setExplicit(false); setForceBrowser(prev => !prev); }}
           onShowBrowserPermission={async (id) => { await getAppBridge().ShowBrowserPermission?.(id); }}
           onResolveBrowserPermission={async (id, decision) => { await getAppBridge().ResolveBrowserPermission?.(id, decision); }}
           draft={draft}
@@ -775,7 +907,8 @@ export function App() {
           inputRef={promptRef}
           onSend={handleSendPrompt}
           onCancel={async () => {
-            if (browserTask?.running) await getAppBridge().StopBrowserTask?.(browserTask.id);
+            if (computer?.running) await handleComputer('stop');
+            else if (browserTask?.running) await getAppBridge().StopBrowserTask?.(browserTask.id);
             else if (activeRunId) await getAppBridge().CancelRun?.(activeRunId);
           }}
           onApply={handleApplyConversation}

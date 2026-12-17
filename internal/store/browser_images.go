@@ -102,26 +102,15 @@ func ensureBrowserTurn(ctx context.Context, tx *sql.Tx, convID, taskID, host, pr
 
 // ImportBrowserImage publishes the downloaded bytes to the Chat turn. Retries
 // of the same browser task and Chrome download reuse the committed file card.
-func (s *SQLiteStore) ImportBrowserImage(ctx context.Context, runID, taskID string, downloadID int, host, prompt, cliID string, file GeneratedFilePreview) error {
+func (s *SQLiteStore) ImportBrowserImage(ctx context.Context, runID, conversationID string, downloadID int, host, prompt, cliID string, file GeneratedFilePreview) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var convID string
-	if runID != "" {
-		_ = tx.QueryRowContext(ctx, `SELECT COALESCE(conversation_id, '') FROM runs WHERE id = ?`, runID).Scan(&convID)
-	}
-	if runID == "" && taskID != "" {
-		_ = tx.QueryRowContext(ctx, `SELECT id, COALESCE(conversation_id, '') FROM runs WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1`, "chat-"+taskID).Scan(&runID, &convID)
-	}
-	if runID == "" {
-		update, err := ensureBrowserTurn(ctx, tx, "", taskID, host, prompt, cliID, false)
-		if err != nil {
-			return err
-		}
-		runID = update.RunID
-		convID = update.ConversationID
+	if err := tx.QueryRowContext(ctx, `SELECT c.id FROM runs r JOIN conversations c ON c.id=r.conversation_id JOIN agent_sessions a ON a.id=r.id||'-browser' AND a.run_id=r.id WHERE r.id=? AND c.id=? AND r.status='WaitingWorkers'`, runID, conversationID).Scan(&convID); err != nil {
+		return err
 	}
 	inserted, err := tx.ExecContext(ctx, `INSERT INTO browser_image_imports (run_id, download_id) VALUES (?, ?)
 		ON CONFLICT(run_id, download_id) DO NOTHING`, runID, downloadID)

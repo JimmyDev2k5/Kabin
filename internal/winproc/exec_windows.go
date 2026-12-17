@@ -45,6 +45,9 @@ func SpawnAttached(
 	job *ProcessGroup,
 	omitEnv ...string,
 ) (*SpawnedProcess, error) {
+	return spawnWindows(ctx, command, args, dir, extraEnv, job, false, omitEnv...)
+}
+func spawnWindows(ctx context.Context, command string, args []string, dir string, extraEnv map[string]string, job *ProcessGroup, restricted bool, omitEnv ...string) (*SpawnedProcess, error) {
 	resolved, err := exec.LookPath(command)
 	if err != nil {
 		return nil, fmt.Errorf("resolve command %q: %w", command, err)
@@ -67,7 +70,12 @@ func SpawnAttached(
 		}
 	}
 
-	envBlock := buildEnvBlock(extraEnv, omitEnv)
+	var envBlock *uint16
+	if restricted {
+		envBlock = encodeEnvironment(extraEnv)
+	} else {
+		envBlock = buildEnvBlock(extraEnv, omitEnv)
+	}
 
 	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
@@ -119,18 +127,22 @@ func SpawnAttached(
 	si.StdErr = windows.Handle(stderrW.Fd())
 
 	var pi windows.ProcessInformation
-	err = windows.CreateProcess(
-		nil,
-		cmdLinePtr,
-		nil,
-		nil,
-		true,
-		creationFlagsHiddenSuspended,
-		envBlock,
-		dirPtr,
-		&si,
-		&pi,
-	)
+	if restricted {
+		err = startRestricted(cmdLinePtr, envBlock, dirPtr, dir, si, &pi)
+	} else {
+		err = windows.CreateProcess(
+			nil,
+			cmdLinePtr,
+			nil,
+			nil,
+			true,
+			creationFlagsHiddenSuspended,
+			envBlock,
+			dirPtr,
+			&si,
+			&pi,
+		)
+	}
 	closeChildEnds()
 	if err != nil {
 		closeParentEnds()
@@ -277,6 +289,9 @@ func buildEnvBlock(extra map[string]string, omit []string) *uint16 {
 		}
 	}
 
+	return encodeEnvironment(merged)
+}
+func encodeEnvironment(merged map[string]string) *uint16 {
 	var buf []uint16
 	for k, v := range merged {
 		encoded := utf16.Encode([]rune(k + "=" + v + "\x00"))

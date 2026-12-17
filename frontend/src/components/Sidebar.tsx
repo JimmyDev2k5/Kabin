@@ -12,6 +12,7 @@ import { MotionDisclosure } from './MotionDisclosure';
 interface SidebarProps {
   onAddProject: () => void;
   onOpenCLIs: () => void;
+  onComputerSettings: () => void;
   onNewConversation: (projectId?: string | null) => void;
   onRequestDelete: (target: DeleteTarget) => void;
   pickingProject: boolean;
@@ -38,6 +39,7 @@ function formatCreatedFull(ms: number, locale: 'en' | 'vi'): string {
 export function Sidebar({
   onAddProject,
   onOpenCLIs,
+  onComputerSettings,
   onNewConversation,
   onRequestDelete,
   pickingProject,
@@ -271,6 +273,10 @@ export function Sidebar({
         </>}
       </div>
 
+      <button type="button" className="sidebar-item sidebar-computer" aria-haspopup="dialog"
+        onClick={() => { closeOverlay(); onComputerSettings(); }} aria-label="Computer Use" title="Computer Use">
+        <Icon name="settings" /><span className="sidebar-cli-label">Computer Use</span>
+      </button>
       <div className="sidebar-footer">
         <button type="button" className="sidebar-item sidebar-clis" onClick={() => { closeOverlay(); onOpenCLIs(); }}
           aria-label={scan === 'done' ? t('manageAgentsCount', { count: readyCount }) : t('manageAgents')} title={t('manageAgents')}>

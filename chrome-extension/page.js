@@ -575,7 +575,9 @@
     return true;
   }
 
-  function beginRun(enabled = true) {
+  let visualOwner;
+  function beginRun(enabled = true, owner) {
+    visualOwner = owner;
     // A real run always supersedes a preview, including its cleanup timer.
     clearTimeout(previewTimer);
     running = true;
@@ -615,7 +617,9 @@
     glow = undefined;
   }
 
-  function endRun() {
+  function endRun(owner) {
+    if (owner && owner !== visualOwner) return;
+    visualOwner = undefined;
     clearTimeout(previewTimer);
     running = false;
     revision++;

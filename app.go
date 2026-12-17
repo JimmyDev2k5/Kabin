@@ -12,7 +12,9 @@ import (
 
 	"kabin/internal/acp"
 	"kabin/internal/browseruse"
+	"kabin/internal/computeruse"
 	"kabin/internal/contentdemo"
+	"kabin/internal/control"
 	"kabin/internal/drivers"
 	"kabin/internal/orchestrator"
 	"kabin/internal/store"
@@ -33,15 +35,18 @@ func (w *wailsEmitter) Emit(eventName string, payload any) {
 
 // App holds the application lifecycle, backend services, and Wails-bound methods.
 type App struct {
-	ctx     context.Context
-	store   *store.SQLiteStore
-	drivers *drivers.Manager
-	wtMgr   *worktree.Manager
-	coord   *orchestrator.Coordinator
-	content *contentdemo.Service
-	browser *browseruse.Desktop
-	stt     *stt.Service
-	emitter *wailsEmitter
+	computer   *computeruse.Service
+	publisher  *os.File
+	startupErr error
+	ctx        context.Context
+	store      *store.SQLiteStore
+	drivers    *drivers.Manager
+	wtMgr      *worktree.Manager
+	coord      *orchestrator.Coordinator
+	content    *contentdemo.Service
+	browser    *browseruse.Desktop
+	stt        *stt.Service
+	emitter    *wailsEmitter
 }
 
 // NewApp creates a new App instance.
@@ -55,11 +60,21 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.emitter.ctx = ctx
 
+	if startProbe(ctx) {
+		return
+	}
 	dbPath, err := store.DefaultDBPath()
 	if err == nil {
-		if st, openErr := store.Open(dbPath); openErr == nil {
-			a.store = st
-		}
+		a.publisher, err = control.Lock(dbPath)
+	}
+	if err != nil {
+		a.startupErr = err
+		return
+	}
+	a.store, err = store.Open(dbPath)
+	if err != nil {
+		a.startupErr = err
+		return
 	}
 	if drv, err := drivers.NewManager("", nil); err == nil {
 		a.drivers = drv
@@ -77,7 +92,19 @@ func (a *App) startup(ctx context.Context) {
 		a.content = contentdemo.New(a.store, a.coord.AskContentDemo)
 	}
 	if a.store != nil && a.drivers != nil {
-		a.browser, _ = browseruse.NewDesktop(a.store, a.drivers)
+		dir := filepath.Dir(dbPath)
+		gate := control.Open(a.store, dir)
+		if err := a.store.InterruptComputer(ctx); err != nil {
+			a.startupErr = err
+			return
+		}
+		if control.Login() != 0 {
+			if err := refreshChromeHost(filepath.Join(dir, "browser-host")); err != nil {
+				runtime.LogWarning(ctx, "Could not refresh the Kabin Chrome host: "+err.Error())
+			}
+			a.browser, _ = browseruse.NewDesktop(a.store, a.drivers, gate)
+		}
+		a.initComputer(dir, gate)
 	}
 	a.stt = stt.NewService(resolveSTTDir())
 }
@@ -106,6 +133,12 @@ func resolveSTTDir() string {
 }
 
 func (a *App) shutdown(_ context.Context) {
+	if a.publisher != nil {
+		defer a.publisher.Close()
+	}
+	if a.computer != nil {
+		a.computer.StopFor("")
+	}
 	if a.stt != nil {
 		a.stt.Close()
 	}
@@ -323,6 +356,9 @@ func (a *App) PinProject(repoDir string) (store.ProjectRecord, error) {
 
 // ListConversations returns conversations for projectID (or all if empty).
 func (a *App) ListConversations(projectID string) ([]store.ConversationRecord, error) {
+	if a.startupErr != nil {
+		return nil, a.startupErr
+	}
 	if a.store == nil {
 		return nil, fmt.Errorf("store not initialized")
 	}
@@ -346,7 +382,7 @@ func (a *App) GetChatHistory(conversationID string, before int64) (store.ChatPag
 	for i := range page.Turns {
 		turn := &page.Turns[i]
 		if turn.Status == string(orchestrator.RunWaitingWorkers) && (a.coord == nil || !a.coord.OwnsRun(turn.RunID)) &&
-			(a.browser == nil || !a.browser.OwnsRun(turn.RunID)) {
+			(a.browser == nil || !a.browser.OwnsRun(turn.RunID)) && !a.computerRunning(turn.RunID) {
 			turn.Status = "Interrupted"
 		}
 	}
@@ -420,7 +456,7 @@ func (a *App) GetChatGeneratedFilePreview(runID, agentID string, id int) (store.
 	return a.store.GetGeneratedFilePreview(a.ctx, runID, agentID, id)
 }
 
-// GetLatestBrowserChatUpdate discovers an image saved by the separate native host.
+// GetLatestBrowserChatUpdate discovers an image saved by the desktop publisher.
 func (a *App) GetLatestBrowserChatUpdate() (*store.BrowserChatUpdate, error) {
 	if a.store == nil {
 		return nil, fmt.Errorf("store not initialized")
@@ -478,6 +514,9 @@ func (a *App) RenameConversation(convID, title string) error {
 
 // DeleteConversation stops active turns/browser runs and deletes convID from history.
 func (a *App) DeleteConversation(convID string) error {
+	if a.computer != nil {
+		a.computer.StopFor(convID)
+	}
 	if a.browser != nil {
 		a.browser.StopForConversation(convID)
 	}
@@ -489,6 +528,9 @@ func (a *App) DeleteConversation(convID string) error {
 
 // ClearAllChats stops all active runs and deletes all saved chat conversations.
 func (a *App) ClearAllChats() error {
+	if a.computer != nil {
+		a.computer.StopFor("")
+	}
 	if a.browser != nil {
 		a.browser.StopAll()
 	}
@@ -500,6 +542,9 @@ func (a *App) ClearAllChats() error {
 
 // CloseConversation terminates live ACP handles and removes worktrees for convID.
 func (a *App) CloseConversation(convID string) error {
+	if a.computer != nil {
+		a.computer.StopFor(convID)
+	}
 	if a.coord == nil {
 		return fmt.Errorf("coordinator not initialized")
 	}

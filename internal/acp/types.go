@@ -64,6 +64,9 @@ type SessionNewParams struct {
 
 // SessionNewResult is returned by session/new.
 type SessionNewResult struct {
+	Modes struct {
+		Current string `json:"currentModeId"`
+	} `json:"modes"`
 	SessionID     string                `json:"sessionId"`
 	ConfigOptions []sessionConfigOption `json:"configOptions"`
 	Models        sessionModels         `json:"models"`

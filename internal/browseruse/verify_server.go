@@ -127,7 +127,7 @@ func (v *VerifyServer) handleOpen(w http.ResponseWriter, r *http.Request) {
 	v.mu.Lock()
 	v.taskID = id
 	v.mu.Unlock()
-	res, err := peer.call(r.Context(), packet{Command: "open", TaskID: id, URL: u.String(), Verify: true})
+	res, err := peer.verify(r.Context(), packet{Command: "open", TaskID: id, URL: u.String(), Verify: true})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -141,7 +141,7 @@ func (v *VerifyServer) handleObserve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no active verify session", http.StatusBadRequest)
 		return
 	}
-	res, err := peer.call(r.Context(), packet{Command: "observe", TaskID: id, CaptureImage: false})
+	res, err := peer.verify(r.Context(), packet{Command: "observe", TaskID: id, CaptureImage: false})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -166,7 +166,7 @@ func (v *VerifyServer) handleAct(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	res, err := peer.call(r.Context(), packet{Command: "apply", TaskID: id, Action: &act})
+	res, err := peer.verify(r.Context(), packet{Command: "apply", TaskID: id, Action: &act})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -180,7 +180,7 @@ func (v *VerifyServer) handleScreenshot(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "no active verify session", http.StatusBadRequest)
 		return
 	}
-	res, err := peer.call(r.Context(), packet{Command: "apply", TaskID: id, Action: &action{Kind: "screenshot"}})
+	res, err := peer.verify(r.Context(), packet{Command: "apply", TaskID: id, Action: &action{Kind: "screenshot"}})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -191,4 +191,12 @@ func (v *VerifyServer) handleScreenshot(w http.ResponseWriter, r *http.Request) 
 func writeJSONResponse(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (p *bridgePeer) verify(ctx context.Context, m packet) (packet, error) {
+	if err := p.gate.Reserve(m.TaskID); err != nil {
+		return packet{}, err
+	}
+	defer p.gate.Release(m.TaskID)
+	return p.call(ctx, m)
 }

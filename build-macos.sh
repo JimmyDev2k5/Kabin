@@ -11,9 +11,5 @@ if [[ ! -x frontend/node_modules/.bin/vite ]]; then
     (cd frontend && npm ci)
 fi
 (cd frontend && npm run build)
-mkdir -p build/bin
-go build -trimpath -ldflags="-s -w" -o build/bin/kabin-browser-host ./cmd/kabin-browser-host
-codesign --force --sign - build/bin/kabin-browser-host
-codesign --verify --strict build/bin/kabin-browser-host
-wails build -tags bundledhost -s -skipbindings -m -nosyncgomod
+wails build -s -skipbindings -m -nosyncgomod
 codesign --verify --strict --deep build/bin/kabin.app

@@ -1,16 +1,6 @@
 # Kabin Browser Use
 
-Gửi yêu cầu ngay trong ô chat của Kabin Desktop. Kabin nhận diện lệnh thao tác trên website và yêu cầu tạo ảnh, chọn Codex hoặc Antigravity, rồi kết nối với Chrome đang mở để đọc trang và thực hiện các bước phù hợp. Extension chạy nền. Viền sáng quanh vùng trang và con trỏ **Kabin** hiện trong lúc thao tác.
-
-## Nâng cấp lên 0.10.0
-
-Kết thúc lượt đang chạy, thoát Kabin cũ rồi mở bản mới. Nếu đã cài cầu nối theo đường dẫn mặc định, bản đóng gói tự cập nhật cầu nối trước khi nhận kết nối từ Chrome. Tiện ích 0.10.0 sẽ kết nối lại sau vài giây khi Chrome đang mở. Kabin giữ nguyên quyền từng website và không tự cài tiện ích vào hồ sơ mới.
-
-Nếu Chrome còn chạy 0.9.0 và bạn đã thay các tệp tiện ích trong cùng thư mục, mở popup Kabin một lần để nạp lại. Nếu dùng thư mục cũ riêng biệt, lưu công việc và nạp thư mục 0.10.0 theo hướng dẫn dưới đây. Tắt bản 0.9.0 ở các hồ sơ khác. Popup đọc trang và xem thử cần kết nối Desktop. Nút thu hồi quyền vẫn hoạt động độc lập.
-
-Khi đóng gói từ mã nguồn, chạy `./build-macos.sh` hoặc `./build-windows.sh` trong Bash để nhúng cầu nối đúng nền tảng. Bản phát triển không có thẻ `bundledhost` sẽ bỏ qua bước tự cập nhật.
-
-Xem [hướng dẫn Computer Use](../docs/computer-use.md) để thử luồng chuyển vùng chọn sang tệp văn bản.
+Gửi yêu cầu ngay trong ô chat của Kabin Desktop. Kabin nhận diện lệnh thao tác trên website và yêu cầu tạo ảnh, chọn Codex hoặc Antigravity, rồi mở Chrome để đọc trang và thực hiện các bước phù hợp. Extension chạy nền. Viền sáng quanh vùng trang và con trỏ **Kabin** hiện trong lúc thao tác.
 
 ## Dùng popup trên tab đang mở
 
@@ -21,12 +11,6 @@ Xem [hướng dẫn Computer Use](../docs/computer-use.md) để thử luồng c
 - Nhập yêu cầu rồi bấm **Cmd+Enter** trên Mac, **Ctrl+Enter** trên Windows hoặc chọn **Gửi vào Chat** để Kabin Desktop thao tác trên tab đang mở và lưu kết quả trong Chat. Chức năng này cần Kabin Desktop đang mở và website đã được cấp quyền.
 
 Thử yêu cầu **Tìm video hướng dẫn pha cà phê trên YouTube**. Con trỏ hiển thị biểu tượng theo từng bước khi Kabin đọc trang, chọn thao tác, nhập từ khóa và bấm tìm kiếm.
-
-## Cài trực tiếp trong Kabin
-
-Mở **Computer Use** ở thanh bên, bật Computer Use và Google Chrome, sau đó chọn **Google Chrome → Cài đặt**. Kabin tự đăng ký cầu nối và chuẩn bị thư mục tiện ích. Vào `chrome://extensions`, bật **Developer mode**, bấm **Load unpacked** và chọn thư mục mà Kabin hiển thị. Khi thấy **Đã kết nối**, mở popup của tiện ích để cấp quyền cho website bạn muốn sử dụng.
-
-Các bước chạy script bên dưới dành cho trường hợp cài thủ công từ mã nguồn.
 
 ## Cài trên macOS
 

@@ -986,8 +986,3 @@ button.attachment-label:hover { background: var(--color-tint); }
     transition-delay: 0ms !important;
   }
 }
-
-.cu-hint { margin: 12px 16px 0; font-size: 13px; line-height: 1.6; color: var(--color-primary); }
-.cu-hint small { display: block; opacity: .8; }
-.cu-status pre { flex: 1 0 100%; max-height: 9rem; overflow: auto; white-space: pre-wrap; font: inherit; user-select: text; }
-.cu-status > svg { animation: none; }

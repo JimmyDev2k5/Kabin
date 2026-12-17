@@ -1,8 +1,6 @@
 import { verifiedDownload, waitForDownload } from './downloads.js';
 
-const worker = crypto.randomUUID();
 let connection;
-let reconnectTimer;
 let active;
 const pendingPopup = new Map();
 
@@ -37,56 +35,31 @@ async function setPagePrompt(tab, url, enabled) {
   }
 }
 
-function reconnect() {
-  if (reconnectTimer !== undefined) return;
-  reconnectTimer = setTimeout(() => {
-    reconnectTimer = undefined;
-    connect();
-  }, 2500);
-}
-
 function connect() {
   if (connection) return;
-  let port;
-  try {
-    port = chrome.runtime.connectNative('com.kabin.browser_use');
-  } catch {
-    reconnect();
-    return;
-  }
-  const disconnect = () => {
-    if (connection !== send) return;
-    connection = undefined;
-    for (const finish of pendingPopup.values()) finish(null);
-    if (current) current.cancelled = true;
-    active = undefined;
-    reconnect();
-  };
-  const send = message => {
-    if (connection !== send) return;
-    try { port.postMessage(message); }
-    catch {
-      disconnect();
-      port.disconnect();
-    }
-  };
-  connection = send;
+  const port = chrome.runtime.connectNative('com.kabin.browser_use');
+  connection = port;
   port.onMessage.addListener((message) => {
-    if (connection !== send) return;
+    if (connection !== port) return;
     if (message.popupId) {
       pendingPopup.get(message.popupId)?.(message);
       return;
     }
     if (!message.command || !message.seq) return;
-    void guarded(message).then(reply => {
-      send({ ...reply, seq: message.seq, worker });
-    });
+    void dispatch(message).then(
+      (reply) => { if (connection === port) port.postMessage({ seq: message.seq, ...reply }); },
+      (error) => { if (connection === port) port.postMessage({ seq: message.seq, status: 'error', message: error.message }); },
+    );
   });
   port.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
-    disconnect();
+    if (connection !== port) return;
+    connection = undefined;
+    for (const finish of pendingPopup.values()) finish(null);
+    if (active) void cleanup(active);
+    setTimeout(connect, 2500);
   });
-  send({ type: 'desktop_bridge', protocolMajor: 2, worker, version: chrome.runtime.getManifest().version, capability: 'guarded-v2' });
+  port.postMessage({ type: 'desktop_bridge' });
 }
 
 function callDesktop(command, data = {}) {
@@ -100,8 +73,8 @@ function callDesktop(command, data = {}) {
     };
     const timeout = setTimeout(finish, command === 'popup_status' ? 2000 : 12000);
     pendingPopup.set(popupId, finish);
-    if (connection) connection({ command, popupId, ...data });
-    else finish(null);
+    try { connection.postMessage({ command, popupId, ...data }); }
+    catch { finish(null); }
   });
 }
 
@@ -122,7 +95,7 @@ async function tabFor(task) {
     const targetUrl = task.lastUrl || task.url;
     const created = await chrome.tabs.create({ url: targetUrl, active: !task.verify });
     if (active !== task) {
-      await chrome.tabs.remove(created.id).catch(() => {});
+      void chrome.tabs.remove(created.id).catch(() => {});
       throw new Error('Lượt Chrome đã dừng.');
     }
     task.tabId = created.id;
@@ -130,7 +103,7 @@ async function tabFor(task) {
     task.page = undefined;
     task.preview = undefined;
     await ensureKabinTabGroup(created);
-    if (!task.verify) await showChrome(created).catch(() => {});
+    if (!task.verify) void showChrome(created).catch(() => {});
     for (let attempt = 0; attempt < 15; attempt++) {
       if (active !== task) throw new Error('Lượt Chrome đã dừng.');
       const current = await chrome.tabs.get(task.tabId);
@@ -446,17 +419,13 @@ function ensureKabinTabGroup(tab) {
 }
 
 async function dispatch(message) {
-  if (message.command.startsWith('mixed_')) return mixed(message);
-  if (message.command === 'popup_exec') {
-    return popupOperation({ type: message.label, tabId: message.tabId, url: message.url, enabled: Boolean(message.enabled) });
-  }
   if (message.command === 'open' || message.command === 'navigate') {
     if (active) throw new Error('Chrome đang chạy một tác vụ Kabin khác.');
     const url = new URL(message.url);
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Địa chỉ website không hợp lệ.');
     if (message.command === 'navigate') {
       const tab = await chrome.tabs.create({ url: url.href, active: true });
-      await showChrome(tab).catch(() => {});
+      void showChrome(tab).catch(() => {});
       return { status: 'ready' };
     }
     const task = {
@@ -466,7 +435,7 @@ async function dispatch(message) {
     };
     active = task;
     try {
-      await chrome.storage.session.set({ activeTask: { id: task.id, url: task.url, origin: task.origin, verify: task.verify } }).catch(() => {});
+      void chrome.storage.session.set({ activeTask: { id: task.id, url: task.url, origin: task.origin, verify: task.verify } }).catch(() => {});
       if (Number.isInteger(message.tabId)) {
         const tab = await popupTab(message.tabId, task.url);
         if (active !== task) throw new Error('Lượt Chrome đã dừng.');
@@ -493,17 +462,17 @@ async function dispatch(message) {
       if (active !== task) throw new Error('Lượt Chrome đã dừng.');
       await ensureKabinTabGroup(tab);
       if (active !== task) throw new Error('Lượt Chrome đã dừng.');
-      await showChrome(tab).catch(() => {});
+      void showChrome(tab).catch(() => {});
       return task.permissionPage ? { status: 'permission' } : readiness(task);
     } catch (err) {
       if (active === task || !active) {
         if (active === task) active = undefined;
-        await chrome.storage.session.remove('activeTask').catch(() => {});
+        void chrome.storage.session.remove('activeTask').catch(() => {});
       }
       if (task.verifyWindowId !== undefined) {
-        await chrome.windows.remove(task.verifyWindowId).catch(() => {});
+        void chrome.windows.remove(task.verifyWindowId).catch(() => {});
       } else if (!Number.isInteger(message.tabId) && task.tabId !== undefined) {
-        await chrome.tabs.remove(task.tabId).catch(() => {});
+        void chrome.tabs.remove(task.tabId).catch(() => {});
       }
       throw err;
     }
@@ -523,7 +492,7 @@ async function dispatch(message) {
       const tab = await tabFor(task);
       if (tab.url && /^https?:\/\//.test(tab.url)) {
         const url = new URL(tab.url);
-        if (await promptSetting(tab.id, url) === undefined) await setPagePrompt(tab, url, true).catch(() => {});
+        if (await promptSetting(tab.id, url) === undefined) void setPagePrompt(tab, url, true).catch(() => {});
       }
       return { status: 'ready' };
     }
@@ -574,7 +543,7 @@ chrome.permissions.onAdded.addListener(({ origins }) => {
   const grant = pendingGrant;
   if (!grant || Date.now() > grant.expires || !origins?.includes(grant.pattern)) return;
   pendingGrant = undefined;
-  void handlePopup({type:'popup_page_prompt', tabId: grant.tabId, url:grant.url, enabled:true}).catch(() => {});
+  void popupTab(grant.tabId, grant.url).then(tab => setPagePrompt(tab, new URL(tab.url), true)).catch(() => {});
 });
 
 async function handlePopup(message) {
@@ -584,13 +553,6 @@ async function handlePopup(message) {
       pattern: sitePermissions(new URL(message.url)).origins[0] };
     return { status: 'ready' };
   }
-  if (['popup_read','popup_preview','popup_page_prompt'].includes(message.type)) {
-    return callDesktop('popup_exec', {label:message.type, tabId:message.tabId,url:message.url,enabled:message.enabled});
-  }
-  return popupOperation(message);
-}
-
-async function popupOperation(message) {
   const tab = await popupTab(message.tabId, message.url);
   const url = new URL(tab.url);
   if (message.type === 'popup_page_prompt_status') {
@@ -646,7 +608,7 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
       await chrome.storage.session.remove(key);
       return;
     }
-    if (stored.enabled) await handlePopup({type:'popup_page_prompt',tabId:tab.id,url:tab.url,enabled:true});
+    if (stored.enabled) await showPagePrompt(tab, new URL(tab.url), true);
   })().catch(() => {});
 });
 
@@ -663,146 +625,11 @@ chrome.permissions.onRemoved.addListener(() => {
   })().catch(() => {});
 });
 
-// Apply cursor preferences on the next authorized begin.
-
-// Only commands from the native port can spend a desktop grant.
-let current;
-let last;
-let bound;
-function live(m) {
-  if (!connection || current?.cancelled || current?.grant !== m.grant) throw new Error('Đã tạm dừng.');
-}
-
-async function proof(m) {
-  if (!m.binding) return true;
-  if (!bound || bound.binding !== m.binding || bound.taskId !== m.taskId) return false;
-  try {
-    const reply = await chrome.tabs.sendMessage(bound.tab, {
-      type: 'kabin_status', binding: m.binding, challenge: m.challenge ?? m.grant,
-    }, { documentId: bound.documentId });
-    return reply?.binding === m.binding && reply.challenge === (m.challenge ?? m.grant);
-  } catch { return false; }
-}
-
-async function guarded(m) {
-  const identity = { grant: m.grant, binding: m.binding, taskId: m.taskId };
-  if (!m.grant || !m.taskId || m.worker !== worker) return {status:'error'};
-  if (m.command === 'revoke') {
-    if (current?.grant === m.grant) {
-      current.cancelled = true;
-      await current.drained;
-    }
-    const settled = last?.grant === m.grant && last.taskId === m.taskId &&
-      last.binding === m.binding && last.settled && (!last.delegated || await proof(m));
-    return { ...identity, challenge: m.challenge, settled: Boolean(settled) };
+chrome.storage.onChanged.addListener(({ showCursor }, area) => {
+  if (area === 'local' && showCursor && active?.documentId) {
+    void pageCall(active, 'showRunVisuals', [showCursor.newValue ?? true]).catch(() => {});
   }
-  if (current || last?.grant === m.grant) return {status:'error'};
-  let release;
-  const drained = new Promise(resolve => { release = resolve; });
-  current = { ...identity, drained };
-  let result;
-  try { result = await dispatch(m); }
-  catch (e) { result = {status:'error',message:e.message}; }
-  if (current.cancelled && bound && bound.binding === m.binding) {
-    await chrome.tabs.sendMessage(bound.tab, {type:'kabin_clear', binding:m.binding},
-      {documentId:bound.documentId}).catch(() => {});
-  }
-  const settled = (m.binding && !current.delegated) || await proof(m);
-  if (current.cancelled) result = {status:'error',message:'Đã ngắt thao tác.'};
-  last = { ...identity, settled, delegated: Boolean(current.delegated) };
-  current = undefined;
-  release();
-  return { ...result, ...last };
-}
-
-async function mixed(m) {
-  const url = new URL(m.url);
-  if (!m.binding || !['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
-      !await chrome.permissions.contains(sitePermissions(url))) throw new Error('Cần quyền truy cập trang đã chọn.');
-  const [tab] = await chrome.tabs.query({active:true, lastFocusedWindow:true});
-  if (!tab || !(await chrome.windows.get(tab.windowId)).focused || !tab.active || tab.incognito || tab.url !== url.href || tab.pendingUrl || tab.status !== 'complete') {
-    throw new Error('Hãy chọn đúng tab Chrome đã cấp quyền.');
-  }
-  live(m);
-  if (m.command === 'mixed_bind') {
-    current.delegated = true;
-    const [frame] = await chrome.scripting.executeScript({
-      target:{tabId:tab.id}, args:[m.binding,url.href],
-      func:(binding, expected) => {
-        if (location.href !== expected) return;
-        globalThis.kabinBinding = binding;
-        if (globalThis.kabinStatus) chrome.runtime.onMessage.removeListener(globalThis.kabinStatus);
-        globalThis.kabinStatus = (req, sender, respond) => {
-          if (sender.id === chrome.runtime.id && req.type === 'kabin_status' && req.binding === binding) {
-            respond({binding, challenge:req.challenge});
-          }
-        };
-        chrome.runtime.onMessage.addListener(globalThis.kabinStatus);
-        return binding;
-      },
-    });
-    if (!frame?.documentId || frame.result !== m.binding || frame.frameId !== 0) throw new Error('Không xác minh được trang.');
-    bound = {binding:m.binding,taskId:m.taskId,tab:tab.id,window:tab.windowId,documentId:frame.documentId};
-    return {status:'ready'};
-  }
-  if (!bound || tab.id !== bound.tab || tab.windowId !== bound.window || !await proof(m)) throw new Error('Tab đã thay đổi.');
-  live(m);
-  current.delegated = true;
-  const target = {tabId:tab.id,documentIds:[bound.documentId]};
-  if (m.command === 'mixed_install') {
-    const {showCursor} = await chrome.storage.local.get({showCursor:true});
-    live(m);
-    await chrome.scripting.executeScript({target,files:['page.js','computer-page.js']});
-    if (showCursor && !current.cancelled) {
-      await chrome.tabs.sendMessage(tab.id,{type:'kabin_outline',url:url.href,binding:m.binding},{documentId:bound.documentId});
-    }
-    return {status:'ready'};
-  }
-  if (['mixed_search_inspect','mixed_search_focus','mixed_search_fill'].includes(m.command)) {
-    const verb = m.command.slice('mixed_search_'.length);
-    const expected = {inspect:undefined,focus:'inspect',fill:'focus'}[verb];
-    if (url.protocol!=='https:' || url.search || url.hash || bound.search!==expected ||
-        Boolean(m.prompt)!==(verb==='fill') || !await chrome.permissions.contains(sitePermissions(url))) {
-      throw new Error('Search action refused');
-    }
-    live(m);
-    bound.search='spent';
-    const reply = await chrome.tabs.sendMessage(tab.id,{
-      type:'kabin_search',binding:m.binding,verb,url:url.href,text:m.prompt,
-    },{documentId:bound.documentId});
-    if (reply?.ok!==true) throw new Error('Search target changed');
-    await popupTab(tab.id,url.href);
-    if (!(await chrome.windows.get(tab.windowId)).focused ||
-        !await chrome.permissions.contains(sitePermissions(url))) throw new Error('Target lost');
-    live(m);
-    bound.search=verb;
-    return {status:'ready'};
-  }
-  if (['mixed_qa_read','mixed_qa_draft','mixed_qa_send'].includes(m.command)) {
-    if (!/^http:\/\/127\.0\.0\.1:\d{4,5}\/$/.test(url.href)) throw new Error('Invalid test page');
-    const verb = m.command.slice('mixed_qa_'.length);
-    if (verb === 'read' ? bound.qa : bound.qa !== (verb === 'draft' ? 'read' : 'draft')) {
-      throw new Error('Unexpected QA step');
-    }
-    if (!await chrome.permissions.contains(sitePermissions(url))) throw new Error('Site permission lost');
-    live(m);
-    // Spend before dispatch. A lost reply never enables a second send.
-    bound.qa = 'spent';
-    const reply = await chrome.tabs.sendMessage(tab.id, {
-      type:'kabin_qa',url:url.href,binding:m.binding,verb,
-    },{documentId:bound.documentId});
-    live(m);
-    if (!reply?.text) throw new Error('QA target changed');
-    bound.qa = verb;
-    return {status:'ready',message:reply.text};
-  }
-  if (m.command !== 'mixed_read') throw new Error('Unsupported');
-  const response = await chrome.tabs.sendMessage(tab.id,{type:'kabin_selection',url:url.href,binding:m.binding},{documentId:bound.documentId});
-  await popupTab(tab.id,url.href);
-  live(m);
-  if (!response?.text || !await chrome.permissions.contains(sitePermissions(url))) throw new Error('Hãy chọn văn bản thường trên trang.');
-  return {status:'ready',message:response.text};
-}
+});
 
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);

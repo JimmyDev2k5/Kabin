@@ -4,8 +4,6 @@ import {drivers} from '../models';
 import {browseruse} from '../models';
 import {acp} from '../models';
 import {store} from '../models';
-import {computeruse} from '../models';
-import {main} from '../models';
 import {contentdemo} from '../models';
 import {stt} from '../models';
 import {orchestrator} from '../models';
@@ -40,10 +38,6 @@ export function GetChatGeneratedFilePreview(arg1:string,arg2:string,arg3:number)
 
 export function GetChatHistory(arg1:string,arg2:number):Promise<store.ChatPage>;
 
-export function GetComputerTask(arg1:string):Promise<computeruse.Snapshot>;
-
-export function GetComputerUseReadiness():Promise<main.ComputerReadiness>;
-
 export function GetContentDemo():Promise<contentdemo.Run>;
 
 export function GetDefaultACP():Promise<store.DefaultACPConfig>;
@@ -66,23 +60,13 @@ export function ListProjects():Promise<Array<store.ProjectRecord>>;
 
 export function ListRunDiffs(arg1:string,arg2:string,arg3:number):Promise<store.FileDiffPage>;
 
-export function OpenComputerPermission(arg1:string):Promise<void>;
-
-export function PauseComputerTask(arg1:string):Promise<void>;
-
 export function PinProject(arg1:string):Promise<store.ProjectRecord>;
 
 export function RenameConversation(arg1:string,arg2:string):Promise<void>;
 
 export function ResolveBrowserPermission(arg1:string,arg2:string):Promise<void>;
 
-export function ResolveComputerApproval(arg1:string,arg2:number,arg3:string,arg4:boolean):Promise<void>;
-
 export function RespondPermission(arg1:string,arg2:acp.PermissionDecision):Promise<void>;
-
-export function ResumeComputerTask(arg1:string,arg2:number):Promise<void>;
-
-export function RouteComputerPrompt(arg1:computeruse.Request):Promise<string>;
 
 export function SaveAgentProfile(arg1:string,arg2:store.AgentProfile,arg3:boolean):Promise<store.OfficeAgentProfile>;
 
@@ -92,26 +76,16 @@ export function SelectRepoDirForLanguage(arg1:string):Promise<string>;
 
 export function SendPrompt(arg1:orchestrator.SendPromptReq):Promise<orchestrator.SendPromptResult>;
 
-export function SetComputerPreference(arg1:string,arg2:boolean):Promise<void>;
-
-export function SetComputerUseEnabled(arg1:boolean):Promise<void>;
-
 export function SetDefaultACP(arg1:store.DefaultACPConfig):Promise<void>;
 
 export function SetOfficeAgent(arg1:string,arg2:string,arg3:boolean):Promise<void>;
 
-export function SetupComputerChrome():Promise<string>;
-
 export function ShowBrowserPermission(arg1:string):Promise<void>;
-
-export function StartComputerTask(arg1:computeruse.Request):Promise<computeruse.Snapshot>;
 
 export function StartContentDemo(arg1:string):Promise<contentdemo.Run>;
 
 export function StartRun(arg1:orchestrator.RunSpec):Promise<string>;
 
 export function StopBrowserTask(arg1:string):Promise<void>;
-
-export function StopComputerTask(arg1:string):Promise<void>;
 
 export function UpdateAgent(arg1:string):Promise<void>;

@@ -134,67 +134,6 @@ export namespace browseruse {
 
 }
 
-export namespace computeruse {
-
-	export class Request {
-	    id: string;
-	    generation: string;
-	    conversationId: string;
-	    prompt: string;
-	    explicit: boolean;
-	    agent: string;
-	    model: string;
-	    effort: string;
-	    locale: string;
-
-	    static createFrom(source: any = {}) {
-	        return new Request(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.generation = source["generation"];
-	        this.conversationId = source["conversationId"];
-	        this.prompt = source["prompt"];
-	        this.explicit = source["explicit"];
-	        this.agent = source["agent"];
-	        this.model = source["model"];
-	        this.effort = source["effort"];
-	        this.locale = source["locale"];
-	    }
-	}
-	export class Snapshot {
-	    runId: string;
-	    conversationId: string;
-	    phase: string;
-	    message: string;
-	    revision: number;
-	    running: boolean;
-	    approval?: string;
-	    preview?: string;
-	    step: number;
-
-	    static createFrom(source: any = {}) {
-	        return new Snapshot(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.runId = source["runId"];
-	        this.conversationId = source["conversationId"];
-	        this.phase = source["phase"];
-	        this.message = source["message"];
-	        this.revision = source["revision"];
-	        this.running = source["running"];
-	        this.approval = source["approval"];
-	        this.preview = source["preview"];
-	        this.step = source["step"];
-	    }
-	}
-
-}
-
 export namespace contentdemo {
 	
 	export class Draft {
@@ -343,61 +282,6 @@ export namespace drivers {
 	        this.pinnedVersion = source["pinnedVersion"];
 	        this.phase = source["phase"];
 	    }
-	}
-
-}
-
-export namespace main {
-
-	export class ComputerReadiness {
-	    preferences: store.ComputerPreferences;
-	    accessibility: boolean;
-	    monitoring: boolean;
-	    trial: boolean;
-	    enabled: boolean;
-	    generation: string;
-	    editor: string;
-	    available: boolean;
-	    browser: boolean;
-	    planner: boolean;
-	    blocked: boolean;
-
-	    static createFrom(source: any = {}) {
-	        return new ComputerReadiness(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.preferences = this.convertValues(source["preferences"], store.ComputerPreferences);
-	        this.accessibility = source["accessibility"];
-	        this.monitoring = source["monitoring"];
-	        this.trial = source["trial"];
-	        this.enabled = source["enabled"];
-	        this.generation = source["generation"];
-	        this.editor = source["editor"];
-	        this.available = source["available"];
-	        this.browser = source["browser"];
-	        this.planner = source["planner"];
-	        this.blocked = source["blocked"];
-	    }
-
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
 	}
 
 }
@@ -873,22 +757,6 @@ export namespace store {
 	
 	
 	
-	export class ComputerPreferences {
-	    editor: boolean;
-	    chrome: boolean;
-	    autoCodex: boolean;
-
-	    static createFrom(source: any = {}) {
-	        return new ComputerPreferences(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.editor = source["editor"];
-	        this.chrome = source["chrome"];
-	        this.autoCodex = source["autoCodex"];
-	    }
-	}
 	export class ConversationRecord {
 	    id: string;
 	    projectId: string;

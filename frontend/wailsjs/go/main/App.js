@@ -62,14 +62,6 @@ export function GetChatHistory(arg1, arg2) {
   return window['go']['main']['App']['GetChatHistory'](arg1, arg2);
 }
 
-export function GetComputerTask(arg1) {
-  return window['go']['main']['App']['GetComputerTask'](arg1);
-}
-
-export function GetComputerUseReadiness() {
-  return window['go']['main']['App']['GetComputerUseReadiness']();
-}
-
 export function GetContentDemo() {
   return window['go']['main']['App']['GetContentDemo']();
 }
@@ -114,14 +106,6 @@ export function ListRunDiffs(arg1, arg2, arg3) {
   return window['go']['main']['App']['ListRunDiffs'](arg1, arg2, arg3);
 }
 
-export function OpenComputerPermission(arg1) {
-  return window['go']['main']['App']['OpenComputerPermission'](arg1);
-}
-
-export function PauseComputerTask(arg1) {
-  return window['go']['main']['App']['PauseComputerTask'](arg1);
-}
-
 export function PinProject(arg1) {
   return window['go']['main']['App']['PinProject'](arg1);
 }
@@ -134,20 +118,8 @@ export function ResolveBrowserPermission(arg1, arg2) {
   return window['go']['main']['App']['ResolveBrowserPermission'](arg1, arg2);
 }
 
-export function ResolveComputerApproval(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['ResolveComputerApproval'](arg1, arg2, arg3, arg4);
-}
-
 export function RespondPermission(arg1, arg2) {
   return window['go']['main']['App']['RespondPermission'](arg1, arg2);
-}
-
-export function ResumeComputerTask(arg1, arg2) {
-  return window['go']['main']['App']['ResumeComputerTask'](arg1, arg2);
-}
-
-export function RouteComputerPrompt(arg1) {
-  return window['go']['main']['App']['RouteComputerPrompt'](arg1);
 }
 
 export function SaveAgentProfile(arg1, arg2, arg3) {
@@ -166,14 +138,6 @@ export function SendPrompt(arg1) {
   return window['go']['main']['App']['SendPrompt'](arg1);
 }
 
-export function SetComputerPreference(arg1, arg2) {
-  return window['go']['main']['App']['SetComputerPreference'](arg1, arg2);
-}
-
-export function SetComputerUseEnabled(arg1) {
-  return window['go']['main']['App']['SetComputerUseEnabled'](arg1);
-}
-
 export function SetDefaultACP(arg1) {
   return window['go']['main']['App']['SetDefaultACP'](arg1);
 }
@@ -182,16 +146,8 @@ export function SetOfficeAgent(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetOfficeAgent'](arg1, arg2, arg3);
 }
 
-export function SetupComputerChrome() {
-  return window['go']['main']['App']['SetupComputerChrome']();
-}
-
 export function ShowBrowserPermission(arg1) {
   return window['go']['main']['App']['ShowBrowserPermission'](arg1);
-}
-
-export function StartComputerTask(arg1) {
-  return window['go']['main']['App']['StartComputerTask'](arg1);
 }
 
 export function StartContentDemo(arg1) {
@@ -204,10 +160,6 @@ export function StartRun(arg1) {
 
 export function StopBrowserTask(arg1) {
   return window['go']['main']['App']['StopBrowserTask'](arg1);
-}
-
-export function StopComputerTask(arg1) {
-  return window['go']['main']['App']['StopComputerTask'](arg1);
 }
 
 export function UpdateAgent(arg1) {

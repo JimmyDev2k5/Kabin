@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Kabin Browser Use",
   "description": "Kết nối Chat Kabin với Chrome để tự thực hiện yêu cầu duyệt web.",
-  "version": "0.10.0",
+  "version": "0.9.0",
   "minimum_chrome_version": "106",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlf033WfMdon/dS6lmt3b62Aqz0Qhc+tjl637yOA6gw1N8QZf+hwLHm7eADR1mICc4S4pueyocSzaG2HnNZfWwzLA7WsiIDn03cdO15IMN2iQZdMMhjLwCqmkokxI2cT91LXw2iwVA8ZsYwid8zq/w4uSFm2y3FZlQrte9wSm2H1WLk3ErLAnqVSIshf+AXAVwSz2ZY46xGE6VcGD9wekVZPdAW7G6LwR76A5zqGDE8OJTzsAR5IE5acwzeVO/6IQMyMTy5xY/yGcd8wKKkrb9ajQVk/NEefzjb0D10bau35+02vpeUEJ8RZHx56Jy+mLI/be1/S7GHNBef3iMkygKQIDAQAB",
   "permissions": ["activeTab", "scripting", "nativeMessaging", "downloads", "storage", "tabGroups", "debugger"],

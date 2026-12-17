@@ -1,5 +1,3 @@
-import type { computeruse, main } from '../../wailsjs/go/models';
-import { Monitor } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { AttachmentList } from '../features/chat/AttachmentList';
 import { maxAttachmentBytes, maxAttachments, readPromptAttachment } from '../features/chat/attachments';
@@ -12,14 +10,6 @@ import { Icon } from './Icon';
 import { PromptOptionsPanel } from './PromptOptionsPanel';
 
 interface PromptComposerProps {
-  computer?: computeruse.Snapshot | null;
-  desktop?: main.ComputerReadiness | null;
-  explicit?: boolean;
-  vi?: boolean;
-  onComputer?: (action: string) => Promise<void>;
-  onComputerSettings?: () => void;
-  onToggleComputer?: () => Promise<void>;
-  onExplicit?: () => void;
   hidden?: boolean;
   browserTask: BrowserTask | null;
   canRouteBrowser: boolean;
@@ -66,7 +56,6 @@ function joinDraft(base: string, addition: string): string {
 }
 
 export function PromptComposer({
-  computer, desktop, explicit, vi, onComputer, onComputerSettings, onToggleComputer, onExplicit,
   hidden, browserTask, canRouteBrowser, onGetSTTConfig, forceBrowser = false, onToggleForceBrowser, onShowBrowserPermission, onResolveBrowserPermission, draft, setDraft, attachments, setAttachments, preferences, onPreference, fetchPromptOptions, defaultAcp, onSetDefault,
   inputRef, onSend, onCancel, onApply, allowApply, onSelectProject,
   onManageAgents, onStartFresh, pickingProject, projectError,
@@ -105,8 +94,7 @@ export function PromptComposer({
   const toggleCli = useKabinStore((s) => s.toggleComposerCli);
   const setPreset = useKabinStore((s) => s.setComposerPreset);
 
-  const ownComputerTask = computer?.conversationId === activeConversationId;
-  const isRunning = Boolean(computer) || Boolean(browserTask) || runningStatuses.includes(runStatus);
+  const isRunning = Boolean(browserTask) || runningStatuses.includes(runStatus);
   const locked = Boolean(activeConversationId) && mode === 'fanout';
   const isFanOut = mode === 'fanout';
   const hasContent = Boolean(draft.trim() || attachments.length);
@@ -128,8 +116,6 @@ export function PromptComposer({
     : isFanOut ? t('agentCount', { count: selected.length }) : profile?.name ?? selected[0].name;
   const modelAgents = selected.filter((cli) => cli.status === 'Ready');
   const preference = cliIds.length === 1 ? preferences[cliIds[0]] : undefined;
-  const plannerSelected = desktop?.planner && (desktop.preferences.autoCodex || cliIds.length === 1 && cliIds[0] === 'codex' &&
-    preference?.model === 'gpt-6.2-sol' && preference.effort === 'medium');
   const modelLabel = [preference?.modelName, preference?.effortName].filter(Boolean).join(' · ') || t('modelAndEffort');
 
   useEffect(() => {
@@ -234,35 +220,6 @@ export function PromptComposer({
   return (
     <div className="composer-dock" hidden={hidden}>
       <form className="composer-frame" data-expanded={expanded} onSubmit={submit} aria-label={t('promptComposer')}>
-        {desktop?.enabled && explicit && !computer && <div className="cu-hint">
-          {desktop.blocked ? (vi ? 'Đang chờ xác minh thao tác trước.' : 'Previous action unresolved.') :
-           !desktop.available && desktop.editor === 'Notepad' ? (vi ? 'Mở khóa Windows và quay lại phiên desktop thường.' : 'Unlock Windows and return to the interactive desktop.') :
-           !desktop.available ? (vi ? 'Cần cấp quyền cho Kabin trên macOS.' : 'Kabin needs macOS permissions.') :
-           !desktop.preferences.editor ? (vi ? 'Đã tắt trình soạn thảo.' : 'Editor control is off.') :
-           (vi ? `Gõ vào ${desktop.editor}: Xin chào · Dùng trang trắng mới.` :
-             `Type into ${desktop.editor}: Hello · Use a new blank document.`)}
-          <button type="button" className="cu-settings-link" onClick={onComputerSettings}>
-            <Icon name="settings" />{vi ? 'Cài đặt' : 'Settings'}</button>
-          {desktop.trial && <small>{vi ? 'Thử ACP với Antigravity bằng lệnh “ACP demo”. Chỉ dùng văn bản mẫu Hello Kabin.' :
-            'Select Antigravity and type “ACP demo” to run the Hello Kabin sample.'}</small>}
-          <small>{plannerSelected ? (vi ? 'Codex nhận yêu cầu AI và văn bản bạn chỉ định.' :
-            'Codex receives AI requests and the text you specify.') :
-            (vi ? 'Lệnh cục bộ.' : 'Local commands.')}
-            {vi ? ' Di chuột hoặc nhấn phím để tiếp quản. Không chụp màn hình.' :
-              ' Move the pointer or press a key to take over. No screenshots.'}</small>
-        </div>}
-        {computer && onComputer && <div className="browser-task-status cu-status">
-          <Monitor aria-hidden="true" /><span role="status">{computer.step} · {computer.message}</span>
-          {ownComputerTask && computer.preview && <pre>{computer.preview}</pre>}
-          {computer.approval && !ownComputerTask && <span>{vi ? 'Mở cuộc trò chuyện gốc để xem và xác nhận.' :
-            'Return to the original chat to review this action.'}</span>}
-          {(computer.approval ? !ownComputerTask || !computer.preview ? [] : [['deny', vi ? 'Từ chối' : 'Deny'], ['allow', vi ? 'Cho phép một lần' : 'Allow once']] :
-            [[computer.phase === 'paused' ? 'resume' : 'pause', computer.phase === 'paused' ?
-              (vi ? 'Tiếp tục' : 'Resume') : (vi ? 'Tạm dừng' : 'Pause')]]).map(([key, label]) =>
-            <button key={key} type="button" className="composer-control" disabled={!!pending}
-              onClick={() => void runAction('browser', () => onComputer(key))}>{label}</button>)}
-          <button type="button" className="composer-control" onClick={() => void onComputer('stop')}>{vi ? 'Dừng' : 'Stop'}</button>
-        </div>}
         {browserTask && <div className="browser-task-status"><Icon name="globe" />
           <span role="status">{browserTask.phase === 'permission' ? t('browserSitePermission', { host: browserTask.host }) :
             browserTask.phase === 'confirm_action' ? t('browserConfirmAction', {
@@ -400,11 +357,6 @@ export function PromptComposer({
                   <Icon name="folder" />{t(pickingProject ? 'opening' : 'chooseRepository')}
                 </button>
               )}
-              {desktop && onToggleComputer && <button type="button" className="menu-row" aria-pressed={desktop.enabled}
-                disabled={isRunning || pending === 'send' || Boolean(project)}
-                onClick={() => { setPanel(null); void runAction('browser', onToggleComputer); }}>
-                <Monitor />Computer Use<span className="browser-switch" aria-hidden="true" />
-              </button>}
               {canRouteBrowser && onToggleForceBrowser && (
                 <button type="button" className="menu-row" aria-pressed={forceBrowser}
                   disabled={isRunning || pending === 'send'} onClick={() => runTool(onToggleForceBrowser)}>
@@ -490,10 +442,6 @@ export function PromptComposer({
                 onPreference={onPreference} fetchOptions={fetchPromptOptions}
                 defaultAcp={defaultAcp} onSetDefault={onSetDefault} />
             </div>
-            {desktop?.enabled && !project && !forceBrowser && <button type="button" className="composer-control composer-browser"
-              aria-pressed={explicit} title="Computer Use" disabled={isRunning || !!pending} onClick={onExplicit}>
-              <Monitor /><span>Computer Use</span>{explicit && <Icon name="close" />}
-            </button>}
             {canRouteBrowser && onToggleForceBrowser && forceBrowser && (
               <button type="button" className="composer-control composer-browser" aria-pressed="true"
                 aria-label={t('browserModeToggle')} title={t('disableBrowserMode')}

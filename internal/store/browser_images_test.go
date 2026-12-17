@@ -25,20 +25,10 @@ func TestBrowserImageAppearsOnceInChatHistory(t *testing.T) {
 		GeneratedFileCard: GeneratedFileCard{Name: "ảnh tải về.png", MimeType: "image/png", Size: 4},
 		Data:              []byte{0, 1, 2, 3},
 	}
-	turnID, err := importer.StartBrowserChat(ctx, "", key, "gemini.google.com", "Tạo ảnh", "codex")
-	if err != nil {
-		t.Fatal(err)
-	}
 	for range 2 {
-		if err := importer.ImportBrowserImage(ctx, turnID.RunID, turnID.ConversationID, 37, "gemini.google.com", "Tạo ảnh", "codex", image); err != nil {
+		if err := importer.ImportBrowserImage(ctx, "", key, 37, "gemini.google.com", "Tạo ảnh", "codex", image); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := importer.FinishBrowserChat(ctx, turnID.RunID, "Done", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := importer.ImportBrowserImage(ctx, "", key, 37, "", "", "", image); err == nil {
-		t.Fatal("unowned import")
 	}
 	update, err := reader.LatestBrowserChatUpdate(ctx)
 	if err != nil || update == nil || update.ConversationID != "chat-"+key {

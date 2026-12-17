@@ -15,7 +15,6 @@ import (
 
 // Client speaks newline-delimited JSON-RPC 2.0 over stdio to an ACP agent.
 type Client struct {
-	guard   *plannerGuard
 	agentID string
 
 	stdin   io.WriteCloser
@@ -51,14 +50,11 @@ func NewClient(
 	onUpdate func(SessionUpdateParams),
 	onDiag func(string),
 ) *Client {
-	return makeClient(ctx, runID, agentID, stdin, stdout, broker, onUpdate, onDiag, nil)
-}
-func makeClient(ctx context.Context, runID, agentID string, stdin io.WriteCloser, stdout io.Reader, broker *PermissionBroker, onUpdate func(SessionUpdateParams), onDiag func(string), guard *plannerGuard) *Client {
 	c := &Client{
-		agentID: agentID, guard: guard,
-		stdin: stdin,
-		turn:  clientTurn{ctx, runID, broker, onUpdate, onDiag},
-		done:  make(chan struct{}),
+		agentID: agentID,
+		stdin:   stdin,
+		turn:    clientTurn{ctx, runID, broker, onUpdate, onDiag},
+		done:    make(chan struct{}),
 	}
 	go c.readLoop(stdout)
 	return c
@@ -84,17 +80,6 @@ func (c *Client) Done() <-chan struct{} {
 
 func (c *Client) readLoop(stdout io.Reader) {
 	defer close(c.done)
-	if c.guard != nil {
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 64*1024), 1<<20)
-		for scanner.Scan() {
-			c.handleLine(scanner.Bytes())
-		}
-		if scanner.Err() != nil {
-			c.guard.fail()
-		}
-		return
-	}
 	reader := bufio.NewReaderSize(stdout, 64*1024)
 
 	for {
@@ -120,10 +105,6 @@ func (c *Client) handleLine(raw []byte) {
 		return
 	}
 	if trimmed[0] != '{' {
-		if c.guard != nil {
-			c.guard.fail()
-			return
-		}
 		if turn.onDiag != nil {
 			turn.onDiag(string(trimmed))
 		}
@@ -132,33 +113,12 @@ func (c *Client) handleLine(raw []byte) {
 
 	var msg RPCMessage
 	if err := json.Unmarshal(trimmed, &msg); err != nil {
-		if c.guard != nil {
-			c.guard.fail()
-			return
-		}
 		if turn.onDiag != nil {
 			turn.onDiag(fmt.Sprintf("invalid json-rpc line: %s", string(trimmed)))
 		}
 		return
 	}
 
-	if g := c.guard; g != nil {
-		if msg.JSONRPC != "2.0" || (msg.Method != "" && (msg.Error != nil || len(msg.Result) > 0)) {
-			g.fail()
-			return
-		}
-		if msg.ID != nil && msg.Method == "" {
-			if _, ok := c.pending.Load(string(*msg.ID)); !ok || len(msg.Result) == 0 || msg.Error != nil || len(msg.Params) > 0 || !g.response(string(*msg.ID)) {
-				g.fail()
-				return
-			}
-		} else {
-			if !g.update(msg) {
-				g.fail()
-			}
-			return
-		}
-	}
 	// Response to an outbound request.
 	if msg.ID != nil && msg.Method == "" {
 		key := string(*msg.ID)
@@ -373,18 +333,6 @@ func (c *Client) writeMessage(msg RPCMessage) error {
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if c.guard != nil {
-		c.guard.mu.Lock()
-		defer c.guard.mu.Unlock()
-		if c.guard.failed || c.guard.outstanding != "" || msg.ID == nil || c.currentTurn().ctx.Err() != nil {
-			return ErrPlanner
-		}
-		c.guard.asking = msg.Method == "session/prompt"
-		if c.guard.asking && c.guard.session == "" {
-			return ErrPlanner
-		}
-		c.guard.outstanding = string(*msg.ID)
-	}
 	if _, err := c.stdin.Write(append(b, '\n')); err != nil {
 		return fmt.Errorf("write acp stdin: %w", err)
 	}

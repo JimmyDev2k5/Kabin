@@ -2,9 +2,6 @@ package main
 
 import (
 	"embed"
-	"fmt"
-	"kabin/internal/computeruse/native"
-	"os"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -15,14 +12,6 @@ import (
 var assets embed.FS
 
 func main() {
-	if runChromeHost() {
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "--computer-use-permissions" {
-		ax, input := native.Permissions()
-		fmt.Printf("editor=%s accessibility=%t monitoring=%t ready=%t\n", native.Editor, ax, input, native.Ready())
-		return
-	}
 	app := NewApp()
 
 	err := wails.Run(&options.App{

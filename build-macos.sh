@@ -17,14 +17,8 @@ codesign --force --sign - build/bin/kabin-browser-host
 codesign --verify --strict build/bin/kabin-browser-host
 wails build -tags bundledhost -s -skipbindings -m -nosyncgomod
 host=build/bin/kabin.app
-agent="$host/Contents/Helpers/Kabin Computer Use.app"
-mkdir -p "$agent/Contents/MacOS" "$agent/Contents/Resources"
-cp build/darwin/ComputerUse.plist "$agent/Contents/Info.plist"
-cp "$host/Contents/Resources/iconfile.icns" "$agent/Contents/Resources/"
-digest=$(go run ./cmd/kabin-computer-use --digest "$host/Contents/MacOS/kabin")
-[[ ${#digest} == 64 ]]
-go build -trimpath -ldflags="-s -w -X kabin/internal/computeruse/helper.HostDigest=$digest" \
-  -o "$agent/Contents/MacOS/Kabin Computer Use" ./cmd/kabin-computer-use
+agent="build/.computer-use/darwin/app.app"
+test -s "$host.sig"
 # Only the helper may ask macOS for Accessibility, including during UI tests.
 host_imports=$(nm -u "$host/Contents/MacOS/kabin")
 agent_imports=$(nm -u "$agent/Contents/MacOS/Kabin Computer Use")
@@ -32,9 +26,20 @@ if [[ "$host_imports" == *"_AXIsProcessTrustedWithOptions"* || "$agent_imports" 
     echo "Only Kabin Computer Use should link the Accessibility prompt." >&2
     exit 1
 fi
-# Keep the same Developer ID and bundle identifiers across distribution builds.
-identity="${KABIN_MAC_SIGN_IDENTITY:--}"
-codesign --force --options runtime --sign "$identity" "$agent"
-codesign --force --options runtime --sign "$identity" "$host"
+codesign --verify --strict "$agent"
 codesign --verify --strict --deep "$host"
-"$host/Contents/MacOS/kabin" --computer-use-permissions
+# Wails dev replaces its executable in build/bin and removes it on exit.
+# Keep a separate signed release for switching between the two builds.
+mkdir -p build/release
+stage=$(mktemp -d build/release/.kabin.XXXXXX)
+ditto "$host" "$stage/kabin.app"
+cp "$host.sig" "$stage/kabin.app.sig"
+codesign --verify --strict --deep "$stage/kabin.app"
+if [[ -e build/release/kabin.app ]]; then
+    mv build/release/kabin.app "$stage/previous.app"
+fi
+mv "$stage/kabin.app" build/release/kabin.app
+mv "$stage/kabin.app.sig" build/release/kabin.app.sig
+# Only the previous generated release is inside this private staging directory.
+rm -rf -- "$stage"
+echo "Distribute build/release/kabin.app together with build/release/kabin.app.sig"

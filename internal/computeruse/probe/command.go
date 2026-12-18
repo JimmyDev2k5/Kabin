@@ -3,6 +3,7 @@ package probe
 
 import (
 	"fmt"
+	"runtime"
 
 	"kabin/internal/computeruse/helper"
 )
@@ -13,10 +14,19 @@ func RunDiagnostic(args []string) (bool, error) {
 		return false, nil
 	}
 	switch args[0] {
-	case "--computer-use-permissions":
+	case "--computer-use-permissions", "--computer-use-request-access":
 		var agent helper.Device
+		defer agent.Shutdown()
 		ax, ready, err := agent.Status()
-		agent.Shutdown()
+		// Keep status checks read-only. Only the explicit setup command may
+		// ask the installed helper to open macOS Accessibility settings.
+		if err == nil && !ax && args[0] == "--computer-use-request-access" && runtime.GOOS == "darwin" {
+			if err = agent.RequestAccess(); err != nil {
+				return true, err
+			}
+			fmt.Println("Bật Trợ năng cho ~/Applications/Kabin Computer Use.app rồi chạy lại --computer-use-permissions.")
+			return true, nil
+		}
 		if err == nil {
 			fmt.Printf("helper=%q accessibility=%t ready=%t\n", helper.Name, ax, ready)
 		}

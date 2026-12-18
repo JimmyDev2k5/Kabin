@@ -6,12 +6,12 @@ Mã kiểm thử và trình điều khiển ô Chat nằm trong [internal/comput
 
 ## macOS
 
-1. Chạy `bash build-macos.sh` nếu chưa có bản đóng gói. Mở `build/bin/kabin.app`, vào **Computer Use → Quyền hệ thống** và cấp **Trợ năng** cho **Kabin Computer Use**. Thoát Kabin.
-2. Kiểm tra bằng `build/bin/kabin.app/Contents/MacOS/kabin --computer-use-permissions`. Cần thấy `accessibility=true ready=true`. Nếu công tắc đã bật mà kết quả vẫn sai sau khi build, gỡ mục Kabin Computer Use cũ trong Trợ năng và thêm lại `build/bin/kabin.app/Contents/Helpers/Kabin Computer Use.app`.
+1. Chạy `bash build-macos.sh` nếu chưa có bản đóng gói. Mở `build/release/kabin.app`, vào **Computer Use → Quyền hệ thống** và cấp **Trợ năng** cho **Kabin Computer Use**. Thoát Kabin.
+2. Kiểm tra bằng `build/release/kabin.app/Contents/MacOS/kabin --computer-use-permissions`. Cần thấy `accessibility=true ready=true`. Nếu công tắc đã bật mà kết quả vẫn sai sau khi build, gỡ mục Kabin Computer Use cũ trong Trợ năng và thêm lại `~/Applications/Kabin Computer Use.app`.
 3. Chạy `bash cmd/kabin-ui-probe/roundtrip.sh run`. Bài thử dùng Codex khi có cấu hình tương thích, nếu không sẽ dùng Ollama.
 4. Bấm **Chạy thử** một lần. Trong 3 giây đếm ngược, đặt chuột xuống hoặc bấm **Hủy** để thoát. Khi thanh điều khiển xuất hiện, giữ nguyên chuột và bàn phím đến khi có kết quả. Nếu có thao tác tiếp quản, bài thử dừng và không tự chạy lại.
 
-Nếu quyền từng hoạt động nhưng không còn hiệu lực sau khi ký lại bản cục bộ, kiểm tra chữ ký của bản đã đóng gói bằng `codesign --verify --strict --deep build/bin/kabin.app`. Khi nhật ký `tccd` báo `Failed to match existing code requirement` cho `com.kabin.computeruse`, có thể dùng `tccutil reset Accessibility com.kabin.computeruse` để xoá riêng bản ghi Trợ năng cũ của helper, sau đó cấp lại quyền như bước 2. Lệnh này thu hồi quyền hiện tại, chỉ dùng khi đã xác định lỗi chữ ký.
+Dùng `wails dev -appargs "--computer-use-permissions"` để đối chiếu quyền bản dev với bản production. Hai lệnh dùng cùng [helper độc lập](../../docs/computer-use.md#helper-dùng-chung).
 
 ## Kiểm tra từ ô Chat
 
@@ -23,7 +23,7 @@ Kết quả chỉ đạt khi AI tự chọn đủ các bước, nội dung đọ
 
 ## Windows x64
 
-Sau khi chạy `bash build-windows.sh`, giữ `Kabin Computer Use.exe` cạnh `kabin.exe`. Dùng phiên Windows đã mở khóa, cùng mức quyền, có Ollama và model `qwen2.5:3b-instruct-q4_K_M`. Trong PowerShell, chạy `.\build\bin\kabin.exe --computer-use-test`.
+Sau khi chạy `bash build-windows.sh`, giữ `kabin.exe.sig` cạnh `kabin.exe`. Dùng phiên Windows đã mở khóa, cùng mức quyền, có Ollama và model `qwen2.5:3b-instruct-q4_K_M`. Trong PowerShell, chạy `.\build\bin\kabin.exe --computer-use-test`.
 
 ## Kết quả
 

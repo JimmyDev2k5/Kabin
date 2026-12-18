@@ -1,4 +1,4 @@
-package main
+package probe
 
 // This fixed, opt-in diagnostic uses the packaged helper and the production
 // control loop. No separate test application gets OS permissions.

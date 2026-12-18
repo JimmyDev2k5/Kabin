@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useKabinStore } from '../stores/useKabinStore';
 import kabinLogo from '../assets/kabin-liquid.png';
-import { ComputerMark } from './ComputerMark';
+import { ComputerMark } from '../features/computer-use/ComputerMark';
 import { useLanguage, useText } from '../i18n';
 import type { ConversationRecord } from '../types/kabin';
 import { ChoiceSelect } from './ChoiceSelect';

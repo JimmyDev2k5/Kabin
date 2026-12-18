@@ -1,6 +1,6 @@
 import type { computeruse, main } from '../wailsjs/go/models';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { ComputerSettings } from './components/ComputerSettings';
+import { ComputerSettings } from './features/computer-use/ComputerSettings';
 import { CliSetupModal } from './components/CliSetupModal';
 import { DeleteChatDialog, type DeleteTarget } from './components/DeleteChatDialog';
 import { Icon, type IconName } from './components/Icon';

@@ -2,13 +2,22 @@
 
 This file maps the repository layout so AI agents and contributors can locate modules quickly.
 
-## Root (`e:\Kabin`)
+## Root
 - `main.go` — Wails application entry point (`//go:embed all:frontend/dist`).
 - `app.go` — Wails App struct, lifecycle hooks, and Go-to-React bindings.
+- `app_computer_use.go` — Wails methods for Computer Use and Chrome setup.
 - `go.mod` — Go module definition (`kabin`).
 - `wails.json` — Wails build and dev-server configuration.
 - `README.md` — Project overview and stack summary.
 - `STRUCTURE.md` — This directory map.
+
+## Computer Use and Browser Use
+- [Computer Use](internal/computeruse/) — Task planning, app switching, approval and verification. [Native controls](internal/computeruse/native/) and the [helper client](internal/computeruse/helper/) support macOS and Windows.
+- [Computer Use helper](cmd/kabin-computer-use/) — Separate executable that interacts with desktop apps.
+- [Diagnostics](internal/computeruse/probe/) — Permission checks, desktop round trips and the Chat webview driver. See the [launcher instructions](cmd/kabin-ui-probe/README.md).
+- [Browser Use](internal/browseruse/) — Browser sessions and messaging. [Chrome host setup](internal/browseruse/chromehost/) installs and updates the [native messaging host](cmd/kabin-browser-host/).
+- [Chrome extension](chrome-extension/) — Browser runtime files. `embed.go` lists packaged files and `build/chrome_host_*.go` embeds the platform executable from `build/bin/`.
+- [Computer Use UI](frontend/src/features/computer-use/) — Settings, app permissions, composer hints, approvals, task status and styles.
 
 ## Backend (`internal/`)
 - `internal/winproc/` — Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) and `CREATE_NO_WINDOW | CREATE_SUSPENDED` process launcher.

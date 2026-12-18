@@ -1,6 +1,6 @@
 //go:build !bundledhost
 
-package main
+package buildassets
 
 // Plain Go tests and development builds have no generated host dependency.
-var bundledChromeHost []byte
+var ChromeHost []byte

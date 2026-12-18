@@ -112,20 +112,33 @@ function exerciseComposer(exerciseChat) {
       replies: [{ agentId: 'computer', cliId: 'codex', status: task.running ? 'Thinking' : 'Done',
         text: task.running ? '' : 'Đã kiểm tra 4 bước.' }],
     }] : [] });
+    let approvals = 0, canceledOnBlur = false;
     api.ResolveComputerApproval = async (id, rev, token, allow) => {
+      approvals++;
       if (id !== 'r4' || rev !== 1 || token !== 'token' || !allow) throw new Error('wrong approval');
       task = { ...task, revision: 2, phase: 'Done', running: false, approval: '', preview: '' };
     };
-    window.runtime = { EventsEmit(event, stage) {
+    window.runtime = { async EventsEmit(event, stage) {
       document.body.dataset.step = stage;
       if (event === 'kabin:chat-test' && stage === 'approval') {
         const buttons = document.querySelectorAll('.cu-status button:not(.cu-stop)');
-        if (buttons.length === 2) buttons[1].click();
+        if (buttons.length !== 2) return;
+        // Losing focus during the countdown must cancel the approval.
+        buttons[1].click();
+        await delay(100);
+        if (!buttons[1].disabled) return;
+        window.dispatchEvent(new Event('blur'));
+        await delay(2100);
+        if (approvals !== 0 || buttons[1].disabled) return;
+        canceledOnBlur = true;
+        buttons[1].click();
       }
     }};
     document.body.dataset.step = 'chat-probe';
     await exerciseChat(prompt);
-    if (document.body.dataset.step === 'reply' && task?.phase === 'Done') document.body.dataset.step = 'pass';
+    if (document.body.dataset.step === 'reply' && task?.phase === 'Done' && canceledOnBlur && approvals === 1) {
+      document.body.dataset.step = 'pass';
+    }
   });
 }
 
@@ -134,7 +147,7 @@ test('composer keeps settings when the task executor differs from the selected a
   { skip: !chrome, timeout: 20000 }, async t => {
     const profile = await mkdtemp(join(tmpdir(), 'kabin-composer-'));
     const html = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
-    const driver = await readFile(new URL('../../cmd/kabin-ui-probe/chat.js', import.meta.url), 'utf8');
+    const driver = await readFile(new URL('../../internal/computeruse/probe/chat.js', import.meta.url), 'utf8');
     const server = createServer(async (req, res) => {
       if (req.url === '/') {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -152,7 +165,7 @@ test('composer keeps settings when the task executor differs from the selected a
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     const child = spawn(chrome, ['--headless', '--disable-background-networking', '--no-first-run', '--disable-sync',
-      '--user-data-dir=' + profile, '--virtual-time-budget=9500', '--dump-dom', 'http://127.0.0.1:' + server.address().port + '/']);
+      '--user-data-dir=' + profile, '--virtual-time-budget=12000', '--dump-dom', 'http://127.0.0.1:' + server.address().port + '/']);
     t.after(async () => {
       if (child.exitCode === null) child.kill();
       server.close();

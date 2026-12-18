@@ -1,11 +1,11 @@
 //go:build bundledhost
 
-package main
+package buildassets
 
 import _ "embed"
 
 // A signed app executable is tied to its bundle's Info.plist. Install the
 // separately signed relay, never a copy of Contents/MacOS/kabin.
 //
-//go:embed build/bin/kabin-browser-host
-var bundledChromeHost []byte
+//go:embed bin/kabin-browser-host
+var ChromeHost []byte

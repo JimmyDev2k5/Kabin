@@ -1,4 +1,4 @@
-package main
+package probe
 
 /*
 #cgo CFLAGS: -x objective-c

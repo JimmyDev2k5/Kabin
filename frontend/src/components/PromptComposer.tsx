@@ -1,6 +1,7 @@
 import type { computeruse, main } from '../../wailsjs/go/models';
-import { Pause, Play, Square } from 'lucide-react';
-import { ComputerMark } from './ComputerMark';
+import { ComputerHint } from '../features/computer-use/ComputerHint';
+import { ComputerTaskStatus } from '../features/computer-use/ComputerTaskStatus';
+import { ComputerMark } from '../features/computer-use/ComputerMark';
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { AttachmentList } from '../features/chat/AttachmentList';
 import { maxAttachmentBytes, maxAttachments, readPromptAttachment } from '../features/chat/attachments';
@@ -75,8 +76,6 @@ export function PromptComposer({
 }: PromptComposerProps) {
   const t = useText();
   const [pending, setPending] = useState<Action | null>(null);
-  const [arming, setArming] = useState(0);
-  const approvalTimer = useRef<number | null>(null);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [sendError, setSendError] = useState(false);
@@ -108,31 +107,6 @@ export function PromptComposer({
   const toggleCli = useKabinStore((s) => s.toggleComposerCli);
   const setPreset = useKabinStore((s) => s.setComposerPreset);
 
-  const ownComputerTask = computer?.conversationId === activeConversationId;
-  // The helper is still waiting for approval while the user releases the
-  // button. Once armed, every input goes through normal takeover handling.
-  const cancelArming = () => {
-    if (approvalTimer.current !== null) window.clearInterval(approvalTimer.current);
-    approvalTimer.current = null;
-    setArming(0);
-  };
-  useEffect(() => {
-    window.addEventListener('blur', cancelArming);
-    return () => {
-      window.removeEventListener('blur', cancelArming);
-      cancelArming();
-    };
-  }, [computer?.approval, computer?.runId, ownComputerTask, hidden]);
-  const startArming = () => {
-    if (!onComputer || !ownComputerTask || !computer?.approval || hidden || approvalTimer.current !== null) return;
-    let remaining = 2;
-    setArming(remaining);
-    approvalTimer.current = window.setInterval(() => {
-      if (--remaining) return setArming(remaining);
-      cancelArming();
-      void runAction('browser', () => onComputer('allow'));
-    }, 1000);
-  };
   const isRunning = Boolean(computer) || Boolean(browserTask) || runningStatuses.includes(runStatus);
   const locked = Boolean(activeConversationId) && mode === 'fanout';
   const isFanOut = mode === 'fanout';
@@ -259,52 +233,18 @@ export function PromptComposer({
   const retryAfterDispatch = retryTurn?.status !== 'Failed' || retryTurn.replies.some((reply) =>
     reply.status === 'Done' || reply.errorStage === 'session/prompt');
 
-  const localAI = !desktop?.preferences.disableAI;
-  const allowedApps = desktop?.apps?.filter(app => app.allowed) ?? [];
   return (
     <div className="composer-dock" hidden={hidden}>
       <form className="composer-frame" data-expanded={expanded} onSubmit={submit} aria-label={t('promptComposer')}>
-        {desktop?.enabled && explicit && !computer && <div className="cu-hint">
-          <div className="cu-heading">
-            <ComputerMark /><strong>Computer Use</strong>
-            <button type="button" className="cu-settings-link" onClick={onComputerSettings}>
-              <Icon name="settings" />{vi ? 'Cài đặt' : 'Settings'}</button>
-          </div>
-          {desktop.blocked ? (vi ? 'Đang chờ xác minh thao tác trước.' : 'Previous action unresolved.') :
-           desktop.helperError ? desktop.helperError :
-           !desktop.available && desktop.platform === 'windows' ? (vi ? 'Mở khóa Windows và quay lại phiên desktop thường.' : 'Unlock Windows and return to the interactive desktop.') :
-           !desktop.available ? (vi ? 'Cần cấp Trợ năng cho Kabin Computer Use.' : 'Allow Accessibility for Kabin Computer Use.') :
-           !allowedApps.length ? (vi ? 'Chọn ứng dụng được phép trong Cài đặt.' : 'Choose allowed apps in Settings.') :
-           localAI || plannerSelected ? (vi ?
-             'Mô tả việc bạn muốn làm. AI có thể tự mở và chuyển giữa các ứng dụng đã cấp quyền, rồi kiểm tra sau mỗi bước.' :
-             'Describe your goal. AI can open and switch between allowed apps and check each step.') :
-           (vi ? 'Bật AI trong Cài đặt để dùng ngôn ngữ tự nhiên.' : 'Enable AI in Settings to use natural language.')}
-          {allowedApps.length > 0 && <div className="cu-allowed">
-            {vi ? 'Được phép' : 'Allowed'} · {allowedApps.map(app => app.name).join(', ')}
-          </div>}
-          <small>{plannerSelected ? (vi ? 'Sau khi bạn duyệt, Codex nhận yêu cầu và nhãn điều khiển.' :
-            'After approval, Codex receives your request and control labels.') :
-            localAI ? (vi ? 'AI chạy trên máy qua Ollama.' : 'Local AI via Ollama.') :
-            (vi ? 'Chưa chọn AI.' : 'No AI selected.')}
-            {vi ? ' Di chuột hoặc nhấn phím để tiếp quản. Không chụp màn hình.' :
-              ' Move the pointer or press a key to take over. No screenshots.'}</small>
-        </div>}
-        {computer && onComputer && <div className="browser-task-status cu-status">
-          <ComputerMark /><span role="status"><strong>Computer Use</strong>{arming
-            ? (vi ? `Bắt đầu sau ${arming} giây. Để yên chuột và bàn phím.` : `Starting in ${arming}s. Leave the mouse and keyboard idle.`)
-            : computer.message}</span>
-          {ownComputerTask && computer.preview && <pre>{computer.preview}</pre>}
-          {computer.approval && !ownComputerTask && <span>{vi ? 'Mở cuộc trò chuyện gốc để xem và xác nhận.' :
-            'Return to the original chat to review this action.'}</span>}
-          {(computer.approval ? !ownComputerTask || !computer.preview ? [] : [['deny', vi ? 'Từ chối' : 'Deny'], ['allow', vi ? 'Cho phép một lần' : 'Allow once']] :
-            [[computer.phase === 'paused' ? 'resume' : 'pause', computer.phase === 'paused' ?
-              (vi ? 'Tiếp tục' : 'Resume') : (vi ? 'Tạm dừng' : 'Pause')]]).map(([key, label]) =>
-            <button key={key} type="button" className="composer-control" disabled={!!pending || !!arming}
-              onClick={() => key === 'allow' ? startArming() : void runAction('browser', () => onComputer(key))}>
-              {key === 'pause' && <Pause aria-hidden="true" />}{key === 'resume' && <Play aria-hidden="true" />}{label}</button>)}
-          <button type="button" className="composer-control cu-stop" onClick={() => { cancelArming(); void onComputer('stop'); }}>
-            <Square aria-hidden="true" />{vi ? 'Dừng' : 'Stop'}</button>
-        </div>}
+        {desktop?.enabled && explicit && !computer && (
+          <ComputerHint desktop={desktop} vi={vi} plannerSelected={plannerSelected} onSettings={onComputerSettings} />
+        )}
+        {computer && onComputer && (
+          <ComputerTaskStatus computer={computer} ownComputerTask={computer.conversationId === activeConversationId}
+            hidden={hidden} vi={vi} pending={!!pending}
+            onAction={(key) => void runAction('browser', () => onComputer(key))}
+            onStop={() => void onComputer('stop')} />
+        )}
         {browserTask && <div className="browser-task-status"><Icon name="globe" />
           <span role="status">{browserTask.phase === 'permission' ? t('browserSitePermission', { host: browserTask.host }) :
             browserTask.phase === 'confirm_action' ? t('browserConfirmAction', {

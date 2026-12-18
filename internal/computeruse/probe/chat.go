@@ -1,4 +1,4 @@
-package main
+package probe
 
 // Opt-in diagnostic for the actual packaged Chat webview. The driver only
 // selects the tool, types a synthetic prompt, clicks Send and observes the UI.
@@ -19,18 +19,29 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"kabin/internal/computeruse"
+	"kabin/internal/computeruse/helper"
 	"kabin/internal/control"
 	"kabin/internal/drivers"
 	"kabin/internal/store"
 )
 
-//go:embed cmd/kabin-ui-probe/chat.js
+//go:embed chat.js
 var chatDriver string
 
 const chatLine = "Xin chào từ ô Chat của Kabin – Hà Nội"
 const chatGoal = "Bạn mở " + editor + " giúp mình, gõ đúng dòng “" + chatLine + "” vào vùng soạn thảo trống. Sau đó chuyển sang Calculator rồi quay lại đúng cửa sổ " + editor + " vừa nhập và dừng ở đó, đừng lưu nhé."
 
-func runChatRoundTrip(a *App, window *options.App) error {
+// ChatAPI keeps the verification path identical to the Wails bindings used by Chat.
+type ChatAPI interface {
+	GetComputerTask(string) *computeruse.Snapshot
+	GetChatHistory(string, int64) (store.ChatPage, error)
+}
+
+type SetupChat func(string, *store.SQLiteStore, *drivers.Manager) (*computeruse.Service, ChatAPI)
+
+// RunChat exercises the real Wails window with an isolated database and desktop service.
+func RunChat(window *options.App, agent *helper.Device, setup SetupChat) error {
 	// Use the normal single-instance lock but never open the user's database.
 	dbPath, err := store.DefaultDBPath()
 	if err != nil {
@@ -46,16 +57,16 @@ func runChatRoundTrip(a *App, window *options.App) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	a.store, err = store.Open(filepath.Join(dir, "chat.db"))
+	db, err := store.Open(filepath.Join(dir, "chat.db"))
 	if err != nil {
 		return err
 	}
-	defer a.store.Close()
-	a.drivers, err = drivers.NewManager("", nil)
+	defer db.Close()
+	manager, err := drivers.NewManager("", nil)
 	if err != nil {
 		return err
 	}
-	device := testDesktop{&a.desktopAgent}
+	device := testDesktop{agent}
 	defer device.Shutdown()
 	ax, ready, err := device.Status()
 	if err != nil {
@@ -64,8 +75,7 @@ func runChatRoundTrip(a *App, window *options.App) error {
 	if !ax || !ready {
 		return errors.New("Kabin Computer Use chưa sẵn sàng. Kiểm tra quyền và phiên desktop.")
 	}
-	a.initComputer(dir, control.Open(a.store, dir))
-	s := a.computer
+	s, api := setup(dir, db, manager)
 	if err = grantTestApps(s, device); err != nil {
 		return err
 	}
@@ -77,14 +87,13 @@ func runChatRoundTrip(a *App, window *options.App) error {
 	}
 	s.Live = checkedPlanner(device, s.Live, chatGoal, chatLine)
 	window.Title = "Kabin · Chat · Kiểm thử"
-	window.OnStartup = func(ctx context.Context) { a.ctx, a.emitter.ctx = ctx, ctx }
 	window.OnShutdown = func(context.Context) { s.StopFor("") }
 	result := make(chan error, 1)
 	var once sync.Once
 	window.OnDomReady = func(ctx context.Context) {
 		once.Do(func() {
 			go func() {
-				result <- watchChatTest(ctx, a)
+				result <- watchChatTest(ctx, api, s.Gate)
 				runtime.Quit(ctx)
 			}()
 		})
@@ -100,7 +109,7 @@ func runChatRoundTrip(a *App, window *options.App) error {
 	}
 }
 
-func watchChatTest(ctx context.Context, a *App) error {
+func watchChatTest(ctx context.Context, api ChatAPI, gate *control.Gate) error {
 	events := make(chan string, 10)
 	off := runtime.EventsOn(ctx, "kabin:chat-test", func(data ...interface{}) {
 		if len(data) == 1 {
@@ -143,7 +152,7 @@ func watchChatTest(ctx context.Context, a *App) error {
 			}
 		case <-tick.C:
 		}
-		v := a.GetComputerTask("")
+		v := api.GetComputerTask("")
 		if v == nil {
 			continue
 		}
@@ -154,13 +163,13 @@ func watchChatTest(ctx context.Context, a *App) error {
 		if v.Running {
 			continue
 		}
-		if v.Phase != "Done" || !a.computer.Gate.Ready() {
+		if v.Phase != "Done" || !gate.Ready() {
 			return fmt.Errorf("%s: %s", v.Phase, v.Message)
 		}
 		if !sent || !preview || !rendered {
 			continue
 		}
-		page, err := a.GetChatHistory(v.Conversation, 0)
+		page, err := api.GetChatHistory(v.Conversation, 0)
 		if err != nil {
 			return err
 		}

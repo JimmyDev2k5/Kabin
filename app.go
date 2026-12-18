@@ -12,8 +12,10 @@ import (
 
 	"kabin/internal/acp"
 	"kabin/internal/browseruse"
+	"kabin/internal/browseruse/chromehost"
 	"kabin/internal/computeruse"
 	"kabin/internal/computeruse/helper"
+	"kabin/internal/computeruse/probe"
 	"kabin/internal/contentdemo"
 	"kabin/internal/control"
 	"kabin/internal/drivers"
@@ -58,11 +60,20 @@ func NewApp() *App {
 	}
 }
 
-func (a *App) startup(ctx context.Context) {
+func (a *App) initChatProbe(dir string, db *store.SQLiteStore, manager *drivers.Manager) (*computeruse.Service, probe.ChatAPI) {
+	a.store, a.drivers = db, manager
+	a.initComputer(dir, control.Open(db, dir))
+	return a.computer, a
+}
+
+func (a *App) setContext(ctx context.Context) {
 	a.ctx = ctx
 	a.emitter.ctx = ctx
+}
 
-	if startProbe(ctx) {
+func (a *App) startup(ctx context.Context) {
+	a.setContext(ctx)
+	if probe.StartPanel(ctx) {
 		return
 	}
 	dbPath, err := store.DefaultDBPath()
@@ -101,7 +112,7 @@ func (a *App) startup(ctx context.Context) {
 			return
 		}
 		if control.Login() != 0 {
-			if err := refreshChromeHost(filepath.Join(dir, "browser-host")); err != nil {
+			if err := chromehost.Refresh(filepath.Join(dir, "browser-host")); err != nil {
 				runtime.LogWarning(ctx, "Could not refresh the Kabin Chrome host: "+err.Error())
 			}
 			a.browser, _ = browseruse.NewDesktop(a.store, a.drivers, gate)

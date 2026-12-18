@@ -3,14 +3,17 @@ package main
 import (
 	"crypto/rand"
 	"errors"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"kabin/internal/browseruse/chromehost"
 	"kabin/internal/computeruse"
 	"kabin/internal/computeruse/native"
 	"kabin/internal/control"
 	"kabin/internal/store"
-	"os"
-	"path/filepath"
-	goruntime "runtime"
 )
 
 type ComputerReadiness struct {
@@ -53,10 +56,10 @@ func requestKey(dir string) []byte {
 func (a *App) initComputer(dir string, g *control.Gate) {
 	a.computer = &computeruse.Service{
 		DB: a.store, Gate: g, Key: requestKey(dir),
-		Device:    &a.desktopAgent,
-		Next:      computeruse.Planner(a.drivers),
-		Live:      computeruse.OllamaUI,
-		Emit:      func(v computeruse.Snapshot) { a.emitter.Emit("kabin:computer-task", v) },
+		Device: &a.desktopAgent,
+		Next:   computeruse.Planner(a.drivers),
+		Live:   computeruse.OllamaUI,
+		Emit:   func(v computeruse.Snapshot) { a.emitter.Emit("kabin:computer-task", v) },
 		Compact: func(hide bool) {
 			if a.ctx.Err() != nil {
 				return
@@ -72,6 +75,23 @@ func (a *App) initComputer(dir string, g *control.Gate) {
 		a.computer.Web = a.browser
 	}
 }
+
+func (a *App) SetupComputerChrome() (string, error) {
+	return chromehost.Setup(func() error {
+		if a.computer == nil || !a.computer.Enabled() || a.browser == nil {
+			return unavailable
+		}
+		prefs, err := a.store.ComputerPreferences(a.ctx)
+		if err != nil || !prefs.Allowed["chrome"] {
+			return unavailable
+		}
+		if !a.computer.Gate.Ready() || a.computerRunning("") || a.browser.Connected() {
+			return errors.New("Dừng tác vụ và ngắt kết nối Chrome trước khi cài lại.")
+		}
+		return nil
+	})
+}
+
 func (a *App) computerRunning(id string) bool {
 	v := a.GetComputerTask(id)
 	return v != nil && v.Running

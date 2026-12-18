@@ -1,6 +1,6 @@
 //go:build kabin_probe
 
-package main
+package probe
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func startProbe(ctx context.Context) bool {
+func StartPanel(ctx context.Context) bool {
 	if !slices.Contains(os.Args[1:], "--computer-use-probe") {
 		return false
 	}

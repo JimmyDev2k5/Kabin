@@ -2,6 +2,8 @@
 
 Bài thử chạy từ bản Kabin đã đóng gói, dùng đúng tiến trình **Kabin Computer Use** của Chat. Chỉ chạy một phiên Kabin. Lưu công việc của bạn và đóng các tài liệu cũ trong trình soạn thảo trước khi thử.
 
+Mã kiểm thử và trình điều khiển ô Chat nằm trong [internal/computeruse/probe](../../internal/computeruse/probe/). Thư mục này chứa hướng dẫn và lệnh khởi chạy.
+
 ## macOS
 
 1. Chạy `bash build-macos.sh` nếu chưa có bản đóng gói. Mở `build/bin/kabin.app`, vào **Computer Use → Quyền hệ thống** và cấp **Trợ năng** cho **Kabin Computer Use**. Thoát Kabin.

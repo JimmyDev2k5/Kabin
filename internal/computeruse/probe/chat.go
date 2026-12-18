@@ -72,8 +72,12 @@ func RunChat(window *options.App, agent *helper.Device, setup SetupChat) error {
 	if err != nil {
 		return err
 	}
-	if !ax || !ready {
-		return errors.New("Kabin Computer Use chưa sẵn sàng. Kiểm tra quyền và phiên desktop.")
+	fmt.Printf("Chat pid=%d helper=%q accessibility=%t ready=%t\n", os.Getpid(), helper.Name, ax, ready)
+	if !ax {
+		return errors.New("Kabin Computer Use chưa có quyền Trợ năng. Dùng --computer-use-request-access để yêu cầu từ đúng helper đã cài.")
+	}
+	if !ready {
+		return errors.New("Kabin Computer Use chưa sẵn sàng. Hãy mở khóa và quay lại phiên desktop.")
 	}
 	s, api := setup(dir, db, manager)
 	if err = grantTestApps(s, device); err != nil {

@@ -13,7 +13,7 @@ This file maps the repository layout so AI agents and contributors can locate mo
 
 ## Computer Use and Browser Use
 - [Computer Use](internal/computeruse/) — Task planning, app switching, approval and verification. [Native controls](internal/computeruse/native/) and the [helper client](internal/computeruse/helper/) support macOS and Windows.
-- [Computer Use helper](cmd/kabin-computer-use/) — Separate executable that interacts with desktop apps.
+- [Computer Use helper](cmd/kabin-computer-use/) — Independent per-user executable shared by Wails dev and production. [Build hooks](cmd/kabin-helper-build/) cache it and sign each host for [peer verification](internal/computeruse/hostauth/).
 - [Diagnostics](internal/computeruse/probe/) — Permission checks, desktop round trips and the Chat webview driver. See the [launcher instructions](cmd/kabin-ui-probe/README.md).
 - [Browser Use](internal/browseruse/) — Browser sessions and messaging. [Chrome host setup](internal/browseruse/chromehost/) installs and updates the [native messaging host](cmd/kabin-browser-host/).
 - [Chrome extension](chrome-extension/) — Browser runtime files. `embed.go` lists packaged files and `build/chrome_host_*.go` embeds the platform executable from `build/bin/`.

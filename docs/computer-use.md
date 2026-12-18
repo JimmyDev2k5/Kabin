@@ -38,9 +38,22 @@ Sau khi bật Chrome trong danh sách ứng dụng, chọn **Quản lý tiện �
 
 Chat và [bài thử chuyển ứng dụng](../cmd/kabin-ui-probe/README.md) dùng chung tiến trình **Kabin Computer Use** trong bản cài đặt. Hai chế độ chẩn đoán dùng mục tiêu cố định để kiểm tra kết quả. Chế độ `--computer-use-test` kiểm tra trực tiếp bộ điều khiển. Chế độ `--computer-use-chat-test` mở cửa sổ Kabin, nhập yêu cầu vào Chat, bấm Gửi và chờ bạn duyệt trong Chat. Bài thử cũng kiểm tra phản hồi hiển thị và lịch sử trong cơ sở dữ liệu tạm.
 
-Trên macOS, chạy `bash build-macos.sh`. Ứng dụng con nằm ở `build/bin/kabin.app/Contents/Helpers/Kabin Computer Use.app`. Dùng `build/bin/kabin.app/Contents/MacOS/kabin --computer-use-permissions` để kiểm tra quyền của chính tiến trình đó. Nếu công tắc đã bật nhưng bản ký cục bộ mới báo `accessibility=false`, hãy gỡ riêng mục **Kabin Computer Use** cũ trong Trợ năng và thêm lại ứng dụng con của bản hiện tại. Khi phát hành, dùng cùng danh tính Developer ID Application qua `KABIN_MAC_SIGN_IDENTITY`.
+### Helper dùng chung
 
-Trên Windows x64, chạy `bash build-windows.sh` và phân phối cả `kabin.exe` lẫn `Kabin Computer Use.exe` trong cùng thư mục.
+Chạy `wails dev` trong thư mục gốc. Nếu Wails chưa nằm trong PATH trên Mac, dùng `"$(go env GOPATH)/bin/wails" dev`. Để kiểm tra kết nối mà không gửi lệnh điều khiển, chạy `wails dev -appargs "--computer-use-permissions"`. Lệnh in trạng thái rồi thoát.
+
+| Nền tảng | Vị trí cài helper | Bản phát hành |
+| --- | --- | --- |
+| macOS | `~/Applications/Kabin Computer Use.app` | `bash build-macos.sh` tạo `build/release/kabin.app` và `kabin.app.sig` |
+| Windows x64 | `%LOCALAPPDATA%\Kabin\Computer Use\Kabin Computer Use.exe` | `bash build-windows.sh` tạo `build/bin/kabin.exe` và `kabin.exe.sig` |
+
+Kabin cài helper khi kết nối lần đầu. Giữ tệp chữ ký `.sig` cạnh ứng dụng chính. Chỉ cấp Trợ năng cho helper trên Mac. Kiểm tra bằng `build/release/kabin.app/Contents/MacOS/kabin --computer-use-permissions`. Trên Windows, chạy `.\build\bin\kabin.exe --computer-use-permissions` trong phiên desktop đã mở khóa. Khi thoát hoặc biên dịch lại Kabin, phiên điều khiển kết thúc. Các thao tác đang dở không được tự động phát lại.
+
+Wails chạy `cmd/kabin-helper-build` trước và sau khi biên dịch. Khóa Ed25519 riêng của máy build nằm ở `~/Library/Application Support/Kabin/build/host.ed25519` hoặc `%APPDATA%\Kabin\build\host.ed25519`. Giữ khóa này riêng tư, không đưa vào Git hay gói phát hành. Chỉ chạy mã tin cậy trên tài khoản build vì tiến trình đọc được khóa có thể ký bản Kabin mới. Các bản dùng chung phải cùng khóa build và cùng gói helper. Khi phát hành từ CI, giữ ổn định khóa và gói helper giữa các lần phát hành. Không chia sẻ khóa phát hành cho máy dev.
+
+Khi sửa React, Go backend hoặc bộ lập kế hoạch, giữ nguyên `build/.computer-use/`. Để cập nhật chính mã native, giao thức hoặc helper, thoát Kabin, di chuyển thư mục cache `build/.computer-use/darwin` hoặc `build/.computer-use/windows` sang nơi dự phòng và chạy lại build. Kiểm tra bản mới trước khi di chuyển bản helper đã cài ra khỏi vị trí trên để cho phép cài mới. Kabin từ chối ghi đè khi phát hiện bản khác. Chữ ký ad hoc có thể khiến macOS yêu cầu cấp lại Trợ năng khi thay chính helper. Để phát hành trên Mac, dùng cùng danh tính Developer ID Application qua `KABIN_MAC_SIGN_IDENTITY` từ lần build đầu.
+
+### Kiểm thử
 
 Từ thư mục gốc, kiểm tra backend bằng `go test -race ./...` và `go vet ./...`. Trong `frontend`, chạy `npm test` và `npm run build`. Sau khi build, đặt biến môi trường `KABIN_TEST_CHROME` thành đường dẫn tới Chrome và chạy lệnh sau từ thư mục gốc.
 

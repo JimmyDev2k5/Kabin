@@ -8,5 +8,14 @@
   "frontend:dev:serverUrl": "auto",
   "author": {
     "name": "Kabin"
+  },
+  "runNonNativeBuildHooks": true,
+  "preBuildHooks": {
+    "darwin/*": "go run ../../cmd/kabin-helper-build prepare ${platform}",
+    "windows/*": "go run ../../cmd/kabin-helper-build prepare ${platform}"
+  },
+  "postBuildHooks": {
+    "darwin/*": "go run ../../cmd/kabin-helper-build sign ${platform} ${bin}",
+    "windows/*": "go run ../../cmd/kabin-helper-build sign ${platform} ${bin}"
   }
 }

@@ -1,5 +1,7 @@
 # Go & Wails
 build/bin/
+/build/.computer-use/
+/build/release/
 /build/windows/info.json
 /build/windows/wails.exe.manifest
 /frontend/package.json.md5

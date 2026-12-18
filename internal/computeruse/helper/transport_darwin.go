@@ -15,19 +15,18 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/unix"
+	"kabin/internal/computeruse/hostauth"
 )
 
 // Use Launch Services rather than forking the UI agent as a CLI. The
 // Accessibility prompt belongs to the agent's own application bundle.
 func connect() (io.ReadWriteCloser, error) {
-	exe, e := os.Executable()
+	bundle, e := ensureInstalled()
 	if e != nil {
 		return nil, e
 	}
-	contents := filepath.Dir(filepath.Dir(exe))
-	bundle := filepath.Join(contents, "Helpers", Name+".app")
-	target := filepath.Join(bundle, "Contents", "MacOS", Name)
-	if _, e = os.Stat(target); e != nil {
+	target := filepath.Join(bundle, agentBinary)
+	if exec.Command("/usr/bin/codesign", "--verify", "--strict", bundle).Run() != nil {
 		return nil, ErrHelper
 	}
 	dir, e := os.MkdirTemp("/tmp", "kabin-cu-")
@@ -49,7 +48,7 @@ func connect() (io.ReadWriteCloser, error) {
 	if e != nil {
 		return nil, ErrHelper
 	}
-	if !peerMatches(c, target) {
+	if peerPath(c) != target || !validPeer(c, `identifier "com.kabin.computeruse"`) {
 		c.Close()
 		return nil, ErrHelper
 	}
@@ -57,10 +56,10 @@ func connect() (io.ReadWriteCloser, error) {
 }
 
 // Check both ends using kernel-provided identity, never a PID from argv.
-func peerMatches(c *net.UnixConn, expected string) bool {
+func peerPath(c *net.UnixConn) string {
 	raw, e := c.SyscallConn()
 	if e != nil {
-		return false
+		return ""
 	}
 	var pid int
 	err := raw.Control(func(fd uintptr) {
@@ -70,14 +69,13 @@ func peerMatches(c *net.UnixConn, expected string) bool {
 		}
 	})
 	if err != nil || pid <= 0 {
-		return false
+		return ""
 	}
 	var b [C.PROC_PIDPATHINFO_MAXSIZE]byte
 	if C.proc_pidpath(C.int(pid), unsafe.Pointer(&b[0]), C.uint(len(b))) <= 0 {
-		return false
+		return ""
 	}
-	actual := unix.ByteSliceToString(b[:])
-	return actual == expected
+	return unix.ByteSliceToString(b[:])
 }
 
 func ConnectHost(path string) (*net.UnixConn, error) {
@@ -85,17 +83,17 @@ func ConnectHost(path string) (*net.UnixConn, error) {
 	if e != nil {
 		return nil, e
 	}
-	// Only the packaged Kabin host may drive this copy of the agent.
-	contents := filepath.Clean(filepath.Join(filepath.Dir(exe), "../../../.."))
-	if exe != filepath.Join(contents, "Helpers", Name+".app", "Contents", "MacOS", Name) {
+	bundle, err := installPath()
+	if err != nil || exe != filepath.Join(bundle, agentBinary) {
 		return nil, ErrHelper
 	}
-	host := filepath.Join(contents, "MacOS", "kabin")
 	c, e := net.DialUnix("unix", nil, &net.UnixAddr{Net: "unix", Name: path})
 	if e != nil {
 		return nil, e
 	}
-	if !peerMatches(c, host) || !validHost(host) {
+	host := peerPath(c)
+	if host == "" || filepath.Base(filepath.Dir(host)) != "MacOS" || !hostauth.Verify(host) ||
+		!validPeer(c, `identifier "com.kabin.desktop"`) {
 		c.Close()
 		return nil, ErrHelper
 	}

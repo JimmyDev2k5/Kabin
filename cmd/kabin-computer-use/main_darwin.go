@@ -30,7 +30,6 @@ static void serveUI(void){
 */
 import "C"
 import (
-	"fmt"
 	"kabin/internal/computeruse/helper"
 	"os"
 	"runtime"
@@ -39,10 +38,6 @@ import (
 func init() { runtime.LockOSThread() }
 func main() {
 	if len(os.Args) != 3 {
-		return
-	}
-	if os.Args[1] == "--digest" && helper.HostDigest == "" {
-		fmt.Println(helper.Digest(os.Args[2]))
 		return
 	}
 	if os.Args[1] != "--session" {

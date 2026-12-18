@@ -3,7 +3,6 @@ package native
 import (
 	"errors"
 	"golang.org/x/sys/windows"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -36,6 +35,7 @@ func input() uint32 {
 	}
 	return v[1]
 }
+func YieldAfterMinimize() {} // Windows transfers focus when minimizing.
 func Ready() bool {
 	h := ui("OpenInputDesktop", 0, 0, 1)
 	if h == 0 {
@@ -49,7 +49,7 @@ type winPanel struct {
 	target                            atomic.Pointer[pointerTarget]
 	cmd                               atomic.Int32
 	button, window                    uintptr
-	status                            string
+	phase                             CursorPhase
 	scale                             float64
 	last                              atomic.Uint32
 	closing, paused, changed, revoked atomic.Bool
@@ -128,7 +128,7 @@ func (p *winPanel) run(ok chan bool, text string) {
 	width := ui("GetSystemMetrics", 0)
 	p.scale = min(max(1, float64(ui("GetDpiForSystem"))/96), float64(width-16)/panelWidth)
 	dip := func(n int) uintptr { return uintptr(px(n, p.scale)) }
-	p.status = text
+	p.phase = CursorHidden
 	p.window = create(0x08000088, "STATIC", "Kabin · Computer Use", 0x82000000, (width-dip(panelWidth))/2, dip(14), dip(panelWidth), dip(panelHeight), 0, 0)
 	if p.window == 0 {
 		ok <- false
@@ -148,7 +148,7 @@ func (p *winPanel) run(ok chan bool, text string) {
 	if r != 0 {
 		ui("SetWindowRgn", p.window, r, 1)
 	}
-	ui("ShowWindow", p.window, 4)
+	ui("ShowWindow", p.window, 0)
 	p.last.Store(input())
 	p.health.Store(time.Now().UnixMilli())
 	ok <- true
@@ -161,7 +161,7 @@ func (p *winPanel) run(ok chan bool, text string) {
 		}
 		now := time.Now()
 		if now.After(nextFrame) {
-			visual.refresh(p.paused.Load() || p.revoked.Load())
+			visual.refresh(p.phase == CursorHidden || p.paused.Load() || p.revoked.Load())
 			nextFrame = nextFrame.Add(time.Second / 60)
 			if nextFrame.Before(now) {
 				nextFrame = now.Add(time.Second / 60)
@@ -180,7 +180,7 @@ func (p *winPanel) Event() int {
 	if n == Stop {
 		return Stop
 	}
-	if time.Now().UnixMilli()-p.health.Load() > 300 || !Ready() || ui("IsWindowVisible", p.window) == 0 {
+	if time.Now().UnixMilli()-p.health.Load() > 300 || !Ready() || ui("IsWindow", p.window) == 0 {
 		return Lost
 	}
 	v := input()
@@ -195,18 +195,41 @@ func (p *winPanel) Event() int {
 	}
 	return Idle
 }
-func (p *winPanel) Update(text string, paused bool) {
+func (p *winPanel) Update(phase CursorPhase) {
 	p.invoke(func() {
-		p.status = text
-		if p.paused.Swap(paused) != paused {
-			label := "Tạm dừng"
-			if paused {
-				label = "Tiếp tục"
-			}
-			ui("SetWindowTextW", p.button, uintptr(unsafe.Pointer(str(label))))
-			ui("InvalidateRect", p.button, 0, 0)
+		p.phase = phase
+		if phase == CursorOpen || phase == CursorHidden {
+			p.target.Store(nil)
 		}
-		ui("SetWindowTextW", p.window, uintptr(unsafe.Pointer(str("Computer Use · "+text))))
+		paused := phase == CursorPaused
+		if p.paused.Swap(paused) == paused {
+			return
+		}
+		if !paused {
+			ui("ShowWindow", p.window, 0)
+			return
+		}
+		ui("SetWindowTextW", p.button, uintptr(unsafe.Pointer(str("Tiếp tục"))))
+		// Show the compact controls next to the last target only on takeover.
+		var m struct {
+			size         uint32
+			bounds, work windows.Rect
+			flags        uint32
+		}
+		m.size = uint32(unsafe.Sizeof(m))
+		handle := ui("MonitorFromWindow", ui("GetForegroundWindow"), 1)
+		if ui("GetMonitorInfoW", handle, uintptr(unsafe.Pointer(&m))) != 0 {
+			w, h := int32(px(panelWidth, p.scale)), int32(px(panelHeight, p.scale))
+			x, y := m.work.Right-w-24, m.work.Bottom-h-24
+			if t := p.target.Load(); t != nil {
+				x = t.point.X + 16
+				y = t.point.Y + 24
+			}
+			x = max(m.work.Left, min(x, m.work.Right-w))
+			y = max(m.work.Top, min(y, m.work.Bottom-h))
+			ui("SetWindowPos", p.window, ^uintptr(0), uintptr(x), uintptr(y), 0, 0, 0x11)
+		}
+		ui("ShowWindow", p.window, 4)
 		ui("InvalidateRect", p.window, 0, 0)
 	})
 }
@@ -241,30 +264,6 @@ func processPath(pid uint32) string {
 	}
 	return strings.ToLower(windows.UTF16ToString(b[:n]))
 }
-func (System) Launch(path string) error {
-	sys, e := windows.GetSystemDirectory()
-	if e != nil {
-		return e
-	}
-	cmd := exec.Command(filepath.Join(sys, "notepad.exe"))
-	if path != "" {
-		cmd.Args = append(cmd.Args, path)
-	}
-	if p := panel.Load(); p == nil || p.revoked.Load() || p.cmd.Load() != 0 || !Ready() {
-		return ErrRevoked
-	}
-	if e = cmd.Start(); e != nil {
-		return e
-	}
-	go cmd.Wait()
-	for i := 0; i < 40; i++ {
-		if editorPID() != 0 {
-			return nil
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return errEditor
-}
 
 type comObject struct{ vt *[50]uintptr }
 
@@ -275,10 +274,8 @@ func (c *comObject) call(index int, a ...uintptr) bool {
 }
 func (c *comObject) release() { c.call(2) }
 
-// UIAutomationClient.h IUIAutomation, IUIAutomationElement and TextPattern.
-func (System) Inspect() (string, error)         { return inspectEditor(false) }
-func (System) InspectDocument() (string, error) { return inspectEditor(true) }
-func inspectEditor(whole bool) (string, error) {
+// Read back the disposable test document via IUIAutomationTextPattern.
+func (System) InspectDocument() (string, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	p := panel.Load()
@@ -287,20 +284,12 @@ func inspectEditor(whole bool) (string, error) {
 	if pid == 0 || p == nil || p.revoked.Load() || !Ready() || hwnd == 0 || ui("GetLastActivePopup", hwnd) != hwnd {
 		return "", errEditor
 	}
-	ole := windows.NewLazySystemDLL("ole32.dll")
-	hr, _, _ := ole.NewProc("CoInitializeEx").Call(0, 0)
-	if int32(hr) < 0 {
+	client := automationClient()
+	if client == nil {
 		return "", errEditor
 	}
-	defer ole.NewProc("CoUninitialize").Call()
-	cls, _ := windows.GUIDFromString("{FF48DBA4-60EF-4201-AA87-54103EEF594E}")
-	iid, _ := windows.GUIDFromString("{30CBE57D-D9D0-452A-AB13-7AC5AC4825EE}")
-	var client, el, pattern, ranges, r *comObject
-	hr, _, _ = ole.NewProc("CoCreateInstance").Call(uintptr(unsafe.Pointer(&cls)), 0, 1, uintptr(unsafe.Pointer(&iid)), uintptr(unsafe.Pointer(&client)))
-	if int32(hr) < 0 || client == nil {
-		return "", errEditor
-	}
-	defer client.release()
+	defer closeAutomation(client)
+	var el, pattern, r *comObject
 	if !client.call(8, uintptr(unsafe.Pointer(&el))) || el == nil {
 		return "", errEditor
 	}
@@ -316,20 +305,8 @@ func inspectEditor(whole bool) (string, error) {
 	if p.revoked.Load() || ui("GetForegroundWindow") != hwnd {
 		return "", errEditor
 	}
-	if whole {
-		// IUIAutomationTextPattern::get_DocumentRange
-		if !pattern.call(7, uintptr(unsafe.Pointer(&r))) || r == nil {
-			return "", errEditor
-		}
-	} else {
-		if !pattern.call(5, uintptr(unsafe.Pointer(&ranges))) || ranges == nil {
-			return "", errEditor
-		}
-		defer ranges.release()
-		var count uint32
-		if !ranges.call(3, uintptr(unsafe.Pointer(&count))) || count != 1 || !ranges.call(4, 0, uintptr(unsafe.Pointer(&r))) || r == nil {
-			return "", errEditor
-		}
+	if !pattern.call(7, uintptr(unsafe.Pointer(&r))) || r == nil {
+		return "", errEditor
 	}
 	defer r.release()
 	if p.revoked.Load() {

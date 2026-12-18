@@ -921,5 +921,5 @@
     return { title: clean(document.title, 180), text: visibleText() };
   }
 
-  globalThis.kabinBrowserPage = { read, observe, observeNext, preview, apply, clearPointer, beginRun, previewVisuals, showRunVisuals, setStage, endRun };
+  globalThis.kabinBrowserPage = { dom: {pageRoots, visible, hitPoint, focusedElement}, read, observe, observeNext, preview, apply, clearPointer, beginRun, previewVisuals, showRunVisuals, setStage, endRun };
 })();

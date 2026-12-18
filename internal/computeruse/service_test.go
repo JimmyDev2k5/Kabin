@@ -6,25 +6,21 @@ import (
 	"kabin/internal/computeruse/native"
 	"kabin/internal/control"
 	"kabin/internal/store"
-	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-type fakeDevice struct{ calls, event atomic.Int32 }
+type fakeDevice struct{ event atomic.Int32 }
 
 func (f *fakeDevice) Open(string) (native.Panel, error) { return f, nil }
 func (f *fakeDevice) Event() int                        { return int(f.event.Swap(0)) }
-func (f *fakeDevice) Update(string, bool)               {}
+func (f *fakeDevice) Update(native.CursorPhase)         {}
 func (f *fakeDevice) Close()                            {}
-func (f *fakeDevice) Launch(string) error               { f.calls.Add(1); return nil }
-func (f *fakeDevice) Inspect() (string, error)          { return "Xin chào", nil }
 func (f *fakeDevice) Connected() bool                   { return true }
-func (f *fakeDevice) ReadSelection(context.Context, string, string) (string, error) {
-	return "Một hai ba", nil
+func (f *fakeDevice) Applications() []native.Application {
+	return []native.Application{{Key: "chrome", Name: "Chrome", Path: "/test/Chrome.app"}}
 }
 func setup(t *testing.T) (*Service, *fakeDevice, Request) {
 	t.Helper()
@@ -40,8 +36,13 @@ func setup(t *testing.T) (*Service, *fakeDevice, Request) {
 	f := &fakeDevice{}
 	key := make([]byte, 32)
 	rand.Read(key)
-	s := &Service{DB: db, Gate: control.New(db, key), Device: f, Web: f, Directory: dir, Key: key}
+	s := &Service{DB: db, Gate: control.New(db, key), Device: f, Web: f, Key: key}
 	t.Cleanup(func() { s.StopFor(""); db.Close() })
+	if e = db.SaveComputerPreferences(context.Background(), store.ComputerPreferences{
+		Allowed: map[string]bool{"editor": true, "chrome": true, "paint": true, "word": true},
+	}); e != nil {
+		t.Fatal(e)
+	}
 	if e = s.Enable(true); e != nil {
 		t.Fatal(e)
 	}
@@ -61,7 +62,7 @@ func waitPhase(t *testing.T, s *Service, phase string) *Snapshot {
 	return nil
 }
 func TestReplayAfterTakeover(t *testing.T) {
-	s, f, r := setup(t)
+	s, f, r := liveSetup(t)
 	f.event.Store(native.Takeover)
 	v, e := s.Start(r)
 	if e != nil {
@@ -72,22 +73,24 @@ func TestReplayAfterTakeover(t *testing.T) {
 		t.Fatal("stale resume")
 	}
 	time.Sleep(330 * time.Millisecond)
-	if f.calls.Load() != 0 {
+	if len(f.actions) != 0 {
 		t.Fatal("dispatch while paused")
 	}
 	if e = s.Control(v.ID, "resume", snap.Revision, ""); e != nil {
 		t.Fatal(e)
 	}
+	approveLive(t, s)
 	waitPhase(t, s, "Done")
 	dup, e := s.Start(r)
-	if e != nil || dup.ID != v.ID || f.calls.Load() != 1 {
+	if e != nil || dup.ID != v.ID || len(f.actions) != 2 {
 		t.Fatal(e, dup)
 	}
-	r.Prompt = "Save other.txt: unsafe"
+	original := r.Prompt
+	r.Prompt = "different"
 	if _, e = s.Start(r); e == nil {
 		t.Fatal("changed retry")
 	}
-	r.Prompt = "Mở " + native.Editor
+	r.Prompt = original
 	if _, e = s.DB.DeleteConversation(context.Background(), v.Conversation); e != nil {
 		t.Fatal(e)
 	}
@@ -95,63 +98,48 @@ func TestReplayAfterTakeover(t *testing.T) {
 		t.Fatal("recreated deleted turn")
 	}
 }
-func TestChromeReport(t *testing.T) {
-	s, f, r := setup(t)
-	r.Prompt = "Lưu tin.txt từ vùng chọn https://example.org/"
-	if Route(r) != "mixed" {
-		t.Fatal("route")
-	}
-	v, e := s.Start(r)
-	if e != nil {
-		t.Fatal(e)
-	}
-	waitPhase(t, s, "Done")
-	b, e := os.ReadFile(filepath.Join(s.Directory, "tin.txt"))
-	if string(b) != "Một hai ba" || e != nil || f.calls.Load() != 1 {
-		t.Fatal(string(b), e)
-	}
-	h, e := s.DB.ChatHistory(context.Background(), v.Conversation, 0, 5)
-	if e != nil || len(h.Turns) != 1 || len(h.Turns[0].Replies) != 1 || !strings.Contains(h.Turns[0].Replies[0].Text, "tin.txt") {
-		t.Fatal(h, e)
-	}
-}
 func TestApprovalCannotTransfer(t *testing.T) {
-	s, f, r := setup(t)
-	r.Prompt = "Ghi đè note.txt: new"
-	path := filepath.Join(s.Directory, "note.txt")
-	if e := os.WriteFile(path, []byte("old"), 0600); e != nil {
-		t.Fatal(e)
+	s, d, r := liveSetup(t)
+	var minimized atomic.Bool
+	s.Compact = func(hide bool) {
+		if hide {
+			minimized.Store(true)
+		}
 	}
-	v, e := s.Start(r)
-	if e != nil {
-		t.Fatal(e)
+	v, err := s.Start(r)
+	if err != nil {
+		t.Fatal(err)
 	}
 	a := waitPhase(t, s, "approval")
-	if e = s.Control(v.ID, "allow", a.Revision, "wrong"); e == nil {
+	if s.Control(v.ID, "allow", a.Revision, "wrong") == nil || s.Control(v.ID, "allow", a.Revision-1, a.Approval) == nil {
 		t.Fatal("accepted stale decision")
 	}
-	if e = os.WriteFile(path, []byte("user edit"), 0600); e != nil {
-		t.Fatal(e)
-	}
-	if e = s.Control(v.ID, "allow", a.Revision, a.Approval); e != nil {
-		t.Fatal(e)
+	if err = s.Control(v.ID, "deny", a.Revision, a.Approval); err != nil {
+		t.Fatal(err)
 	}
 	waitPhase(t, s, "Failed")
-	b, _ := os.ReadFile(path)
-	if string(b) != "user edit" || f.calls.Load() != 0 {
-		t.Fatal("changed target lost")
+	if minimized.Load() {
+		t.Fatal("Chat was minimized before the user allowed the task")
+	}
+	if d.reads != 0 || len(d.actions) > 0 {
+		t.Fatal("read or acted without approval")
 	}
 }
 func TestExcluded(t *testing.T) {
-	s, _, r := setup(t)
-	for _, r.Prompt = range []string{"Mở Terminal", "Save ../escape.txt: no", "Send to QA", "Lưu x.txt từ vùng chọn https://u:p@example.org", "Tóm tắt vùng chọn " + native.Editor, "Mở " + native.Editor + " && whoami"} {
+	s, _, r := liveSetup(t)
+	for _, r.Prompt = range []string{"", "   ", "mật khẩu của tôi", "abc\x00def", "API key", "security code"} {
 		if _, e := s.Start(r); e == nil {
 			t.Fatal("unexpected admission", r.Prompt)
 		}
 	}
+	r.Explicit = false
+	r.Prompt = "Mở TextEdit"
+	if _, e := s.Start(r); e == nil {
+		t.Fatal("implicit grant")
+	}
 }
 func TestStopBeforeLaunch(t *testing.T) {
-	s, f, r := setup(t)
+	s, f, r := liveSetup(t)
 	v, e := s.Start(r)
 	if e != nil {
 		t.Fatal(e)
@@ -160,7 +148,7 @@ func TestStopBeforeLaunch(t *testing.T) {
 		t.Fatal(e)
 	}
 	waitPhase(t, s, "Cancelled")
-	if f.calls.Load() != 0 {
+	if len(f.actions) != 0 {
 		t.Fatal("issued input after Stop")
 	}
 }

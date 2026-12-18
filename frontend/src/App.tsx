@@ -96,6 +96,10 @@ const workspaceViews: { id: ActiveTab; label: Message; icon: IconName }[] = [
 
 const chatSelectionKey = 'kabin.chat.lastSelection';
 const browserUpdateKey = 'kabin.chat.lastBrowserImport';
+// Some desktop webviews expose getRandomValues but omit randomUUID on custom URL schemes.
+const computerRequestId = () => typeof crypto.randomUUID === 'function'
+  ? crypto.randomUUID()
+  : Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 const draftScope = (projectId: string | null, conversationId: string | null) =>
   `${projectId ?? 'no-project'}/${conversationId ?? 'new'}`;
 
@@ -183,7 +187,10 @@ export function App() {
     }
   }, []);
   const [desktop, setDesktop] = useState<main.ComputerReadiness | null>(null);
-  const [explicit, setExplicit] = useState(false);
+  const composerTool = useKabinStore((s) => s.composerTool);
+  const setComposerTool = useKabinStore((s) => s.setComposerTool);
+  const explicit = composerTool === 'computer' && !selectedProjectId;
+  const forceBrowser = composerTool === 'browser';
   const [browserTask, setBrowserTask] = useState<BrowserTask | null>(null);
   const [preferences, setPreferences] = usePromptPreferences();
   const scope = draftScope(selectedProjectId, activeConversationId);
@@ -390,6 +397,7 @@ export function App() {
           setActiveTab('chat');
           reloadChat();
         } else {
+          if (sendingScopes.current.has(draftScope(state.selectedProjectId, state.activeConversationId))) return;
           selectConversation(conversation);
         }
         seen = key;
@@ -519,7 +527,6 @@ export function App() {
     }
   };
 
-  const [forceBrowser, setForceBrowser] = useState(false);
   useEffect(() => {
     let alive = true;
     const api = getAppBridge();
@@ -550,8 +557,7 @@ export function App() {
     const api = getAppBridge();
     if (key === 'enabled') {
       await api.SetComputerUseEnabled!(value);
-      setForceBrowser(false);
-      setExplicit(value && !selectedProjectId);
+      setComposerTool(value && !selectedProjectId ? 'computer' : 'auto');
     } else {
       await api.SetComputerPreference!(key, value);
     }
@@ -597,35 +603,32 @@ export function App() {
       const proj = projects.find((p) => p.id === selectedProjectId);
       let res: SendPromptResult;
       try {
-        if (!clarificationRunId && !retry && !forceBrowser && desktop?.enabled && prompt) {
-          if (explicit && (sentAttachments.length || proj)) throw new Error(language === 'vi'
+        if (!clarificationRunId && !retry && explicit && desktop?.enabled && prompt) {
+          if (sentAttachments.length || proj) throw new Error(language === 'vi'
             ? 'Dùng Computer Use trong Chat không có dự án và tệp đính kèm.' : 'Use Computer Use in General Chat without attachments.');
-          if (!proj && !sentAttachments.length) {
-            const agent = composerCliIds.length === 1 ? composerCliIds[0] : '';
-            const previous = submission.current;
-            const req = previous?.prompt === prompt && previous.conversationId === (activeConversationId ?? '') ? previous : {
-              prompt, agent, generation: (await bridge.GetComputerUseReadiness!()).generation, explicit,
-              conversationId: activeConversationId ?? '', id: crypto.randomUUID(), locale: language,
-              model: preferences[agent]?.model ?? '', effort: preferences[agent]?.effort ?? '',
-            };
-            if (previous === req || await bridge.RouteComputerPrompt!(req) !== 'existing') {
-              submission.current = req;
-              let task;
-              try { task = await bridge.StartComputerTask!(req); }
-              catch (err) {
-                if (typeof err === 'string') submission.current = null;
-                throw err;
-              }
-              submission.current = null;
-              setComputer(task);
-              setExplicit(false);
-              setDrafts(saved => saved[scope]?.text.trim() === prompt ? { ...saved, [scope]: { text: '' } } : saved);
-              await refreshConversations().catch(console.warn);
-              const next = useKabinStore.getState();
-              const target = next.conversations.find(c => c.id === task.conversationId);
-              if (target && draftScope(next.selectedProjectId, next.activeConversationId) === scope) selectConversation(target);
-              return;
+          const agent = composerCliIds.length === 1 ? composerCliIds[0] : '';
+          const previous = submission.current;
+          const req = previous?.prompt === prompt && previous.conversationId === (activeConversationId ?? '') ? previous : {
+            prompt, agent, generation: (await bridge.GetComputerUseReadiness!()).generation, explicit,
+            conversationId: activeConversationId ?? '', id: computerRequestId(), locale: language,
+            model: preferences[agent]?.model ?? '', effort: preferences[agent]?.effort ?? '',
+          };
+          if (previous === req || await bridge.RouteComputerPrompt!(req) !== 'existing') {
+            submission.current = req;
+            let task;
+            try { task = await bridge.StartComputerTask!(req); }
+            catch (err) {
+              if (typeof err === 'string') submission.current = null;
+              throw err;
             }
+            submission.current = null;
+            setComputer(task);
+            setDrafts(saved => saved[scope]?.text.trim() === prompt ? { ...saved, [scope]: { text: '' } } : saved);
+            await refreshConversations().catch(console.warn);
+            const next = useKabinStore.getState();
+            const target = next.conversations.find(c => c.id === task.conversationId);
+            if (target && draftScope(next.selectedProjectId, next.activeConversationId) === scope) selectConversation(target, 'send');
+            return;
           }
         }
         if (!clarificationRunId && !retry && prompt && sentAttachments.length === 0) {
@@ -646,7 +649,7 @@ export function App() {
             const next = useKabinStore.getState();
             const created = next.conversations.find((entry) => entry.id === task.conversationId);
             if (follow && created && next.activeConversationId === activeConversationId &&
-                (!selectedProjectId || next.selectedProjectId === selectedProjectId)) selectConversation(created);
+                (!selectedProjectId || next.selectedProjectId === selectedProjectId)) selectConversation(created, 'send');
             return;
           }
         }
@@ -890,9 +893,9 @@ export function App() {
           onComputer={handleComputer}
           onToggleComputer={toggleComputer}
           onComputerSettings={() => setComputerSettings(true)}
-          onExplicit={() => { setExplicit(prev => !prev); setForceBrowser(false); }}
+          onExplicit={() => setComposerTool(explicit ? 'auto' : 'computer')}
           forceBrowser={forceBrowser}
-          onToggleForceBrowser={() => { setExplicit(false); setForceBrowser(prev => !prev); }}
+          onToggleForceBrowser={() => setComposerTool(forceBrowser ? 'auto' : 'browser')}
           onShowBrowserPermission={async (id) => { await getAppBridge().ShowBrowserPermission?.(id); }}
           onResolveBrowserPermission={async (id, decision) => { await getAppBridge().ResolveBrowserPermission?.(id, decision); }}
           draft={draft}

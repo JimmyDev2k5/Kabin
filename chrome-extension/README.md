@@ -12,7 +12,7 @@ Nếu Chrome còn chạy 0.9.0 và bạn đã thay các tệp tiện ích trong 
 
 Khi đóng gói từ mã nguồn, chạy `./build-macos.sh` hoặc `./build-windows.sh` trong Bash để nhúng cầu nối đúng nền tảng. Bản phát triển không có thẻ `bundledhost` sẽ bỏ qua bước tự cập nhật.
 
-Xem [hướng dẫn Computer Use](../docs/computer-use.md) để thử luồng chuyển vùng chọn sang tệp văn bản.
+Xem [hướng dẫn Computer Use](../docs/computer-use.md) để điều khiển tab được cấp quyền bằng ngôn ngữ tự nhiên.
 
 ## Dùng popup trên tab đang mở
 

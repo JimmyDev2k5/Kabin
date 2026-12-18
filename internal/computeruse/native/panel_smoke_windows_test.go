@@ -15,12 +15,12 @@ func TestPanelSmoke(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer p.Close()
-	p.Update("Kiểm tra Computer Use", false)
+	p.Update(CursorRead)
 	time.Sleep(350 * time.Millisecond)
 	if p.Event() == Lost {
 		t.Fatal("lost panel")
 	}
-	p.Update("Tạm dừng", true)
+	p.Update(CursorPaused)
 	time.Sleep(80 * time.Millisecond)
 	bar := p.(*winPanel)
 	if !bar.invoke(func() {
@@ -44,7 +44,7 @@ func TestPanelSmoke(t *testing.T) {
 	}) || p.Event() != Resume {
 		t.Fatal("resume button")
 	}
-	p.Update("Tiếp tục", false)
+	p.Update(CursorThink)
 	if !bar.invoke(func() { ui("SendMessageW", ui("GetDlgItem", bar.window, 2), 0xf5, 0, 0) }) || p.Event() != Stop {
 		t.Fatal("stop button")
 	}

@@ -707,7 +707,9 @@ async function guarded(m) {
     await chrome.tabs.sendMessage(bound.tab, {type:'kabin_clear', binding:m.binding},
       {documentId:bound.documentId}).catch(() => {});
   }
-  const settled = (m.binding && !current.delegated) || await proof(m);
+  // A synchronous click receipt is final even if the click navigated away
+  // before the second message could reach the old document.
+  const settled = (m.binding && !current.delegated) || current.clickReceipt || await proof(m);
   if (current.cancelled) result = {status:'error',message:'Đã ngắt thao tác.'};
   last = { ...identity, settled, delegated: Boolean(current.delegated) };
   current = undefined;
@@ -716,15 +718,37 @@ async function guarded(m) {
 }
 
 async function mixed(m) {
-  const url = new URL(m.url);
+  const ui = ['mixed_ui_bind','mixed_ui_observe','mixed_ui_click','mixed_ui_fill'].includes(m.command);
+  const queryTab=async()=> (await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0];
+  let tab=ui ? await queryTab() : undefined;
+  // A full navigation can take longer than the desktop's first check.
+  // Wait only on the original tab after an acknowledged click.
+  if (m.command==='mixed_ui_observe' && bound?.follow && bound.binding===m.binding) {
+    for (let n=0;n<25 && tab?.id===bound.tab && (tab.pendingUrl || tab.status==='loading');n++) {
+      live(m);
+      await new Promise(resolve=>setTimeout(resolve,100));
+      tab=await queryTab();
+    }
+  }
+  const url = new URL(ui ? tab?.url : m.url);
+  if (ui && (url.protocol!=='https:' || m.url || Boolean(m.prompt)!==(m.command==='mixed_ui_fill')))
+    throw new Error('Invalid window action');
   if (!m.binding || !['https:', 'http:'].includes(url.protocol) || url.username || url.password ||
       !await chrome.permissions.contains(sitePermissions(url))) throw new Error('Cần quyền truy cập trang đã chọn.');
-  const [tab] = await chrome.tabs.query({active:true, lastFocusedWindow:true});
+  if (!ui) tab=await queryTab();
   if (!tab || !(await chrome.windows.get(tab.windowId)).focused || !tab.active || tab.incognito || tab.url !== url.href || tab.pendingUrl || tab.status !== 'complete') {
     throw new Error('Hãy chọn đúng tab Chrome đã cấp quyền.');
   }
   live(m);
-  if (m.command === 'mixed_bind') {
+  let follow=false;
+  if (ui && m.command!=='mixed_ui_bind') {
+    if (!bound || bound.binding!==m.binding || bound.taskId!==m.taskId || tab.id!==bound.tab ||
+        tab.windowId!==bound.window || bound.origin!==url.origin || !m.challenge) throw new Error('Page changed');
+    follow=m.command==='mixed_ui_observe' && bound.follow && bound.href!==url.href && !await proof(m);
+    bound.follow=false;
+    live(m);
+  }
+  if (m.command === 'mixed_bind' || m.command==='mixed_ui_bind' || follow) {
     current.delegated = true;
     const [frame] = await chrome.scripting.executeScript({
       target:{tabId:tab.id}, args:[m.binding,url.href],
@@ -743,12 +767,46 @@ async function mixed(m) {
     });
     if (!frame?.documentId || frame.result !== m.binding || frame.frameId !== 0) throw new Error('Không xác minh được trang.');
     bound = {binding:m.binding,taskId:m.taskId,tab:tab.id,window:tab.windowId,documentId:frame.documentId};
-    return {status:'ready'};
+    if (ui) bound.origin=url.origin;
+    if (!follow) return {status:'ready',message:ui?url.origin:undefined};
   }
   if (!bound || tab.id !== bound.tab || tab.windowId !== bound.window || !await proof(m)) throw new Error('Tab đã thay đổi.');
   live(m);
   current.delegated = true;
   const target = {tabId:tab.id,documentIds:[bound.documentId]};
+  if (ui) {
+    const verb=m.command.slice('mixed_ui_'.length);
+    if (verb==='observe') {
+      if (!bound.installed) {
+        await chrome.scripting.executeScript({target,files:['page.js','computer-page.js']});
+        bound.installed=true;
+      }
+    } else if (bound.revision!==m.challenge || bound.href!==url.href || !/^(0|[1-9]\d?)$/.test(m.label)) {
+      throw new Error('Expired control');
+    }
+    bound.revision=undefined;
+    await popupTab(tab.id,url.href);
+    if (!(await chrome.windows.get(tab.windowId)).focused ||
+        !await chrome.permissions.contains(sitePermissions(url))) throw new Error('Target lost');
+    live(m);
+    const result=await chrome.tabs.sendMessage(tab.id,{type:'kabin_ui',url:url.href,
+      binding:m.binding,revision:m.challenge,verb,index:Number(m.label),text:m.prompt},
+      {documentId:bound.documentId});
+    if (result?.ok!==true) throw new Error('Control changed');
+    if (verb==='click') {
+      current.clickReceipt=true;
+      bound.follow=true;
+    }
+    live(m);
+    if (verb==='observe') {
+      await popupTab(tab.id,url.href);
+      if (!await chrome.permissions.contains(sitePermissions(url))) throw new Error('Permission lost');
+      bound.revision=m.challenge;
+      bound.href=url.href;
+      return {status:'ready',message:JSON.stringify(result.controls)};
+    }
+    return {status:'ready'};
+  }
   if (m.command === 'mixed_install') {
     const {showCursor} = await chrome.storage.local.get({showCursor:true});
     live(m);
@@ -758,43 +816,25 @@ async function mixed(m) {
     }
     return {status:'ready'};
   }
-  if (['mixed_search_inspect','mixed_search_focus','mixed_search_fill'].includes(m.command)) {
-    const verb = m.command.slice('mixed_search_'.length);
-    const expected = {inspect:undefined,focus:'inspect',fill:'focus'}[verb];
-    if (url.protocol!=='https:' || url.search || url.hash || bound.search!==expected ||
-        Boolean(m.prompt)!==(verb==='fill') || !await chrome.permissions.contains(sitePermissions(url))) {
-      throw new Error('Search action refused');
-    }
+  if (['mixed_dom_list','mixed_dom_inspect','mixed_dom_focus','mixed_dom_fill'].includes(m.command)) {
+    const verb = m.command.slice('mixed_dom_'.length);
+    const expected = {list:undefined,inspect:undefined,focus:'inspect',fill:'focus'}[verb];
+    if (url.protocol !== 'https:' || url.search || url.hash || bound.dom !== expected ||
+        Boolean(m.prompt) !== (verb === 'fill') || (m.label && (verb !== 'inspect' ||
+        typeof m.label !== 'string' || !m.label.trim() || m.label.length > 96)) ||
+        !await chrome.permissions.contains(sitePermissions(url))) throw new Error('DOM action refused');
     live(m);
-    bound.search='spent';
+    bound.dom = 'spent';
     const reply = await chrome.tabs.sendMessage(tab.id,{
-      type:'kabin_search',binding:m.binding,verb,url:url.href,text:m.prompt,
+      type:'kabin_dom',binding:m.binding,verb,url:url.href,label:m.label,text:m.prompt,
     },{documentId:bound.documentId});
-    if (reply?.ok!==true) throw new Error('Search target changed');
+    if (reply?.ok !== true) throw new Error('DOM target changed');
     await popupTab(tab.id,url.href);
     if (!(await chrome.windows.get(tab.windowId)).focused ||
         !await chrome.permissions.contains(sitePermissions(url))) throw new Error('Target lost');
     live(m);
-    bound.search=verb;
-    return {status:'ready'};
-  }
-  if (['mixed_qa_read','mixed_qa_draft','mixed_qa_send'].includes(m.command)) {
-    if (!/^http:\/\/127\.0\.0\.1:\d{4,5}\/$/.test(url.href)) throw new Error('Invalid test page');
-    const verb = m.command.slice('mixed_qa_'.length);
-    if (verb === 'read' ? bound.qa : bound.qa !== (verb === 'draft' ? 'read' : 'draft')) {
-      throw new Error('Unexpected QA step');
-    }
-    if (!await chrome.permissions.contains(sitePermissions(url))) throw new Error('Site permission lost');
-    live(m);
-    // Spend before dispatch. A lost reply never enables a second send.
-    bound.qa = 'spent';
-    const reply = await chrome.tabs.sendMessage(tab.id, {
-      type:'kabin_qa',url:url.href,binding:m.binding,verb,
-    },{documentId:bound.documentId});
-    live(m);
-    if (!reply?.text) throw new Error('QA target changed');
-    bound.qa = verb;
-    return {status:'ready',message:reply.text};
+    bound.dom = verb;
+    return {status:'ready', message:verb === 'list' ? JSON.stringify(reply.controls) : undefined};
   }
   if (m.command !== 'mixed_read') throw new Error('Unsupported');
   const response = await chrome.tabs.sendMessage(tab.id,{type:'kabin_selection',url:url.href,binding:m.binding},{documentId:bound.documentId});

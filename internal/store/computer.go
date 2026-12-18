@@ -26,14 +26,10 @@ func (s *SQLiteStore) EnableComputer(ctx context.Context, on bool) error {
 
 // ComputerPreferences is separate from chat model choices and Browser Use.
 type ComputerPreferences struct {
-	DisableWord       bool `json:"disableWord"`
-	DisableAI         bool `json:"disableAI"`
-	DisableCalculator bool `json:"disableCalculator"`
-	DisablePaint      bool `json:"disablePaint"`
-	DisableExplorer   bool `json:"disableExplorer"`
-	Editor            bool `json:"editor"`
-	Chrome            bool `json:"chrome"`
-	AutoCodex         bool `json:"autoCodex"`
+	Applications map[string]string `json:"applications,omitempty"`
+	Allowed      map[string]bool   `json:"allowed"`
+	DisableAI    bool              `json:"disableAI"`
+	AutoCodex    bool              `json:"autoCodex"`
 }
 
 func (s *SQLiteStore) ComputerPreferences(ctx context.Context) (ComputerPreferences, error) {
@@ -41,13 +37,31 @@ func (s *SQLiteStore) ComputerPreferences(ctx context.Context) (ComputerPreferen
 	if err != nil {
 		return ComputerPreferences{}, err
 	}
-	// Existing installs already have both targets when the master switch is on.
+	p := ComputerPreferences{Allowed: map[string]bool{}}
 	if raw == "" {
-		return ComputerPreferences{Editor: true, Chrome: true}, nil
+		return p, nil
 	}
-	var p ComputerPreferences
-	if err = json.Unmarshal([]byte(raw), &p); err != nil {
+	// Older versions stored a separate flag per built-in app. Preserve
+	// existing choices without implicitly granting newly discovered apps.
+	var old struct {
+		ComputerPreferences
+		Editor, Chrome                                                bool
+		DisableWord, DisableCalculator, DisablePaint, DisableExplorer *bool
+	}
+	if err := json.Unmarshal([]byte(raw), &old); err != nil {
 		return ComputerPreferences{}, err
+	}
+	p = old.ComputerPreferences
+	if p.Allowed == nil {
+		p.Allowed = map[string]bool{"editor": old.Editor, "notepad": old.Editor, "chrome": old.Chrome}
+		for key, disabled := range map[string]*bool{
+			"calculator": old.DisableCalculator, "paint": old.DisablePaint,
+			"word": old.DisableWord, "explorer": old.DisableExplorer,
+		} {
+			if disabled != nil {
+				p.Allowed[key] = !*disabled
+			}
+		}
 	}
 	return p, nil
 }

@@ -1,14 +1,12 @@
 package native
 
 import (
-	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"golang.org/x/image/font"
@@ -20,14 +18,14 @@ import (
 )
 
 const (
-	panelWidth   = 384
-	panelHeight  = 68
-	pauseLeft    = 286
+	panelWidth   = 188
+	panelHeight  = 48
+	pauseLeft    = 98
 	pauseWidth   = 40
-	stopLeft     = 332
+	stopLeft     = 143
 	stopWidth    = 40
 	buttonHeight = 40
-	buttonTop    = 14
+	buttonTop    = 4
 	ink          = 0x251f46
 	lavender     = 0xe6e0ff
 	violet       = 0x6044ce
@@ -114,47 +112,12 @@ func (s surface) text(text string, x, baseline, size, width, hex int) {
 	d.DrawString(text)
 }
 
-func panelArt(scale float64, status string, paused bool) surface {
+func panelArt(scale float64) surface {
 	s := canvas(panelWidth, panelHeight, scale)
 	s.box(0, 0, panelWidth, panelHeight, 24, 0xbfcde3, 0x9dafcb, 255)
 	s.box(1, 1, panelWidth-2, panelHeight-2, 23, 0xffffff, 0xffffff, 255)
-	title, accent, light := "Kabin", 0x5445cc, 0x8876fa
-	current, total := 0, 0
-	if strings.HasPrefix(status, "Word · ") {
-		title, accent, light = "Microsoft Word", 0x1849b3, 0x388cf8
-		fmt.Sscanf(status, "Word · %d/%d", &current, &total)
-		status = "Đang viết   ·   " + strings.TrimPrefix(status, "Word · ")
-	} else if strings.HasPrefix(status, "Kabin") {
-		status = "Đang chuẩn bị…"
-	} else if _, detail, ok := strings.Cut(status, " · "); ok {
-		status = detail
-		if number, action, ok := strings.Cut(detail, "] "); ok {
-			fmt.Sscanf(number, "[%d/%d", &current, &total)
-			status = action
-		}
-	}
-	if paused {
-		title, accent, light = "Tạm dừng", 0xae5610, 0xf4a63f
-	}
-	s.box(13, 13, 42, 42, 14, light, accent, 255)
-	if paused {
-		s.box(27, 26, 5, 16, 2, 0xffffff, 0xffffff, 255)
-		s.box(36, 26, 5, 16, 2, 0xffffff, 0xffffff, 255)
-	} else if title == "Microsoft Word" {
-		s.text("W", 23, 42, 23, 27, 0xffffff)
-	} else {
-		s.poly(0xffffff, 24, 24, 45, 36, 35, 37, 31, 47)
-		s.poly(0xffffff, 42, 19, 44, 24, 49, 26, 44, 28, 42, 33, 40, 28, 35, 26, 40, 24)
-	}
-	y := 28
-	if total > 0 {
-		y = 24
-		s.box(68, 52, 198, 4, 2, 0xe6ecf6, 0xe6ecf6, 255)
-		s.box(68, 52, 198*float64(min(current, total))/float64(total), 4, 2, light, accent, 255)
-	}
-	s.text(title, 68, y, 15, 198, 0x14213b)
-	s.text(status, 68, y+19, 12, 201, 0x495971)
-	s.box(276, 18, 1, 32, 0, 0xe2e7ef, 0xe2e7ef, 255)
+	s.poly(violet, 13, 15, 32, 26, 23, 27, 20, 35)
+	s.text("Kabin", 39, 29, 15, 56, ink)
 	return s
 }
 

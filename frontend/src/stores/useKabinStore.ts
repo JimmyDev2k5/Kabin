@@ -28,6 +28,7 @@ interface KabinState {
   conversations: ConversationRecord[];
   activeConversationId: string | null;
 
+  composerTool: 'auto' | 'computer' | 'browser';
   composerMode: ConversationMode;
   composerCliIds: string[];
   composerPreset: CapabilityPreset;
@@ -53,9 +54,10 @@ interface KabinState {
   setProjects: (projects: ProjectRecord[]) => void;
   selectProject: (projectId: string | null) => void;
   setConversations: (conversations: ConversationRecord[]) => void;
-  selectConversation: (conv: ConversationRecord | null) => void;
+  selectConversation: (conv: ConversationRecord | null, source?: 'history' | 'send') => void;
   startNewConversation: (projectId?: string | null) => void;
   setDefaultAcp: (cfg: DefaultACPConfig | null) => void;
+  setComposerTool: (tool: KabinState['composerTool']) => void;
   setComposerMode: (mode: ConversationMode) => void;
   toggleComposerCli: (cliId: string) => void;
   chooseComposerProfile: (profile: AgentProfile) => void;
@@ -79,6 +81,7 @@ const defaultAgents = (clis: CLIStatus[], defaultAcp?: DefaultACPConfig | null) 
 };
 
 const freshComposer = (clis: CLIStatus[], defaultAcp?: DefaultACPConfig | null) => ({
+  composerTool: 'auto' as const,
   composerMode: 'single' as const,
   composerCliIds: defaultAgents(clis, defaultAcp),
   composerPreset: 'ask_all' as const,
@@ -156,11 +159,25 @@ export const useKabinStore = create<KabinState>((set) => ({
 
   setConversations: (conversations) => set({ conversations }),
 
-  selectConversation: (conv) =>
+  selectConversation: (conv, source = 'history') =>
     set(() => {
       if (!conv) {
         return { activeConversationId: null, composerProfile: null };
       }
+      const view = {
+        activeTab: 'chat' as const,
+        selectedProjectId: conv.projectId || null,
+        activeConversationId: conv.id,
+        activeRunId: null,
+        runStatus: 'Idle',
+        selectedAgentId: null,
+        agentsById: {},
+        streamsByAgent: {},
+        overlappingFiles: [],
+      };
+      // Task records describe the executor and its permissions, which may
+      // differ from the user's current choices for the next message.
+      if (source === 'send') return view;
       let parsedClis: string[] = [];
       try {
         const ids: unknown = JSON.parse(conv.cliIdsJson);
@@ -173,15 +190,8 @@ export const useKabinStore = create<KabinState>((set) => ({
         // The composer exposes a recovery action for malformed saved configuration.
       }
       return {
-        activeTab: 'chat',
-        selectedProjectId: conv.projectId || null,
-        activeConversationId: conv.id,
-        activeRunId: null,
-        runStatus: 'Idle',
-        selectedAgentId: null,
-        agentsById: {},
-        streamsByAgent: {},
-        overlappingFiles: [],
+        ...view,
+        composerTool: 'auto',
         composerMode: conv.mode,
         composerCliIds: parsedClis,
         composerPreset: conv.capabilityPreset,
@@ -203,6 +213,7 @@ export const useKabinStore = create<KabinState>((set) => ({
       lastSeq: 0,
     })),
 
+  setComposerTool: (composerTool) => set({ composerTool }),
   setComposerMode: (mode) =>
     set((s) => ({
       composerMode: mode,

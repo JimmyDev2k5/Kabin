@@ -66,7 +66,7 @@ func (a *App) SetupComputerChrome() (string, error) {
 		return "", unavailable
 	}
 	prefs, err := a.store.ComputerPreferences(a.ctx)
-	if err != nil || !prefs.Chrome {
+	if err != nil || !prefs.Allowed["chrome"] {
 		return "", unavailable
 	}
 	if !a.computer.Gate.Ready() || a.computerRunning("") || a.browser.Connected() {

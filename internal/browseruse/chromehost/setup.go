@@ -1,9 +1,8 @@
-package main
+package chromehost
 
 import (
 	"bytes"
 	"crypto/sha256"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,14 +12,11 @@ import (
 	"runtime"
 	"sync"
 
+	buildassets "kabin/build"
+	chromeextension "kabin/chrome-extension"
 	"kabin/internal/browseruse"
 	"kabin/internal/store"
 )
-
-// Only runtime assets. Never execute a script from the user's download folder.
-//
-//go:embed chrome-extension/manifest.json chrome-extension/*.js chrome-extension/*.css chrome-extension/*.html chrome-extension/icons/*.png
-var chromeFiles embed.FS
 
 // Windows cannot replace a running executable. Keep at most two known host
 // names and switch the manifest atomically after the inactive copy is ready.
@@ -48,7 +44,7 @@ func hostName() string {
 
 // In development a standalone executable can also serve as a stdio relay. It must never
 // start the desktop UI, access chat, or take the publisher lock.
-func runChromeHost() bool {
+func RunIfHost() bool {
 	if name := filepath.Base(os.Args[0]); name != hostName() && !(runtime.GOOS == "windows" && name == alternateHost) {
 		return false
 	}
@@ -59,18 +55,12 @@ func runChromeHost() bool {
 	return true
 }
 
-func (a *App) SetupComputerChrome() (string, error) {
+// Setup checks authorization under the same lock used for installation.
+func Setup(authorize func() error) (string, error) {
 	setupLock.Lock()
 	defer setupLock.Unlock()
-	if a.computer == nil || !a.computer.Enabled() || a.browser == nil {
-		return "", unavailable
-	}
-	prefs, err := a.store.ComputerPreferences(a.ctx)
-	if err != nil || !prefs.Allowed["chrome"] {
-		return "", unavailable
-	}
-	if !a.computer.Gate.Ready() || a.computerRunning("") || a.browser.Connected() {
-		return "", errors.New("Dừng tác vụ và ngắt kết nối Chrome trước khi cài lại.")
+	if err := authorize(); err != nil {
+		return "", err
 	}
 	db, err := store.DefaultDBPath()
 	if err != nil {
@@ -95,14 +85,14 @@ func (a *App) SetupComputerChrome() (string, error) {
 // Refresh only a user registration that already belongs to Kabin. Run before
 // publishing the desktop endpoint, while holding the single-instance lock.
 // This also supports standalone Browser Use when Computer Use is disabled.
-func refreshChromeHost(dir string) error {
+func Refresh(dir string) error {
 	setupLock.Lock()
 	defer setupLock.Unlock()
 	registration, registered, err := chromeRegistration(dir)
 	if err != nil || !registered {
 		return err
 	}
-	if len(bundledChromeHost) == 0 {
+	if len(buildassets.ChromeHost) == 0 {
 		// Never replace an installed release host with a development build.
 		return nil
 	}
@@ -111,8 +101,8 @@ func refreshChromeHost(dir string) error {
 }
 
 func hostBinary() ([]byte, error) {
-	if len(bundledChromeHost) != 0 {
-		return bundledChromeHost, nil
+	if len(buildassets.ChromeHost) != 0 {
+		return buildassets.ChromeHost, nil
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -225,12 +215,9 @@ func publishChromeFile(path string, data []byte, mode fs.FileMode) error {
 }
 
 func unpackChrome(dir string) (string, error) {
-	files, err := fs.Sub(chromeFiles, "chrome-extension")
-	if err != nil {
-		return "", err
-	}
+	files := chromeextension.Files
 	hash := sha256.New()
-	if err = fs.WalkDir(files, ".", func(name string, d fs.DirEntry, e error) error {
+	if err := fs.WalkDir(files, ".", func(name string, d fs.DirEntry, e error) error {
 		if e != nil || d.IsDir() {
 			return e
 		}
@@ -243,7 +230,7 @@ func unpackChrome(dir string) (string, error) {
 		return "", err
 	}
 	dest := filepath.Join(dir, fmt.Sprintf("Kabin-Chrome-%x", hash.Sum(nil)[:6]))
-	if _, err = os.Lstat(dest); os.IsNotExist(err) {
+	if _, err := os.Lstat(dest); os.IsNotExist(err) {
 		tmp, e := os.MkdirTemp(dir, ".extension-*")
 		if e != nil {
 			return "", e
@@ -257,7 +244,7 @@ func unpackChrome(dir string) (string, error) {
 		}
 	}
 	// Do not offer an edited or substituted directory for loading.
-	err = filepath.WalkDir(dest, func(path string, d fs.DirEntry, e error) error {
+	err := filepath.WalkDir(dest, func(path string, d fs.DirEntry, e error) error {
 		if e != nil {
 			return e
 		}

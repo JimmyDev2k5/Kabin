@@ -3,8 +3,10 @@ package main
 import (
 	"embed"
 	"fmt"
-	"kabin/internal/computeruse/helper"
 	"os"
+
+	"kabin/internal/browseruse/chromehost"
+	"kabin/internal/computeruse/probe"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -15,27 +17,14 @@ import (
 var assets embed.FS
 
 func main() {
-	if runChromeHost() {
+	if chromehost.RunIfHost() {
 		return
 	}
-	if len(os.Args) == 2 && os.Args[1] == "--computer-use-permissions" {
-		var agent helper.Device
-		ax, ready, err := agent.Status()
-		agent.Shutdown()
+	if handled, err := probe.RunDiagnostic(os.Args[1:]); handled {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		fmt.Printf("helper=%q accessibility=%t ready=%t\n", helper.Name, ax, ready)
-		return
-	}
-	if len(os.Args) == 2 && os.Args[1] == "--computer-use-test" {
-		if err := runRoundTrip(); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			testResult(err.Error())
-			os.Exit(1)
-		}
-		testResult("Đã trở lại cửa sổ ban đầu và xác minh nguyên văn nội dung thử.")
 		return
 	}
 	app := NewApp()
@@ -58,7 +47,8 @@ func main() {
 		},
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--computer-use-chat-test" {
-		if err := runChatRoundTrip(app, window); err != nil {
+		window.OnStartup = app.setContext
+		if err := probe.RunChat(window, &app.desktopAgent, app.initChatProbe); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

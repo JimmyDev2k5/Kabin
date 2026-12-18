@@ -1,4 +1,4 @@
-package main
+package probe
 
 import "golang.org/x/sys/windows"
 

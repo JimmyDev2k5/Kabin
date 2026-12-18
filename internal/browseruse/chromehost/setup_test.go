@@ -1,4 +1,4 @@
-package main
+package chromehost
 
 import (
 	"bytes"
@@ -49,8 +49,10 @@ func TestChromeSetup(t *testing.T) {
 	if m.Origins[0] != "chrome-extension://"+string(id)+"/" {
 		t.Fatal("origin mismatch")
 	}
-	if _, e = os.Stat(filepath.Join(folder, "setup-host-macos.sh")); !os.IsNotExist(e) {
-		t.Fatal("script unpacked")
+	for _, name := range []string{"embed.go", "tests", "setup-host-macos.sh", "setup-host.ps1"} {
+		if _, e = os.Stat(filepath.Join(folder, name)); !os.IsNotExist(e) {
+			t.Fatalf("unexpected unpacked file %s", name)
+		}
 	}
 	if f, e := prepareChrome(hostDir, config, exe); e != nil || f != folder {
 		t.Fatal("repeat", e)

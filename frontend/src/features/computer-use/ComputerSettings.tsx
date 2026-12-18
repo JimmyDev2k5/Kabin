@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Bot, Search, Check, ChevronRight, CircleAlert, LockKeyhole,
   Monitor, MousePointer2, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
 import { ComputerMark } from './ComputerMark';
-import type { main } from '../../wailsjs/go/models';
-import { ClipboardSetText } from '../../wailsjs/runtime/runtime';
+import type { main } from '../../../wailsjs/go/models';
+import { ClipboardSetText } from '../../../wailsjs/runtime/runtime';
 import './computer-settings.css';
 
 type Desktop = main.ComputerReadiness;

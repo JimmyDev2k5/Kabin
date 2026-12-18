@@ -5,6 +5,8 @@ Go backend packages implementing Windows process isolation, ACP JSON-RPC communi
 
 ## Subdirectories & Boundaries
 - [acp](./acp/README.md) — ACP JSON-RPC 2.0 `stdio` client, worktree-confined `PermissionBroker`, prompt options, and access error classification.
+- [browseruse](./browseruse/) — Browser sessions and the [Chrome host installer](./browseruse/chromehost/).
+- [computeruse](./computeruse/) — Desktop task execution, native controls, helper communication and [packaged diagnostics](./computeruse/probe/).
 - [contentdemo](./contentdemo/README.md) — Editorial writing-and-audit demo pipeline with parallel initial handoff and up to 2 revision rounds.
 - [drivers](./drivers/README.md) — Embedded `adapters.json` manifest, CLI discovery/preflight probing, pinned npm ACP adapter installation, and Windows CLI lookup/updates.
 - [orchestrator](./orchestrator/README.md) — Fan-Out & persistent conversation coordinator, overlap detection, attachment/generated-file limits, and 100ms telemetry batcher.

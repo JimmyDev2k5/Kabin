@@ -16,6 +16,7 @@ describe('useKabinStore', () => {
       selectedProjectId: null,
       conversations: [],
       activeConversationId: null,
+      composerTool: 'auto',
       composerMode: 'single',
       composerCliIds: [],
       composerPreset: 'ask_all',
@@ -137,6 +138,29 @@ describe('useKabinStore', () => {
     expect(useKabinStore.getState().composerCliIds).toEqual([]);
     store.toggleComposerCli('gemini');
     expect(composerAgentIssue(useKabinStore.getState())).toBe(null);
+  });
+
+  it.each(['computer', 'browser', 'auto'] as const)('retains composer choices across repeated %s sends', (tool) => {
+    const store = useKabinStore.getState();
+    const task = {
+      id: 'task', projectId: '', title: 'Task', mode: 'single' as const,
+      cliIdsJson: '["codex"]', capabilityPreset: 'ask_all' as const, status: 'active', createdAt: 0, updatedAt: 0,
+    };
+    store.setCLIs([agent('agy', 'Ready'), agent('codex', 'Ready')]);
+    store.toggleComposerCli('agy');
+    store.setComposerTool(tool);
+    store.setComposerPreset('full_access');
+    for (const id of ['one', 'one', 'two']) {
+      if (tool === 'auto') store.setActiveTurn(id, 'run-' + id);
+      else store.selectConversation({ ...task, id }, 'send');
+      expect(useKabinStore.getState()).toMatchObject({
+        activeConversationId: id, composerTool: tool, composerCliIds: ['agy'], composerPreset: 'full_access',
+      });
+    }
+    store.selectConversation(task);
+    expect(useKabinStore.getState()).toMatchObject({
+      composerTool: 'auto', composerCliIds: ['codex'], composerPreset: 'ask_all',
+    });
   });
 
   it('keeps a live conversation bound and blocks historical or invalid saved configurations', () => {

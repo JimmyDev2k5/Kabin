@@ -1,93 +1,215 @@
 // Keep page references private to the extension's isolated world.
 (() => {
   if (globalThis.kabinSelection) return;
-  let timer, owner, qa, search;
-  function searchStep(m,reply) {
-    const getField = () => {
-      if (location.protocol !== 'https:' || location.href !== m.url || !document.hasFocus() ||
-          document.hidden || document.querySelector('input[type=password],input[autocomplete=one-time-code],[aria-modal=true],dialog[open]')) return;
-      const inputs = document.querySelectorAll('input[type=search]');
-      if (inputs.length !== 1) return;
-      const node = inputs[0];
-      if (node.disabled || node.readOnly || node.closest('[inert],[hidden],[aria-hidden=true],fieldset[disabled]') ||
-          !['','off','on'].includes(node.autocomplete) || /password|login|secret|token|otp|credit.card/i.test(node.name+' '+node.id)) return;
-      const box = node.getBoundingClientRect();
-      if (!node.checkVisibility({opacityProperty:true,visibilityProperty:true}) ||
-          box.width < 20 || box.height < 10 || document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==node) return;
-      return node;
-    };
-    const field=getField();
-    if (!field || field.value !== '') return;
-    const identity = () => JSON.stringify([field.id,field.name,field.placeholder,field.getAttribute('aria-label'),
-      field.form?.action,field.form?.method,field.maxLength,field.getAttribute('form')]);
-    if (m.verb==='inspect' && !m.text) {
-      search={field,identity:identity(),binding:m.binding,phase:'inspect'};
-      reply({ok:true});
-      return;
+  let timer, owner, target;
+  const clean = text => (text ?? '').normalize('NFC').trim().replace(/\s+/gu, ' ');
+  const sensitive = /password|passcode|login|secret|token|otp|\bpin\b|api[ _-]?key|credit.card|cc-|cvv|cvc|one.time.code|verification.code|mật khẩu|mã (xác minh|xác nhận|bảo mật)|số thẻ|(?:\d[ -]?){13,19}/iu;
+  const blocked = '[inert],[hidden],[aria-hidden=true],[aria-disabled=true],[aria-readonly=true],fieldset[disabled]';
+  const fields = 'input,textarea,[contenteditable]:not([contenteditable=false])';
+  const controls = fields + ',button,[role=button],a[href],[role=link],[role=tab],[role=switch],[role=radio],[role=checkbox],[role=menuitem],[role=option],h1,h2,h3,[role=heading],output,[role=status]';
+
+  // Read labels, never the contents of an editor or a nested control.
+  function caption(node) {
+    if (!node || node.closest(fields) || node.closest('[hidden],[aria-hidden=true]')) return '';
+    if (!node.querySelector('textarea,[contenteditable],select')) return clean(node.innerText);
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (!text.parentElement.closest(fields + ',select,script,style,[hidden],[aria-hidden=true]')) parts.push(text.data);
     }
-    if (!search || search.binding!==m.binding || field!==search.field || identity()!==search.identity) return;
-    if (m.verb==='focus' && search.phase==='inspect' && !m.text) {
-      search.phase='spent';
-      field.focus({preventScroll:true});
-      if (getField()!==field || document.activeElement!==field || field.value || identity()!==search.identity) return;
-      field.click();
-      if (getField()!==field || document.activeElement!==field || field.value || identity()!==search.identity) return;
-      search.phase='focus';
-      reply({ok:true});
-      return;
-    }
-    if (m.verb!=='fill' || search.phase!=='focus' || document.activeElement!==field ||
-        typeof m.text!=='string' || !m.text.trim() || [...m.text].length>256 ||
-        /[\p{Cc}\p{Cf}]/u.test(m.text) || (field.maxLength>=0 && field.maxLength<m.text.length)) return;
-    const original = search.identity;
-    search=undefined;
-    const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
-    setter.call(field,m.text);
-    if (getField()!==field || field.value!==m.text || identity()!==original) return;
-    field.dispatchEvent(new InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:m.text}));
-    reply({ok:getField()===field && field.value===m.text && identity()===original});
+    return clean(parts.join(' '));
   }
-  const sample = 'KB-01 · Lỗi dấu tiếng Việt\nKB-02 · Mất tiêu điểm\nKB-03 · Tên tệp trùng';
-  function qaStep(m, reply) {
-    if (!/^http:\/\/127\.0\.0\.1:\d{4,5}\/$/.test(location.href) || location.href !== m.url ||
-        document.hidden || !document.hasFocus()) return;
-    const body = document.body;
-    const id = body.dataset.qaFixture;
-    const field = document.getElementById('draft');
-    const team = document.getElementById('qa-team');
-    const list = document.getElementById('qa-items');
-    const send = document.getElementById('send');
-    const outcome = document.querySelector('output');
-    if (!id || body.dataset.qaAttempt || outcome?.textContent !== '' ||
-        !(field instanceof HTMLTextAreaElement) || field.disabled || field.readOnly ||
-        team?.innerText !== 'Nhóm QA · Dữ liệu thử nghiệm' || list?.innerText !== sample ||
-        !(send instanceof HTMLButtonElement) || send.disabled || send.innerText !== 'Gửi thử') return;
-    if (m.verb === 'read' && !field.value) {
-      qa = {id,field,team,list,send,outcome,binding:m.binding};
-      reply({text:list.innerText});
+  function describe(node, dom) {
+    if (!(node instanceof HTMLElement) || node.matches(':disabled') || !dom.visible(node)) return;
+    for (let host = node; host; host = host.getRootNode().host) {
+      if (host.closest(blocked)) return;
+    }
+    const toggle=node.matches('input[type=checkbox],input[type=radio]');
+    const editable = node.matches(fields) && !toggle;
+    const rich = node.isContentEditable && node.matches('[contenteditable][role=textbox]');
+    if (editable && node.closest('a[href],button,[role=button],[role=link]')) return;
+    if (editable && !rich && !(node instanceof HTMLTextAreaElement) &&
+        !(node instanceof HTMLInputElement && ['text','search'].includes(node.type))) return;
+    if (node.parentElement?.closest('[contenteditable]') || node.readOnly ||
+        !['','off','on'].includes(node.getAttribute('autocomplete') ?? '')) return;
+    const rect = node.getBoundingClientRect();
+    if (rect.width < (toggle ? 8 : 20) || rect.height < 10 || !dom.hitPoint(node)) return;
+    const refs = node.getAttribute('aria-labelledby');
+    const names = [
+      refs?.split(/\s+/).map(id => caption(node.getRootNode().getElementById(id))).join(' '),
+      node.getAttribute('aria-label'), Array.from(node.labels ?? [], caption).join(' '),
+      node.getAttribute('placeholder'), node.title, editable ? '' : caption(node),
+    ].map(clean);
+    const label = names.find(Boolean) ?? '';
+    if (label.length > 96 || /[\p{Cc}\p{Cf}]/u.test(label) ||
+        sensitive.test([...names, node.id, node.getAttribute('name')].join(' '))) return;
+    let role;
+    if (editable) {
+      const search = node.type === 'search' || node.matches('[role=searchbox]') ||
+        node.closest('search,[role=search]') || /^(search|tìm kiếm)(?:$|[ .…])/iu.test(label);
+      role = search ? 'searchbox' : 'textbox';
+    } else {
+      role = node.matches('output,[role=status]') ? 'status' : node.matches('h1,h2,h3,[role=heading]') ? 'heading' : node.matches('a,[role=link]') ? 'link' : 'button';
+    }
+    if (!label && role !== 'searchbox') return;
+    const identity = JSON.stringify([role, names, node.id, node.type, node.name, node.role, refs,
+      node.contentEditable, node.autocomplete, node.maxLength, node.getAttribute('form'), node.form?.action, node.form?.method]);
+    return {node, role, label, identity, rich};
+  }
+
+  function scan(m, list) {
+    if (location.protocol !== 'https:' || location.href !== m.url || document.hidden || !document.hasFocus()) return;
+    const dom = globalThis.kabinBrowserPage.dom;
+    const roots = dom.pageRoots();
+    const results = [];
+    let scanned = 0;
+    if (roots.some(root => root.querySelector('input[type=password],[autocomplete~=one-time-code i],[aria-modal=true],dialog[open]'))) return;
+    for (const root of roots) {
+      for (const node of root.querySelectorAll(list ? controls : fields)) {
+        if (++scanned > 1024) return list ? results : undefined; // Never infer uniqueness from a partial scan.
+        const item = describe(node, dom);
+        if (item && (list || item.role==="textbox" || item.role==="searchbox")) results.push(item);
+        if (list && results.length === 40) return results;
+      }
+    }
+    return results;
+  }
+
+  // Revision-scoped capabilities. Keep the element and its complete identity
+  // private. Only labels, roles and coarse states go to the planner.
+  let observation;
+  function uiControl(item) {
+    const {node,label,rich}=item;
+    let role=item.role, action='', state='';
+    if (role==='textbox' || role==='searchbox') {
+      const empty=rich ? node.textContent==='' && (!node.hasChildNodes() ||
+        (node.childNodes.length===1 && node.firstChild.nodeName==='BR')) : node.value==='';
+      state=empty ? 'empty' : 'filled';
+      if (empty) action='fill';
+    } else if (role!=='heading' && role!=='status') {
+      if (node.matches('input[type=checkbox],input[type=radio]')) role=node.type;
+      else if (node.matches('[role=tab],[role=checkbox],[role=switch],[role=radio],[role=option],[role=menuitem]')) role=node.role;
+      if (node.matches('input[type=checkbox],input[type=radio]')) state=node.checked?'on':'off';
+      else if (node.hasAttribute('aria-checked')) state=node.getAttribute('aria-checked')==='true'?'on':'off';
+      else if (node.hasAttribute('aria-selected')) state=node.getAttribute('aria-selected')==='true'?'selected':'off';
+      else if (node.hasAttribute('aria-expanded')) state=node.getAttribute('aria-expanded')==='true'?'expanded':'collapsed';
+      else if (node.hasAttribute('aria-pressed')) state=node.getAttribute('aria-pressed')==='true'?'on':'off';
+      const link=node.closest('a[href]');
+      if (!node.closest('[download],label:has(input[type=file])') &&
+          (!link || link.origin===location.origin && (!link.target || link.target==='_self'))) action='click';
+    }
+    const confirm=Boolean(node.form && node.type==='submit' || node.matches('[formaction]'));
+    return {role,label:label || 'Search',action,state,confirm};
+  }
+  const uiIdentity = item => JSON.stringify([item.identity,uiControl(item),item.node.href,
+    item.node.target,item.node.formAction,item.node.closest('a')?.href,item.node.getAttribute('data-id')]);
+  function uiStep(m,reply) {
+    const previous=observation;
+    observation=undefined;
+    if (!m.revision || m.url!==location.href) return;
+    if (m.verb==='observe' && !m.text) {
+      const items=scan(m,true);
+      if (!items) return;
+      observation={binding:m.binding,revision:m.revision,url:m.url,items:items.map(item=>({
+        node:item.node,parent:item.node.parentNode,form:item.node.form,identity:uiIdentity(item)
+      }))};
+      reply({ok:true,controls:items.map(uiControl)});
       return;
     }
-    if (qa?.binding !== m.binding || qa.id !== id || qa.field !== field || qa.team !== team ||
-        qa.list !== list || qa.send !== send || qa.outcome !== outcome) return;
-    if (m.verb === 'draft' && !field.value && !qa.drafted) {
-      field.value = list.innerText;
-      qa.drafted = true;
-      reply({text:field.value});
-      return;
-    }
-    if (m.verb !== 'send' || !qa.drafted || field.value !== sample) return;
-    qa = undefined;
-    // The fixture disables the button synchronously and records the first attempt.
-    send.click();
-    if (body.dataset.qaAttempt !== id || !send.disabled) return;
-    const deadline = performance.now() + 6000;
-    const check = () => {
-      if (outcome.textContent === 'accepted' && body.dataset.qaAttempt === id) reply({text:'accepted'});
-      else if (performance.now() >= deadline) reply(null);
-      else setTimeout(check, 50);
+    if (previous?.revision!==m.revision || previous.binding!==m.binding || previous.url!==m.url ||
+        !Number.isInteger(m.index) || !previous.items[m.index]) return;
+    const entry=previous.items[m.index];
+    const current=()=>{
+      const item=scan(m,true)?.[m.index];
+      if (!item || item.node!==entry.node || item.node.parentNode!==entry.parent ||
+          item.node.form!==entry.form || uiIdentity(item)!==entry.identity) return;
+      return item;
     };
-    check();
-    return true;
+    const item=current();
+    if (!item || uiControl(item).action!==m.verb) return;
+    const node=item.node;
+    if (m.verb==='click' && !m.text) {
+      node.click();
+      reply({ok:true});
+      return;
+    }
+    if (m.verb!=='fill' || typeof m.text!=='string' || !m.text.trim() ||
+        [...m.text].length>256 || /[\p{Cc}\p{Cf}]/u.test(m.text) ||
+        (node.maxLength>=0 && node.maxLength<m.text.length)) return;
+    node.focus({preventScroll:true});
+    const dom=globalThis.kabinBrowserPage.dom;
+    if (!current() || dom.focusedElement()!==node) return;
+    const verified=()=> {
+      const fresh=describe(node,dom);
+      return fresh?.identity===item.identity && node.parentNode===entry.parent && node.form===entry.form &&
+        location.href===m.url && document.hasFocus() && dom.focusedElement()===node &&
+        (item.rich ? node.textContent : node.value)===m.text;
+    };
+    setText(node,item.rich,m.text);
+    if (!verified()) return;
+    node.dispatchEvent(new InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:m.text}));
+    reply({ok:verified()});
+  }
+
+  function setText(field,rich,text) {
+    if (rich) field.textContent=text;
+    else {
+      const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto,'value').set.call(field,text);
+    }
+  }
+
+  function domStep(m, reply) {
+    const dom = globalThis.kabinBrowserPage.dom;
+    if (m.verb === 'list' && !m.text && !m.label) {
+      const items = scan(m, true);
+      if (items) reply({ok:true, controls:items.map(({role,label}) => ({role,label}))});
+      return;
+    }
+    const resolve = label => {
+      const matches = scan(m, false)?.filter(item => label
+        ? item.label.toLowerCase() === label.toLowerCase() : item.role === 'searchbox');
+      if (matches?.length === 1) return matches[0];
+    };
+    const value = item => item.rich ? item.node.textContent : item.node.value;
+    const empty = item => value(item) === '' && (!item.rich || !item.node.hasChildNodes() ||
+      (item.node.childNodes.length === 1 && item.node.firstChild.nodeName === 'BR'));
+    if (m.verb === 'inspect' && !m.text) {
+      target = undefined;
+      const label = clean(m.label);
+      if (m.label && !label) return;
+      const item = resolve(label);
+      if (!item || !empty(item)) return;
+      target = {...item, requested:label, parent:item.node.parentNode, form:item.node.form, binding:m.binding, phase:'inspect'};
+      reply({ok:true});
+      return;
+    }
+    if (!target || target.binding !== m.binding || m.label) return;
+    const saved = target;
+    target = undefined;
+    const field = saved.node;
+    const same = () => {
+      const current = resolve(saved.requested);
+      return current?.node === field && current.identity === saved.identity && field.parentNode === saved.parent && field.form === saved.form;
+    };
+    const focused = () => same() && dom.focusedElement() === field;
+    if (!same() || !empty(saved)) return;
+    if (m.verb === 'focus' && saved.phase === 'inspect' && !m.text) {
+      field.focus({preventScroll:true});
+      if (!focused() || !empty(saved)) return;
+      field.click();
+      if (!focused() || !empty(saved)) return;
+      target = {...saved, phase:'focus'};
+      reply({ok:true});
+      return;
+    }
+    if (m.verb !== 'fill' || saved.phase !== 'focus' || dom.focusedElement() !== field ||
+        typeof m.text !== 'string' || !m.text.trim() || [...m.text].length > 256 ||
+        /[\p{Cc}\p{Cf}]/u.test(m.text) || (field.maxLength >= 0 && field.maxLength < m.text.length)) return;
+    setText(field,saved.rich,m.text);
+    if (!focused() || value(saved) !== m.text) return;
+    field.dispatchEvent(new InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:m.text}));
+    reply({ok:focused() && value(saved) === m.text});
   }
   const clear = () => {
     if (!timer) return;
@@ -97,9 +219,9 @@
   };
   globalThis.kabinSelection = (m, sender, reply) => {
     if (sender.id !== chrome.runtime.id || !m.binding || m.binding !== globalThis.kabinBinding) return;
-    if (m.type === 'kabin_search') return searchStep(m,reply);
-    if (m.type === 'kabin_qa') return qaStep(m,reply);
-    if (m.type === 'kabin_clear') { search=undefined; qa=undefined; clear(); reply(true); return; }
+    if (m.type === 'kabin_ui') return uiStep(m,reply);
+    if (m.type === 'kabin_dom') return domStep(m,reply);
+    if (m.type === 'kabin_clear') { observation=undefined; target=undefined; clear(); reply(true); return; }
     if (m.type === 'kabin_outline' && location.href === m.url && document.hasFocus()) {
       clear();
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {

@@ -16,11 +16,11 @@ import (
 type ComputerReadiness struct {
 	Preferences   store.ComputerPreferences `json:"preferences"`
 	Accessibility bool                      `json:"accessibility"`
-	Monitoring    bool                      `json:"monitoring"`
-	Trial         bool                      `json:"trial"`
+	HelperError   string                    `json:"helperError,omitempty"`
+	Apps          []computeruse.AppOption   `json:"apps"`
 	Enabled       bool                      `json:"enabled"`
 	Generation    string                    `json:"generation"`
-	Editor        string                    `json:"editor"`
+	Platform      string                    `json:"platform"`
 	Available     bool                      `json:"available"`
 	Browser       bool                      `json:"browser"`
 	Planner       bool                      `json:"planner"`
@@ -51,16 +51,11 @@ func requestKey(dir string) []byte {
 	return key
 }
 func (a *App) initComputer(dir string, g *control.Gate) {
-	home, e := os.UserHomeDir()
-	if e != nil {
-		return
-	}
 	a.computer = &computeruse.Service{
 		DB: a.store, Gate: g, Key: requestKey(dir),
-		Device: native.System{}, Recipient: native.OpenRecipient, PreferLocalCommands: true,
-		Directory: filepath.Join(home, "Kabin Notes"),
+		Device:    &a.desktopAgent,
 		Next:      computeruse.Planner(a.drivers),
-		Trial:     computeruse.SyntheticTrial(a.drivers),
+		Live:      computeruse.OllamaUI,
 		Emit:      func(v computeruse.Snapshot) { a.emitter.Emit("kabin:computer-task", v) },
 		Compact: func(hide bool) {
 			if a.ctx.Err() != nil {
@@ -68,13 +63,11 @@ func (a *App) initComputer(dir string, g *control.Gate) {
 			}
 			if hide {
 				runtime.WindowMinimise(a.ctx)
+				native.YieldAfterMinimize()
 			} else {
 				runtime.WindowUnminimise(a.ctx)
 			}
 		}}
-	if goruntime.GOOS == "windows" {
-		a.computer.LocalAI = computeruse.OllamaPlan
-	}
 	if a.browser != nil {
 		a.computer.Web = a.browser
 	}
@@ -95,12 +88,35 @@ func (a *App) GetComputerUseReadiness() (ComputerReadiness, error) {
 		return ComputerReadiness{}, e
 	}
 	gen, e := a.store.Generation(a.ctx)
-	accessibility, monitoring := native.Permissions()
-	return ComputerReadiness{Preferences: prefs, Accessibility: accessibility, Monitoring: monitoring, Trial: a.computer.Trial != nil, Enabled: a.computer.Enabled(), Generation: gen, Editor: native.Editor, Available: native.Ready(), Browser: a.browser != nil && a.browser.Connected(), Planner: a.computer.Next != nil, Blocked: !a.computer.Gate.Ready()}, e
+	enabled := a.computer.Enabled()
+	var accessibility, available bool
+	var helperError string
+	if enabled {
+		var err error
+		accessibility, available, err = a.desktopAgent.Status()
+		if err != nil {
+			helperError = err.Error()
+		}
+	}
+	return ComputerReadiness{Preferences: prefs, Accessibility: accessibility, HelperError: helperError, Apps: a.computer.AppOptions(prefs), Enabled: enabled, Generation: gen, Platform: goruntime.GOOS, Available: available, Browser: a.browser != nil && a.browser.Connected(), Planner: a.computer.Next != nil, Blocked: !a.computer.Gate.Ready()}, e
 }
 func (a *App) SetComputerPreference(key string, on bool) error {
 	if a.computer == nil {
 		return unavailable
+	}
+	if key == "addApplication" && on {
+		options := runtime.OpenDialogOptions{Title: "Chọn ứng dụng cho phép Kabin mở và điều khiển"}
+		pattern := "*.exe"
+		if goruntime.GOOS == "darwin" {
+			options.DefaultDirectory = "/Applications"
+			pattern = "*.app"
+		}
+		options.Filters = []runtime.FileFilter{{DisplayName: "Application", Pattern: pattern}}
+		path, e := runtime.OpenFileDialog(a.ctx, options)
+		if e != nil || path == "" {
+			return e
+		}
+		return a.computer.GrantApplication(path)
 	}
 	return a.computer.SetPreference(key, on)
 }
@@ -109,13 +125,20 @@ func (a *App) OpenComputerPermission(kind string) error {
 	if a.computer == nil || !a.computer.Enabled() {
 		return unavailable
 	}
-	return native.OpenPermission(kind)
+	if kind != "accessibility" || goruntime.GOOS != "darwin" {
+		return unavailable
+	}
+	return a.desktopAgent.RequestAccess()
 }
 func (a *App) SetComputerUseEnabled(on bool) error {
 	if a.computer == nil {
 		return unavailable
 	}
-	return a.computer.Enable(on)
+	err := a.computer.Enable(on)
+	if !on {
+		a.desktopAgent.Shutdown()
+	}
+	return err
 }
 func (a *App) RouteComputerPrompt(r computeruse.Request) string {
 	if !r.Explicit && (a.computer == nil || !a.computer.Enabled()) {

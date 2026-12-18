@@ -16,11 +16,11 @@ const (
 	typeCursor
 	readCursor
 	openCursor
+	thinkCursor
 )
 
 type pointerTarget struct {
 	point   screenPoint
-	stage   pointerStage
 	pressed time.Time
 }
 type cursorStyle struct {
@@ -40,6 +40,7 @@ type actionBadge struct {
 }
 
 var actionBadges = [...]actionBadge{
+	thinkCursor:  {"Đang suy nghĩ", 0x5634a1, 158},
 	idleCursor:   {"Đang chờ", 0x804311, 128},
 	clickCursor:  {"Đang bấm", 0x05675a, 134},
 	selectCursor: {"Đang chọn", 0x05675a, 138},
@@ -107,6 +108,10 @@ func pointerArt(scale float64, style cursorStyle) cursorImage {
 		s.box(a+5, b-7, 2, 14, 1, white, white, 255)
 		for _, dy := range []float64{-8, 6} {
 			s.box(a+3, b+dy, 6, 2, 1, white, white, 255)
+		}
+	case thinkCursor:
+		for i := range 3 {
+			s.box(a-8+float64(i*6), b-2, 4, 4, 2, white, white, 255)
 		}
 	case readCursor:
 		s.poly(white, a-11, b, a-6, b-6, a, b-8, a+6, b-6, a+11, b, a+6, b+6, a, b+8, a-6, b+6)

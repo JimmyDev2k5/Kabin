@@ -5,16 +5,13 @@ package native
 #cgo LDFLAGS: -framework AppKit -framework ApplicationServices -framework QuartzCore
 #include <stdlib.h>
 int cuReady(void);
-int cuPadOpen(void);
-int cuPair(int click,const char *ch,const char *expected);
-void cuPadClose(void);
+void cuYieldAfterMinimize(void);
 int cuRearm(void);
 int cuOpen(const char *);
-void cuUpdate(const char *,int);
+void cuUpdate(int);
 void cuClose(void);
 int cuEvent(void);
-int cuLaunch(const char *);
-char *cuInspect(int);
+char *cuInspect(void);
 */
 import "C"
 import (
@@ -26,7 +23,8 @@ const Editor = "TextEdit"
 
 type applePanel struct{}
 
-func Ready() bool { return C.cuReady() != 0 }
+func YieldAfterMinimize() { C.cuYieldAfterMinimize() }
+func Ready() bool         { return C.cuReady() != 0 }
 func (System) Open(label string) (Panel, error) {
 	s := C.CString(label)
 	defer C.free(unsafe.Pointer(s))
@@ -35,57 +33,15 @@ func (System) Open(label string) (Panel, error) {
 	}
 	return applePanel{}, nil
 }
-func (applePanel) Event() int { return int(C.cuEvent()) }
-func (applePanel) Update(label string, paused bool) {
-	s := C.CString(label)
-	defer C.free(unsafe.Pointer(s))
-	var p C.int
-	if paused {
-		p = 1
-	}
-	C.cuUpdate(s, p)
-}
-func (applePanel) Close() { C.cuClose() }
-func (System) Launch(path string) error {
-	p := C.CString(path)
-	defer C.free(unsafe.Pointer(p))
-	result := C.cuLaunch(p)
-	if result < 0 {
-		return ErrRevoked
-	}
-	if result == 0 {
-		return errors.New("Không xác minh được TextEdit.")
-	}
-	return nil
-}
-func (System) Inspect() (string, error) {
-	return inspectEditor(0)
-}
-func (System) InspectDocument() (string, error) { return inspectEditor(1) }
-func inspectEditor(whole C.int) (string, error) {
-	p := C.cuInspect(whole)
+func (applePanel) Event() int               { return int(C.cuEvent()) }
+func (applePanel) Update(phase CursorPhase) { C.cuUpdate(C.int(phase)) }
+func (applePanel) Close()                   { C.cuClose() }
+func (System) InspectDocument() (string, error) {
+	p := C.cuInspect()
 	if p == nil {
-		return "", errors.New("Chọn văn bản trong TextEdit rồi tiếp tục.")
+		return "", errors.New("Không xác minh được nội dung tài liệu thử.")
 	}
 	defer C.free(unsafe.Pointer(p))
 	return C.GoString(p), nil
 }
 func (applePanel) Rearm() bool { return C.cuRearm() != 0 }
-func OpenRecipient() (Recipient, error) {
-	if C.cuPadOpen() == 0 {
-		return nil, ErrUnavailable
-	}
-	return &pad{
-		dispatch: func(click bool, c rune, expected string) int {
-			var action C.int
-			if click {
-				action = 1
-			}
-			value, full := C.CString(string(c)), C.CString(expected)
-			defer C.free(unsafe.Pointer(value))
-			defer C.free(unsafe.Pointer(full))
-			return int(C.cuPair(action, value, full))
-		},
-		close: func() { C.cuPadClose() },
-	}, nil
-}

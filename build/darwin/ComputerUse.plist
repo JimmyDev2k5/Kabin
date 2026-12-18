@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Kabin Computer Use</string>
+<key>CFBundleDisplayName</key><string>Kabin Computer Use</string>
+<key>CFBundleExecutable</key><string>Kabin Computer Use</string>
+<key>CFBundleIdentifier</key><string>com.kabin.computeruse</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>iconfile</string>
+<key>LSUIElement</key><true/>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+</dict></plist>

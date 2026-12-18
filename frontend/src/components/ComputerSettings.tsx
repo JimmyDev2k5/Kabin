@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Bot, Calculator, FileText, Palette, FolderOpen, Check, ChevronRight, CircleAlert, FilePenLine, Keyboard, LockKeyhole,
+import { ArrowLeft, Bot, Search, Check, ChevronRight, CircleAlert, LockKeyhole,
   Monitor, MousePointer2, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react';
 import { ComputerMark } from './ComputerMark';
 import type { main } from '../../wailsjs/go/models';
@@ -39,16 +39,24 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
   const [problem, setProblem] = useState('');
   const [folder, setFolder] = useState('');
   const [copied, setCopied] = useState(false);
-  const [requested, setRequested] = useState(false);
   const tr = (v: string, e: string) => vi ? v : e;
-  const mac = d?.editor === 'TextEdit';
+  const [query, setQuery] = useState('');
+  const mac = d?.platform === 'darwin';
+  const apps = d?.apps ?? [];
+  const allowed = apps.filter(app => app.allowed);
+  const chrome = apps.find(app => app.browser);
+  const search = query.trim().toLocaleLowerCase();
+  const visible = apps.filter(app => app.name.toLocaleLowerCase().includes(search));
+  useEffect(() => {
+    if (page === 'chrome' && !chrome) setPage('general');
+  }, [chrome, page]);
   const ready = d?.enabled && d.available && !d.blocked;
-  const needsPermission = mac && (!d.accessibility || !d.monitoring);
+  const needsPermission = mac && d.enabled && !d.accessibility && !d.helperError;
   const permissionsTitle = tr('Quyền hệ thống', 'System permissions');
   const control = tr('Điều khiển', 'Control');
   const chromeState = d?.browser ? tr('Đã kết nối', 'Connected') : tr('Chưa kết nối', 'Disconnected');
   const status = !d?.enabled ? tr('Đang tắt', 'Off') : d.blocked ? tr('Đang chờ xác minh', 'Action unresolved') :
-    needsPermission ? tr('Thiếu quyền', 'Permissions needed') : !ready ? tr('Kiểm tra phiên máy tính', 'Check desktop session') :
+    d.helperError ? tr('Chưa kết nối', 'Disconnected') : needsPermission ? tr('Thiếu quyền', 'Permissions needed') : !ready ? tr('Kiểm tra phiên máy tính', 'Check desktop session') :
     tr('Đã bật', 'Enabled');
   useEffect(() => {
     const el = dialog.current!;
@@ -70,7 +78,6 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
     finally { setPending(false); }
   };
   const request = async (kind: string) => {
-    setRequested(true);
     await permission(kind);
     await refresh();
   };
@@ -78,9 +85,9 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
     let current = await refresh();
     if (!current.enabled) current = await configure('enabled', true);
     if (current.planner && !current.preferences.autoCodex) current = await configure('autoCodex', true);
-    if (current.editor === 'TextEdit' && (!current.accessibility || !current.monitoring)) {
+    if (current.platform === 'darwin' && !current.accessibility && !current.helperError) {
       open('permissions');
-      await request(current.accessibility ? 'monitoring' : 'accessibility');
+      await request('accessibility');
     }
   };
   const toggle = (key: string, checked: boolean, label: string, disabled = false) =>
@@ -88,10 +95,10 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
       disabled={pending || disabled} onClick={() => void run(() => configure(key, !checked))} />;
   const permissionAction = (kind: string, granted: boolean) => granted ?
     <span className="cu-good"><Check />{tr('Đã cấp', 'Granted')}</span> :
-    <button className="cu-button" disabled={pending || !d?.enabled} onClick={() => void run(() => request(kind))}>
+    <button className="cu-button" disabled={pending || !d?.enabled || Boolean(d.helperError)} onClick={() => void run(() => request(kind))}>
       {tr('Cấp quyền', 'Allow access')}</button>;
   const showSetup = d && (!d.enabled || needsPermission || d.planner && !d.preferences.autoCodex);
-  const chromeAction = <button className="cu-button" disabled={pending || !d?.enabled || !d.preferences.chrome || d.blocked}
+  const chromeAction = <button className="cu-button" disabled={pending || !d?.enabled || !chrome?.allowed || d.blocked}
     onClick={() => void run(async () => {
       open('chrome');
       setCopied(false);
@@ -108,8 +115,8 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
         {([
           ['general', <ComputerMark />, 'Computer Use'],
           ['permissions', <ShieldCheck />, permissionsTitle],
-          ['chrome', <ChromeIcon />, 'Google Chrome'],
-        ] as const).map(([key, icon, title]) =>
+          ['chrome', <ChromeIcon />, chrome?.name],
+        ] as const).filter(([key]) => key !== 'chrome' || chrome).map(([key, icon, title]) =>
           <button key={key} aria-current={page === key ? 'page' : undefined}
             onClick={() => open(key)}>{icon}{title}</button>)}
       </nav>
@@ -117,7 +124,7 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
     <div className="cu-scroll" ref={content}>
       <div className="cu-body">
         <header>
-          <div><h1 id="cu-title">{page === 'general' ? 'Computer Use' : page === 'chrome' ? 'Google Chrome' : permissionsTitle}</h1>
+          <div><h1 id="cu-title">{page === 'general' ? 'Computer Use' : page === 'chrome' ? chrome?.name : permissionsTitle}</h1>
             <p>{page === 'general' ? tr('Quản lý cách Kabin thao tác với ứng dụng trên máy bạn.', 'Manage how Kabin uses apps on your computer.') :
               page === 'chrome' ? tr('Kết nối Kabin với tab bạn cho phép.', 'Connect Kabin to a tab you authorize.') :
               tr('Kabin tự kiểm tra lại khi bạn quay về ứng dụng.', 'Kabin rechecks access when you return.')}</p>
@@ -125,7 +132,7 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
           <button className="icon-button" title={tr('Kiểm tra lại', 'Refresh status')} aria-label={tr('Kiểm tra lại', 'Refresh status')}
             disabled={pending} onClick={() => void run(refresh)}><RefreshCw /></button>
         </header>
-        {(error || problem) && <div role="alert" className="cu-warning">{problem || error}</div>}
+        {(error || problem || d?.helperError) && <div role="alert" className="cu-warning">{problem || error || d?.helperError}</div>}
         {!d && !error && <p role="status">{tr('Đang kiểm tra…', 'Checking…')}</p>}
         {d && page === 'general' && <>
           <div className="cu-master" data-ready={ready}>
@@ -146,50 +153,48 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
           <section><h2>{d.enabled ? tr('Ứng dụng được phép', 'Allowed apps') :
             tr('Ứng dụng đã chọn khi bật Computer Use', 'Selected apps when Computer Use is on')}</h2>
             <div className="cu-list">
-              {d.preferences.editor && <span><FilePenLine />{d.editor}</span>}
-              {d.preferences.chrome && <span><ChromeIcon />Google Chrome</span>}
-              {!mac && !d.preferences.disableCalculator && <span><Calculator />Calculator</span>}
-              {!mac && !d.preferences.disableWord && <span><FileText />Microsoft Word</span>}
-              {!mac && !d.preferences.disablePaint && <span><Palette />Paint</span>}
-              {!mac && !d.preferences.disableExplorer && <span><FolderOpen />File Explorer</span>}
-              {!d.preferences.editor && !d.preferences.chrome && (mac || d.preferences.disableCalculator && d.preferences.disableWord && d.preferences.disablePaint && d.preferences.disableExplorer) && <p>{tr('Chưa có ứng dụng nào', 'None yet')}</p>}
+              {allowed.map(app => <span key={app.key} title={app.path}>
+                {app.browser ? <ChromeIcon /> : <Monitor />}{app.name}
+              </span>)}
+              {!allowed.length && <p>{tr('Chưa cấp quyền cho ứng dụng nào.', 'No apps have been allowed yet.')}</p>}
             </div>
           </section>
           <section><h2>{control}</h2>
-            <Row icon={<ChromeIcon />} name="Google Chrome" detail={<>
-              <span className={d.browser ? 'cu-good' : ''}>{chromeState}</span>
-              {' · '}<button className="cu-link" onClick={() => open('chrome')}>{tr('Quản lý tiện ích', 'Manage extension')}</button></>}>
-              {!d.browser && d.enabled && d.preferences.chrome && chromeAction}
-              {toggle('chrome', d.preferences.chrome, 'Google Chrome')}
-            </Row>
-            <Row icon={<FilePenLine />} name={d.editor} detail={tr('Đọc văn bản bạn chỉ định và nhập vào trang trắng.', 'Read requested text and type in a blank document.')}>
-              {toggle('editor', d.preferences.editor, d.editor)}
-            </Row>
-            {!mac && <>
-              <Row icon={<Calculator />} name="Calculator" detail={tr('Mở và tính cộng, trừ, nhân, chia.', 'Open and perform basic arithmetic.')}>
-                {toggle('calculator', !d.preferences.disableCalculator, 'Calculator')}
-              </Row>
-              <Row icon={<Palette />} name="Paint" detail={tr('Mở và chọn bút chì hoặc tẩy.', 'Open and select pencil or eraser.')}>
-                {toggle('word', !d.preferences.disableWord, 'Microsoft Word')}
-                {toggle('paint', !d.preferences.disablePaint, 'Paint')}
-              </Row>
-              <Row icon={<FolderOpen />} name="File Explorer" detail={tr('Mở thư mục Tải xuống, Tài liệu hoặc Hình ảnh.', 'Open Downloads, Documents or Pictures.')}>
-                {toggle('explorer', !d.preferences.disableExplorer, 'File Explorer')}
-              </Row>
-            </>}
+            <p className="cu-foot">{tr('AI có thể mở và chuyển giữa các ứng dụng bạn bật bên dưới. Nếu không thấy ứng dụng, hãy thêm từ máy.', 'AI can open and switch between apps you enable below. Add an app from your computer if it is missing.')}</p>
+            <div className="cu-filter">
+              <label><Search aria-hidden="true" /><input type="search" value={query}
+                aria-label={tr('Tìm ứng dụng', 'Find apps')} placeholder={tr('Tìm ứng dụng trên máy', 'Search installed apps')}
+                onChange={event => setQuery(event.target.value)} /></label>
+              <button className="cu-button" disabled={pending} onClick={() => void run(() => configure('addApplication', true))}>{tr('Thêm ứng dụng', 'Add app')}</button>
+            </div>
+            <div className="cu-catalog">
+              {visible.map(app => <Row key={app.key} icon={app.browser ? <ChromeIcon /> : <Monitor />} name={app.name}
+                detail={app.browser ? <>
+                  <span className={d.browser ? 'cu-good' : ''}>{chromeState}</span>
+                  {' · '}<button className="cu-link" onClick={() => open('chrome')}>{tr('Quản lý tiện ích', 'Manage extension')}</button>
+                </> : <>
+                  {app.missing && <span className="cu-locked">{tr('Không tìm thấy ứng dụng', 'App unavailable')}</span>}
+                  <span className="cu-path" title={app.path}>{app.path}</span>
+                </>}>
+                {app.missing ? <button className="cu-button" disabled={pending} onClick={() => void run(() => configure(app.key, false))}>
+                  {tr('Gỡ quyền', 'Revoke')}</button> : toggle(app.key, app.allowed, app.name)}
+              </Row>)}
+              {!visible.length && <p className="cu-foot">{tr('Không tìm thấy ứng dụng phù hợp.', 'No matching apps found.')}</p>}
+            </div>
             <Row icon={<ShieldCheck />} name={permissionsTitle} detail={mac ?
-              (needsPermission ? tr('Cần cấp thêm quyền trên Mac.', 'Additional Mac permissions required.') : tr('Đã cấp cả hai quyền.', 'Both permissions granted.')) :
+              (!d.enabled || d.helperError ? tr('Chưa kiểm tra Trợ năng.', 'Accessibility not checked.') : needsPermission ? tr('Cấp Trợ năng cho Kabin Computer Use.', 'Allow Accessibility for Kabin Computer Use.') : tr('Đã cấp Trợ năng cho Kabin Computer Use.', 'Accessibility granted to Kabin Computer Use.')) :
               tr('Sử dụng phiên Windows đã mở khóa.', 'Use an unlocked Windows session.')}>
               <button className="cu-button" onClick={() => open('permissions')}>{tr('Quản lý', 'Manage')}<ChevronRight /></button>
             </Row>
           </section>
           <section><h2>{tr('Lập kế hoạch', 'Planning')}</h2>
-            {!mac ? <Row icon={<Bot />} name="Ollama · Qwen 2.5 3B"
-              detail={tr('Hiểu yêu cầu tự nhiên trên máy. Xem và duyệt kế hoạch trước khi chạy. Cần Ollama với qwen2.5:3b-instruct-q4_K_M.', 'Plan locally and review before running. Requires Ollama with qwen2.5:3b-instruct-q4_K_M.')}>
+            <Row icon={<Bot />} name="Ollama · Qwen 2.5 3B"
+              detail={tr('Chọn thao tác theo giao diện hiện tại trên máy. Cần qwen2.5:3b-instruct-q4_K_M trong Ollama. Codex được ưu tiên khi đã chọn cấu hình tương thích.', 'Choose actions locally using the current UI. Requires qwen2.5:3b-instruct-q4_K_M in Ollama. A compatible Codex selection takes priority.')}>
               {toggle('localAI', !d.preferences.disableAI, 'Ollama')}
-            </Row> : <Row icon={<Bot />} name={tr('Tự chọn Codex qua ACP', 'Automatically use Codex via ACP')}
+            </Row>
+            {mac && <Row icon={<Bot />} name={tr('Tự chọn Codex qua ACP', 'Automatically use Codex via ACP')}
               detail={d.planner ? tr('Dùng gpt-6.2-sol · medium cho lượt Computer Use cần AI. Không đổi model Chat.', 'Use gpt-6.2-sol · medium for AI tasks in Computer Use. Chat settings stay unchanged.') :
-                tr('Chưa có cấu hình ACP tương thích. Bạn vẫn có thể dùng lệnh cục bộ.', 'No compatible ACP profile. Local commands remain available.')}>
+                tr('Chưa có cấu hình ACP tương thích. Bạn có thể dùng Ollama để mở và điều khiển ứng dụng đã cấp quyền.', 'No compatible ACP profile. Use Ollama to open and control allowed apps.')}>
               {toggle('autoCodex', d.preferences.autoCodex && d.planner, 'Codex ACP', !d.planner)}
             </Row>}
           </section>
@@ -199,24 +204,21 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
           {!d.enabled && <Row icon={<Monitor />} name="Computer Use" detail={tr('Bật để bắt đầu cấp quyền.', 'Enable to start setup.')}>{toggle('enabled', false, 'Computer Use')}</Row>}
           {mac ? <>
             <section><h2>macOS</h2>
-              <Row icon={<MousePointer2 />} name={tr('Trợ năng', 'Accessibility')} detail={tr('Đọc và điều khiển các phần tử giao diện.', 'Read and control interface elements.')}>
+              <Row icon={<MousePointer2 />} name="Kabin Computer Use" detail={tr('Trợ năng · Đọc và điều khiển ứng dụng đã cấp quyền.', 'Accessibility · Read and control allowed apps.')}>
                 {permissionAction('accessibility', d.accessibility)}
               </Row>
-              <Row icon={<Keyboard />} name={tr('Giám sát đầu vào', 'Input Monitoring')} detail={tr('Tạm dừng khi bạn dùng chuột hoặc bàn phím.', 'Pause when you use the mouse or keyboard.')}>
-                {permissionAction('monitoring', d.monitoring)}
-              </Row>
             </section>
-            {needsPermission && <p className="cu-foot">{tr('Bật Kabin trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật. Nếu macOS yêu cầu, thoát hẳn rồi mở lại Kabin.', 'Enable Kabin in System Settings → Privacy & Security. Quit and reopen Kabin if macOS asks.')}</p>}
-            {requested && needsPermission && <p className="cu-foot">{tr('Quay lại đây để cấp quyền còn lại. Bạn không cần cấp quyền cho Terminal.', 'Return here to grant the remaining permission. Terminal does not need access.')}</p>}
-          </> : <Row icon={<LockKeyhole />} name="Windows" detail={tr('Chạy Notepad và Kabin cùng mức quyền trong phiên đã mở khóa.', 'Run Notepad and Kabin at the same privilege level on an unlocked desktop.')}>
+            {needsPermission && <p className="cu-foot">{tr('Trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Trợ năng, bật Kabin Computer Use. Nếu đã bật mà vẫn thiếu quyền sau khi cập nhật, hãy gỡ mục cũ rồi thêm lại đúng Kabin Computer Use.', 'In System Settings → Privacy & Security → Accessibility, enable Kabin Computer Use. If it is already on after an update, remove the old entry and add the current Kabin Computer Use again.')}</p>}
+            <p className="cu-foot">{tr('Bản kiểm thử và Kabin dùng chung quyền này. Khi bạn dùng chuột hay bàn phím, trợ lý tạm dừng dựa trên bộ đếm hoạt động của hệ thống.', 'Tests and Kabin share this permission. The helper uses the system activity counter to pause when you move the pointer or press a key.')}</p>
+          </> : <Row icon={<LockKeyhole />} name="Windows" detail={tr('Kabin Computer Use chạy cùng mức quyền với Kabin trong phiên Windows đã mở khóa.', 'Kabin Computer Use runs at the same privilege level as Kabin on an unlocked desktop.')}>
             {d.available ? <span className="cu-good"><Check />{tr('Sẵn sàng', 'Ready')}</span> :
               <span className="cu-locked"><CircleAlert />{tr('Cần mở khóa', 'Unlock Windows')}</span>}
           </Row>}
-          <p className="cu-foot">{tr('Computer Use không chụp màn hình. Khi dùng AI, Codex nhận yêu cầu và văn bản bạn chỉ định.', 'Computer Use takes no screenshots. For AI tasks, Codex receives your request and specified text.')}</p>
+          <p className="cu-foot">{tr('Computer Use không chụp màn hình. AI nhận mục tiêu, tên ứng dụng, nhãn và trạng thái điều khiển sau khi bạn duyệt.', 'Computer Use takes no screenshots. After approval, the AI receives your goal, app names, control labels and states.')}</p>
         </>}
-        {d && page === 'chrome' && <>
+        {d && chrome && page === 'chrome' && <>
           {!d.enabled && <Row icon={<Monitor />} name="Computer Use" detail={tr('Bật để kết nối.', 'Enable to connect.')}>{toggle('enabled', false, 'Computer Use')}</Row>}
-          <Row icon={<ChromeIcon />} name="Google Chrome" detail={chromeState}>{toggle('chrome', d.preferences.chrome, 'Google Chrome')}</Row>
+          <Row icon={<ChromeIcon />} name={chrome.name} detail={chromeState}>{toggle(chrome.key, chrome.allowed, chrome.name)}</Row>
           <Row icon={<MousePointer2 />} name="Kabin Browser Use" detail={tr('Sau khi cài, Kabin tự cập nhật cầu nối và kết nối lại khi Chrome đang mở.', 'Once installed, Kabin updates the bridge automatically and reconnects when Chrome is open.')}>
             {d.browser ? <span className="cu-good"><Check />{chromeState}</span> : chromeAction}
           </Row>

@@ -3,64 +3,53 @@ package computeruse
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"kabin/internal/computeruse/native"
+	"kabin/internal/uicontrol"
 )
 
 func TestComputerPreferences(t *testing.T) {
-	for _, c := range []struct{ app, prompt string }{
-		{"editor", "Mở " + native.Editor},
-		{"editor", "Đếm từ vùng chọn " + native.Editor},
-		{"editor", "Gõ vào " + native.Editor + ": hello"},
-		{"editor", "Lưu hello.txt: hello"},
-		{"editor", "Viết lời chào rồi gõ vào " + native.Editor},
-		{"editor", "Tóm tắt vùng chọn https://example.org/ rồi gõ vào " + native.Editor},
-		{"chrome", "Tóm tắt vùng chọn https://example.org/ rồi gõ vào " + native.Editor},
-		{"chrome", "Đếm từ vùng chọn https://example.org/"},
-		{"chrome", "Điền ô tìm kiếm https://example.org/ với hello"},
-		{"chrome", "Báo cáo QA http://127.0.0.1:43210/ lưu hello.txt"},
-		{"editor", "Tra mã QA http://127.0.0.1:43210/ lưu hello.txt"},
-	} {
-		t.Run(c.app+"/"+c.prompt, func(t *testing.T) {
-			s, f, r := setup(t)
-			s.PreferLocalCommands = true
-			s.Device = &mockEditor{fakeDevice: f}
-			s.Next = scripted
-			if err := s.SetPreference(c.app, false); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.Enable(false); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.Enable(true); err != nil {
-				t.Fatal(err)
-			}
-			r.Prompt = c.prompt
-			if _, e := s.Start(r); e == nil || !strings.Contains(e.Error(), "cài đặt Computer Use") {
-				t.Fatalf("unexpected error %v", e)
-			}
-			if _, e := os.Stat(filepath.Join(s.Directory, "hello.txt")); !os.IsNotExist(e) || f.calls.Load() != 0 || s.Snapshot("") != nil {
-				t.Fatal("executed disabled action")
-			}
-		})
+	s, d, r := switchSetup(t)
+	s.Live = func(context.Context, Request, Observation) (Proposal, error) {
+		t.Error("planner ran before approval")
+		return Proposal{}, ErrProposal
 	}
+	if e := s.SetPreference("editor", false); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.Enable(false); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.Enable(true); e != nil {
+		t.Fatal(e)
+	}
+	app := d.Applications()[0]
+	d.front = uicontrol.Window{Key: app.Key, Name: app.Name, Path: app.Path, PID: 42}
+	if _, e := s.Start(r); e != nil {
+		t.Fatal(e)
+	}
+	a := waitPhase(t, s, "approval")
+	if strings.Contains(strings.Split(a.Preview, "\n")[1], "TextEdit") || len(d.bindings) != 0 {
+		t.Fatal("disabled foreground app was disclosed or bound")
+	}
+	if e := s.Control(a.ID, "deny", a.Revision, a.Approval); e != nil {
+		t.Fatal(e)
+	}
+	waitPhase(t, s, "Failed")
 }
 func TestComputerAutoCodex(t *testing.T) {
-	s, _, r := setup(t)
+	s, _, r := liveSetup(t)
 	if !errors.Is(s.SetPreference("autoCodex", true), ErrProfile) || !errors.Is(s.SetPreference("enabled", true), ErrHelp) {
 		t.Fatal("unexpected setting accepted")
 	}
 	r.Agent, r.Model, r.Effort = "other", "chat-model", "high"
-	r.Prompt = "Tóm tắt vùng chọn " + native.Editor
 	s.Next = func(ctx context.Context, q Request, o Observation) (Proposal, error) {
 		if q.Agent != "codex" || q.Model != "gpt-6.2-sol" || q.Effort != "medium" {
 			t.Error("missing auto config")
 		}
-		return scripted(ctx, q, o)
+		return s.Live(ctx, q, o)
 	}
 	if err := s.SetPreference("autoCodex", true); err != nil {
 		t.Fatal(err)
@@ -68,26 +57,41 @@ func TestComputerAutoCodex(t *testing.T) {
 	if _, e := s.Start(r); e != nil {
 		t.Fatal(e)
 	}
+	approveLive(t, s)
 	waitPhase(t, s, "Done")
 	if _, e := s.Start(r); e != nil {
 		t.Fatal("request identity changed", e)
 	}
 }
-func TestRevokeTarget(t *testing.T) {
-	s, d, r := setup(t)
-	d.event.Store(native.Takeover)
-	if _, e := s.Start(r); e != nil {
+func TestDiscoveredAppsRequireGrant(t *testing.T) {
+	s, d, _ := switchSetup(t)
+	if err := s.SetPreference("application:/not/installed", true); !errors.Is(err, native.ErrApplication) {
+		t.Fatal(err)
+	}
+	if err := s.SetPreference("paint", false); err != nil {
+		t.Fatal(err)
+	}
+	p, e := s.DB.ComputerPreferences(context.Background())
+	if e != nil {
 		t.Fatal(e)
 	}
-	waitPhase(t, s, "paused")
-	if e := s.SetPreference("chrome", false); e != nil || !s.Snapshot("").Running {
-		t.Fatal("unrelated revoke")
+	p.Applications = map[string]string{"/missing/kabin-no-such-app.app": "Studio"}
+	found, missing := false, false
+	for _, item := range s.AppOptions(p) {
+		if item.Key == "paint" {
+			found = true
+			if item.Allowed {
+				t.Fatal("disabled app shown as allowed")
+			}
+		}
+		if item.Name == "Studio" {
+			missing = item.Missing && !item.Allowed
+		}
+		if item.Name == "Studio" && !item.Missing {
+			t.Fatal("stale grant")
+		}
 	}
-	if e := s.SetPreference("editor", false); e != nil {
-		t.Fatal(e)
-	}
-	waitPhase(t, s, "Cancelled")
-	if d.calls.Load() != 0 {
-		t.Fatal("launch after revocation")
+	if !found || !missing || len(grantedApps(d.Applications(), p)) != 2 {
+		t.Fatal("inconsistent app list")
 	}
 }

@@ -9,4 +9,7 @@ fi
 (cd frontend && npm run build)
 mkdir -p build/bin
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-w -s -H windowsgui" -o build/bin/kabin-browser-host.exe ./cmd/kabin-browser-host
-wails build -platform windows/amd64 -tags bundledhost -s -skipbindings -nosyncgomod -o kabin.exe
+agent="build/bin/Kabin Computer Use.exe"
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-w -s -H windowsgui" -o "$agent" ./cmd/kabin-computer-use
+digest=$(shasum -a 256 "$agent" | cut -d' ' -f1)
+wails build -ldflags "-X kabin/internal/computeruse/helper.AgentDigest=$digest" -platform windows/amd64 -tags bundledhost -s -skipbindings -nosyncgomod -o kabin.exe

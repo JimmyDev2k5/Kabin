@@ -136,6 +136,28 @@ export namespace browseruse {
 
 export namespace computeruse {
 
+	export class AppOption {
+	    key: string;
+	    name: string;
+	    path: string;
+	    allowed: boolean;
+	    missing?: boolean;
+	    browser?: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new AppOption(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.name = source["name"];
+	        this.path = source["path"];
+	        this.allowed = source["allowed"];
+	        this.missing = source["missing"];
+	        this.browser = source["browser"];
+	    }
+	}
 	export class Request {
 	    id: string;
 	    generation: string;
@@ -352,11 +374,11 @@ export namespace main {
 	export class ComputerReadiness {
 	    preferences: store.ComputerPreferences;
 	    accessibility: boolean;
-	    monitoring: boolean;
-	    trial: boolean;
+	    helperError?: string;
+	    apps: computeruse.AppOption[];
 	    enabled: boolean;
 	    generation: string;
-	    editor: string;
+	    platform: string;
 	    available: boolean;
 	    browser: boolean;
 	    planner: boolean;
@@ -370,11 +392,11 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.preferences = this.convertValues(source["preferences"], store.ComputerPreferences);
 	        this.accessibility = source["accessibility"];
-	        this.monitoring = source["monitoring"];
-	        this.trial = source["trial"];
+	        this.helperError = source["helperError"];
+	        this.apps = this.convertValues(source["apps"], computeruse.AppOption);
 	        this.enabled = source["enabled"];
 	        this.generation = source["generation"];
-	        this.editor = source["editor"];
+	        this.platform = source["platform"];
 	        this.available = source["available"];
 	        this.browser = source["browser"];
 	        this.planner = source["planner"];
@@ -874,13 +896,9 @@ export namespace store {
 	
 	
 	export class ComputerPreferences {
+	    applications?: Record<string, string>;
+	    allowed: Record<string, boolean>;
 	    disableAI: boolean;
-	    disableCalculator: boolean;
-	    disablePaint: boolean;
-	    disableWord: boolean;
-	    disableExplorer: boolean;
-	    editor: boolean;
-	    chrome: boolean;
 	    autoCodex: boolean;
 
 	    static createFrom(source: any = {}) {
@@ -889,13 +907,9 @@ export namespace store {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.applications = source["applications"];
+	        this.allowed = source["allowed"];
 	        this.disableAI = source["disableAI"];
-	        this.disableCalculator = source["disableCalculator"];
-	        this.disablePaint = source["disablePaint"];
-	        this.disableWord = source["disableWord"];
-	        this.disableExplorer = source["disableExplorer"];
-	        this.editor = source["editor"];
-	        this.chrome = source["chrome"];
 	        this.autoCodex = source["autoCodex"];
 	    }
 	}

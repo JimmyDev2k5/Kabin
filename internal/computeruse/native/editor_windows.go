@@ -2,7 +2,6 @@ package native
 
 import (
 	"context"
-	"runtime"
 	"strings"
 	"time"
 	"unsafe"
@@ -10,8 +9,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func Permissions() (bool, bool)   { return true, true }
-func OpenPermission(string) error { return ErrUnavailable }
+func Accessibility() bool { return true }
 
 // Pin the process handle, root window and its focused multiline Edit control.
 // Never send to the foreground HWND or simulate keys through the system queue.
@@ -53,32 +51,33 @@ func focusedEdit(hwnd uintptr, pid uint32) uintptr {
 	} // multiline, neither password nor readonly
 	return h
 }
-func (System) BindBlank(ctx context.Context, _ bool) (Draft, error) {
+func (System) CheckBlank(ctx context.Context) error {
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
 	d := &notepadDraft{panel: panel.Load(), window: ui("GetForegroundWindow"), pid: editorPID()}
 	if d.pid == 0 || d.window == 0 || !strings.EqualFold(windowString(d.window, "GetClassNameW"), "Notepad") {
-		return nil, ErrBlank
+		return ErrBlank
 	}
 	d.edit = focusedEdit(d.window, d.pid)
 	if d.edit == 0 {
-		return nil, ErrBlank
+		return ErrBlank
 	}
 	d.class = strings.ToLower(windowString(d.edit, "GetClassNameW"))
 	if d.class != "edit" && d.class != "richeditd2dpt" {
-		return nil, ErrBlank
+		return ErrBlank
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, d.pid)
 	if err != nil {
-		return nil, ErrBlank
+		return ErrBlank
 	}
 	d.process = h
 	if !d.matches(ctx, "") {
 		d.Close()
-		return nil, ErrBlank
+		return ErrBlank
 	}
-	return d, nil
+	d.Close()
+	return nil
 }
 func (d *notepadDraft) Close() {
 	if d.process != 0 {
@@ -139,34 +138,4 @@ func (d *notepadDraft) matches(ctx context.Context, expected string) bool {
 		}
 	}
 	return d.active(ctx)
-}
-func (d *notepadDraft) apply(ctx context.Context, before, chunk string) error {
-	if !d.matches(ctx, before) {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if d.panel != nil && d.panel.revoked.Load() {
-			return ErrRevoked
-		}
-		return ErrChanged
-	}
-	var ok bool
-	if chunk == "" {
-		_, ok = d.send(0x00b1, 0, 0) // EM_SETSEL places a collapsed caret
-	} else {
-		value := str(chunk)
-		_, ok = d.send(0x00c2, 1, uintptr(unsafe.Pointer(value))) // EM_REPLACESEL, undoable
-		runtime.KeepAlive(value)
-	}
-	if !ok || !d.matches(ctx, before+chunk) {
-		return ErrUnconfirmed
-	}
-	return nil
-}
-func (d *notepadDraft) Focus(ctx context.Context) error { return d.apply(ctx, "", "") }
-func (d *notepadDraft) Insert(ctx context.Context, before, chunk string) error {
-	if chunk == "" || !Printable(before+chunk) {
-		return ErrChanged
-	}
-	return d.apply(ctx, before, chunk)
 }

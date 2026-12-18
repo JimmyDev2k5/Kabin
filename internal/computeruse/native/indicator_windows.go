@@ -5,7 +5,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"strings"
 	"time"
 	"unsafe"
 )
@@ -143,34 +142,28 @@ func (v *indicator) refresh(paused bool) {
 		}
 		v.bounds = b
 	}
-	// Prefer the current UI Automation target, then the Notepad caret.
-	tip := screenPoint{X: (b.Left+b.Right)/2 + int32(px(panelWidth/2+8, v.scale)), Y: b.Top + int32(px(48, v.scale))}
-	var info windows.GUIThreadInfo
-	info.Size = uint32(unsafe.Sizeof(info))
-	var target *pointerTarget
+	// UI Automation bounds stay local to the helper.
+	tip := screenPoint{X: monitor.work.Right - int32(px(220, v.scale)), Y: monitor.work.Bottom - int32(px(112, v.scale))}
 	var style cursorStyle
 	now := time.Now()
 	if p := panel.Load(); p != nil {
-		target = p.target.Load()
-		if strings.Contains(p.status, "Đọc ") {
-			style.stage = readCursor
-		} else if strings.Contains(p.status, "Mở ") {
+		switch p.phase {
+		case CursorThink:
+			style.stage = thinkCursor
+		case CursorOpen:
 			style.stage = openCursor
-		} else if strings.Contains(p.status, "Nhập ") || strings.HasPrefix(p.status, "Word · ") || strings.Contains(p.status, "Word · Viết") {
+		case CursorRead, CursorVerify:
+			style.stage = readCursor
+		case CursorFill:
 			style.stage = typeCursor
+		case CursorClick:
+			style.stage = clickCursor
 		}
-	}
-	if target != nil {
-		tip = target.point
-		style.stage = target.stage
-		if age := now.Sub(target.pressed); v.motion && age >= 0 && age < 120*time.Millisecond {
-			style.ripple = 1 + int(age/(20*time.Millisecond))
-		}
-	} else if windows.GetGUIThreadInfo(0, &info) == nil && info.CaretHandle != 0 && info.Focus == info.CaretHandle &&
-		uintptr(info.Active) == hwnd && (windowString(hwnd, "GetClassNameW") == "Notepad" || style.stage == typeCursor && windowString(hwnd, "GetClassNameW") == "OpusApp") {
-		pt := screenPoint{X: info.CaretRect.Right + 3, Y: info.CaretRect.Bottom + 2}
-		if ui("ClientToScreen", uintptr(info.CaretHandle), uintptr(unsafe.Pointer(&pt))) != 0 {
-			tip = pt
+		if t := p.target.Load(); t != nil {
+			tip = t.point
+			if age := now.Sub(t.pressed); style.stage == clickCursor && v.motion && age >= 0 && age < 120*time.Millisecond {
+				style.ripple = 1 + int(age/(20*time.Millisecond))
+			}
 		}
 	}
 	tip.X = max(b.Left, min(tip.X, b.Right-1))

@@ -1,0 +1,178 @@
+package main
+
+// Opt-in diagnostic for the actual packaged Chat webview. The driver only
+// selects the tool, types a synthetic prompt, clicks Send and observes the UI.
+// The normal approval button is left to the user.
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"kabin/internal/control"
+	"kabin/internal/drivers"
+	"kabin/internal/store"
+)
+
+//go:embed cmd/kabin-ui-probe/chat.js
+var chatDriver string
+
+const chatLine = "Xin chào từ ô Chat của Kabin – Hà Nội"
+const chatGoal = "Bạn mở " + editor + " giúp mình, gõ đúng dòng “" + chatLine + "” vào vùng soạn thảo trống. Sau đó chuyển sang Calculator rồi quay lại đúng cửa sổ " + editor + " vừa nhập và dừng ở đó, đừng lưu nhé."
+
+func runChatRoundTrip(a *App, window *options.App) error {
+	// Use the normal single-instance lock but never open the user's database.
+	dbPath, err := store.DefaultDBPath()
+	if err != nil {
+		return err
+	}
+	lock, err := control.Lock(dbPath)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	dir, err := os.MkdirTemp("", "kabin-chat-test-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	a.store, err = store.Open(filepath.Join(dir, "chat.db"))
+	if err != nil {
+		return err
+	}
+	defer a.store.Close()
+	a.drivers, err = drivers.NewManager("", nil)
+	if err != nil {
+		return err
+	}
+	device := testDesktop{&a.desktopAgent}
+	defer device.Shutdown()
+	ax, ready, err := device.Status()
+	if err != nil {
+		return err
+	}
+	if !ax || !ready {
+		return errors.New("Kabin Computer Use chưa sẵn sàng. Kiểm tra quyền và phiên desktop.")
+	}
+	a.initComputer(dir, control.Open(a.store, dir))
+	s := a.computer
+	if err = grantTestApps(s, device); err != nil {
+		return err
+	}
+	if s.Next != nil {
+		if err = s.SetPreference("autoCodex", true); err != nil {
+			return err
+		}
+		s.Next = checkedPlanner(device, s.Next, chatGoal, chatLine)
+	}
+	s.Live = checkedPlanner(device, s.Live, chatGoal, chatLine)
+	window.Title = "Kabin · Chat · Kiểm thử"
+	window.OnStartup = func(ctx context.Context) { a.ctx, a.emitter.ctx = ctx, ctx }
+	window.OnShutdown = func(context.Context) { s.StopFor("") }
+	result := make(chan error, 1)
+	var once sync.Once
+	window.OnDomReady = func(ctx context.Context) {
+		once.Do(func() {
+			go func() {
+				result <- watchChatTest(ctx, a)
+				runtime.Quit(ctx)
+			}()
+		})
+	}
+	if err = wails.Run(window); err != nil {
+		return err
+	}
+	select {
+	case err = <-result:
+		return err
+	default:
+		return context.Canceled
+	}
+}
+
+func watchChatTest(ctx context.Context, a *App) error {
+	events := make(chan string, 10)
+	off := runtime.EventsOn(ctx, "kabin:chat-test", func(data ...interface{}) {
+		if len(data) == 1 {
+			if stage, ok := data[0].(string); ok && len(stage) < 80 {
+				select {
+				case events <- stage:
+				default:
+				}
+			}
+		}
+	})
+	defer off()
+	prompt, _ := json.Marshal(chatGoal)
+	runtime.WindowExecJS(ctx, "("+chatDriver+")("+string(prompt)+")")
+	tick := time.NewTicker(200 * time.Millisecond)
+	defer tick.Stop()
+	timeout := time.NewTimer(4 * time.Minute)
+	defer timeout.Stop()
+	var sent, preview, rendered bool
+	last := -1
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timeout.C:
+			return context.DeadlineExceeded
+		case stage := <-events:
+			fmt.Printf("Chat DOM: %q\n", stage)
+			switch stage {
+			case "sent":
+				sent = true
+			case "approval":
+				preview = true
+			case "reply":
+				rendered = true
+			default:
+				if strings.HasPrefix(stage, "failed") {
+					return errors.New(stage)
+				}
+			}
+		case <-tick.C:
+		}
+		v := a.GetComputerTask("")
+		if v == nil {
+			continue
+		}
+		if v.Revision != last {
+			fmt.Printf("phase=%s step=%d\n", v.Phase, v.Step)
+			last = v.Revision
+		}
+		if v.Running {
+			continue
+		}
+		if v.Phase != "Done" || !a.computer.Gate.Ready() {
+			return fmt.Errorf("%s: %s", v.Phase, v.Message)
+		}
+		if !sent || !preview || !rendered {
+			continue
+		}
+		page, err := a.GetChatHistory(v.Conversation, 0)
+		if err != nil {
+			return err
+		}
+		if len(page.Turns) != 1 {
+			return errors.New("expected one Chat turn")
+		}
+		turn := page.Turns[0]
+		if turn.Prompt != chatGoal || turn.RunID != v.ID || turn.Status != "Done" || len(turn.Replies) != 1 ||
+			turn.Replies[0].Text != v.Message || !strings.Contains(v.Message, "Đã kiểm tra 4 bước.") {
+			return errors.New("Chat history mismatch")
+		}
+		fmt.Println("PASS: prompt, live approval, four verified steps, rendered reply and saved Chat history")
+		return nil
+	}
+}

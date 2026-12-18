@@ -75,7 +75,7 @@ func (p *winPanel) draw(h, m, l uintptr) bool {
 		var ps paintStruct
 		dc := ui("BeginPaint", h, uintptr(unsafe.Pointer(&ps)))
 		if dc != 0 {
-			paintSurface(dc, panelArt(p.scale, p.status, p.paused.Load()))
+			paintSurface(dc, panelArt(p.scale))
 			ui("EndPaint", h, uintptr(unsafe.Pointer(&ps)))
 		}
 		return true

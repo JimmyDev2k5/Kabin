@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"kabin/internal/computeruse/helper"
 	"kabin/internal/computeruse/native"
 	"os"
 	"slices"
@@ -21,7 +22,9 @@ func startProbe(ctx context.Context) bool {
 		if e != nil || result != "Yes" {
 			return
 		}
-		panel, e := (native.System{}).Open("Kabin · Probe")
+		var agent helper.Device
+		defer agent.Shutdown()
+		panel, e := agent.Open("Kabin · Probe")
 		if e != nil {
 			runtime.MessageDialog(ctx, runtime.MessageDialogOptions{Type: runtime.ErrorDialog, Message: e.Error()})
 			return
@@ -38,9 +41,11 @@ func startProbe(ctx context.Context) bool {
 			}
 			switch panel.Event() {
 			case native.Takeover, native.Pause:
-				panel.Update("Paused", true)
+				panel.Update(native.CursorPaused)
 			case native.Resume:
-				panel.Update("Monitoring", false)
+				if p, ok := panel.(interface{ Rearm() bool }); ok && p.Rearm() {
+					panel.Update(native.CursorRead)
+				}
 			case native.Lost, native.Stop:
 				return
 			}

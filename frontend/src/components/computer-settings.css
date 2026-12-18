@@ -95,14 +95,14 @@ svg.cu-mark {
 .cu-heading .cu-mark { width: 26px; height: 26px; }
 .cu-heading .cu-settings-link { margin-left: auto; color: var(--color-primary); font-size: 13px; padding: 6px; }
 .cu-hint small { display: block; color: var(--color-muted-foreground); font-size: 12px; }
-.cu-examples { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0; }
-.cu-examples button {
-  display: inline-flex; align-items: center; gap: 5px; font: inherit; font-weight: 550;
-  border: 1px solid var(--color-border); border-radius: 18px; padding: 5px 11px;
-}
-.cu-examples button svg { width: 14px; height: 14px; }
-.cu-examples button:has(svg) { color: var(--color-primary); background: var(--color-tint); }
-.cu-examples button:is(:hover,:focus-visible) { border-color: var(--color-ring); background: var(--color-tint-hover); }
+.cu-allowed { margin-block: 6px; color: var(--color-muted-foreground); font-size: 13px; overflow-wrap: anywhere; }
+.cu-filter { display: flex; gap: 12px; align-items: center; margin: 14px 0 4px; }
+.cu-filter label { display: flex; align-items: center; gap: 8px; border: 1px solid var(--color-border); border-radius: 10px; padding: 8px 12px; flex: 1; min-width: 0; color: var(--color-muted-foreground); }
+.cu-filter label:focus-within { border-color: var(--color-ring); }
+.cu-filter input { background: transparent; color: var(--color-foreground); width: 100%; outline: none; min-width: 0; }
+.cu-catalog { max-height: min(42vh, 360px); overflow-y: auto; padding-right: 10px; border-bottom: 1px solid var(--color-border); }
+.cu-path { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cu-description strong { overflow-wrap: anywhere; }
 .composer-frame .cu-status {
   display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
   margin: 8px 8px 0; padding: 12px 14px; border-radius: 16px;

@@ -18,6 +18,7 @@ import (
 )
 
 type Snapshot struct {
+	cursor       native.CursorPhase
 	ID           string `json:"runId"`
 	Conversation string `json:"conversationId"`
 	Phase        string `json:"phase"`
@@ -30,31 +31,25 @@ type Snapshot struct {
 }
 type Browser interface {
 	Connected() bool
-	ReadSelection(context.Context, string, string) (string, error)
 }
 type Service struct {
-	LocalAI             localPlanner
-	Trial               NextStep
-	PreferLocalCommands bool
-	DB                  *store.SQLiteStore
-	Gate                *control.Gate
-	Device              native.Device
-	Web                 Browser
-	Directory           string
-	Key                 []byte
-	Emit                func(Snapshot)
-	Compact             func(bool)
-	Next                NextStep
-	Recipient           func() (native.Recipient, error)
-	start               sync.Mutex
-	mu                  sync.Mutex
-	task                *task
+	Live    NextStep
+	DB      *store.SQLiteStore
+	Gate    *control.Gate
+	Device  native.Device
+	Web     Browser
+	Key     []byte
+	Emit    func(Snapshot)
+	Compact func(bool)
+	Next    NextStep
+	start   sync.Mutex
+	mu      sync.Mutex
+	task    *task
 }
 type task struct {
-	progress    string
-	targets     targets
 	lastGesture int
 	planner     NextStep
+	autoCodex   bool
 	panel       native.Panel
 	Snapshot
 	ctx        context.Context
@@ -89,7 +84,7 @@ func (s *Service) Snapshot(id string) *Snapshot {
 }
 func (s *Service) update(t *task, phase, msg string) {
 	t.Phase = phase
-	t.Message = t.progress + msg
+	t.Message = msg
 	t.Revision++
 	if phase != "approval" {
 		t.Approval = ""
@@ -134,79 +129,20 @@ func (s *Service) Start(req Request) (Snapshot, error) {
 	if !s.Enabled() {
 		return Snapshot{}, errors.New("Computer Use chưa bật.")
 	}
-	p, e := parse(req)
-	planner := s.Next
-	if req.Explicit && req.Prompt == "ACP demo" && s.Trial != nil {
-		if s.Recipient == nil || req.Agent != "agy" {
-			return Snapshot{}, ErrProfile
-		}
-		planner = s.Trial
-		p = plan{agent: &scope{input: true, compose: true}}
-	} else if prompt := strings.TrimSpace(req.Prompt); req.Explicit && (batchHeader.MatchString(prompt) || typeInput.MatchString(prompt) || editorInput.MatchString(prompt)) {
-		if e != nil {
-			return Snapshot{}, e
-		}
-		needsDraft := p.editor
-		for _, child := range p.batch {
-			needsDraft = needsDraft || child.editor
-			if _, ok := s.Device.(native.DocumentReader); child.document && !ok {
-				return Snapshot{}, native.ErrUnavailable
-			}
-			if _, ok := s.Web.(searchBrowser); child.search && !ok {
-				return Snapshot{}, native.ErrUnavailable
-			}
-		}
-		if _, ok := s.Device.(native.DraftDevice); needsDraft && !ok {
-			return Snapshot{}, native.ErrUnavailable
-		}
-	} else if p.trial {
-		if s.Recipient == nil {
-			return Snapshot{}, native.ErrUnavailable
-		}
-	} else if !p.search && !p.report && !(s.LocalAI != nil && e == ErrHelp && wordRequest.MatchString(req.Prompt)) && s.Next != nil && req.Explicit && (p.summarize || e != nil || !s.PreferLocalCommands) {
-		cap, err := scopeFor(req, p)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		if _, ok := s.Device.(native.DraftDevice); cap.editor && !ok {
-			return Snapshot{}, native.ErrUnavailable
-		}
-		if cap.input && s.Recipient == nil {
-			return Snapshot{}, native.ErrUnavailable
-		}
-		p.agent = &cap
-	} else if e == ErrHelp && s.LocalAI != nil && req.Explicit && strings.TrimSpace(req.Prompt) != "" &&
-		len(req.Prompt) <= 2048 && !protected.MatchString(req.Prompt) && !privateText.MatchString(req.Prompt) && !negation.MatchString(req.Prompt) {
-		p = plan{localAI: true}
-	} else if e != nil {
-		return Snapshot{}, e
-	}
-	prefs, err := s.DB.ComputerPreferences(ctx)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	used := p.targets()
-	if used.localAI && prefs.DisableAI {
+	if !req.Explicit || !safeText(req.Prompt, 4096) || privateText.MatchString(req.Prompt) {
 		return Snapshot{}, ErrHelp
 	}
-	if used.editor && !prefs.Editor {
-		return Snapshot{}, errors.New("Bật " + native.Editor + " trong cài đặt Computer Use để tiếp tục.")
+	prefs, e := s.DB.ComputerPreferences(ctx)
+	if e != nil {
+		return Snapshot{}, e
 	}
-	if used.chrome && !prefs.Chrome {
-		return Snapshot{}, errors.New("Bật Google Chrome trong cài đặt Computer Use để tiếp tục.")
-	}
-	if p.agent != nil && req.Explicit && planner != nil && req.Prompt != "ACP demo" && prefs.AutoCodex {
+	planner := s.Live
+	useCodex := s.Next != nil && (prefs.AutoCodex || req.Agent == "codex" && req.Model == "gpt-6.2-sol" && req.Effort == "medium")
+	if useCodex {
+		planner = s.Next
 		req.Agent, req.Model, req.Effort = "codex", "gpt-6.2-sol", "medium"
-		used.autoCodex = true
-	}
-	if used.chrome && (s.Web == nil || !s.Web.Connected()) {
-		return Snapshot{}, errors.New("Mở Chrome và kết nối Kabin Browser Use 0.10.0.")
-	}
-	if p.summarize && !req.Explicit {
-		return Snapshot{}, errors.New("Chọn Computer Use cho lượt này trước khi chuyển văn bản tới ACP.")
-	}
-	if p.summarize && p.agent == nil {
-		return Snapshot{}, ErrProfile
+	} else if prefs.DisableAI || planner == nil {
+		return Snapshot{}, errors.New("Bật AI trong cài đặt Computer Use để điều khiển bằng ngôn ngữ tự nhiên.")
 	}
 	if e = s.Gate.Reserve(id); e != nil {
 		return Snapshot{}, e
@@ -224,13 +160,13 @@ func (s *Service) Start(req Request) (Snapshot, error) {
 		return Snapshot{}, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	t := &task{targets: used, planner: planner, Snapshot: Snapshot{ID: id, Conversation: turn.Conversation, Running: true}, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	t := &task{autoCodex: useCodex, planner: planner, Snapshot: Snapshot{ID: id, Conversation: turn.Conversation, Running: true}, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	s.mu.Lock()
 	s.task = t
 	s.update(t, "starting", "Computer Use")
 	initial := t.Snapshot
 	s.mu.Unlock()
-	go s.run(t, req, p)
+	go s.run(t, req)
 	return initial, nil
 }
 func (s *Service) Control(id, action string, revision int, token string) error {
@@ -303,28 +239,20 @@ func (s *Service) stop(conv string) {
 	}
 }
 func (s *Service) StopFor(conv string) { s.start.Lock(); defer s.start.Unlock(); s.stop(conv) }
-func (s *Service) run(t *task, r Request, p plan) {
+func (s *Service) run(t *task, r Request) {
 	defer close(t.done)
 	defer t.cancel()
-	var e error
-	if p.localAI {
-		p, e = s.planWindows(t, r.Prompt)
-	}
-	var panel native.Panel
-	if e == nil {
-		panel, e = s.Device.Open("Kabin  ·  Computer Use")
-	}
+	panel, e := s.Device.Open("Kabin  ·  Computer Use")
 	msg := ""
 	if e == nil {
 		s.mu.Lock()
 		t.panel = panel
 		s.mu.Unlock()
-		if s.Compact != nil {
-			s.Compact(true)
-		}
+		// Keep Chat visible for the initial approval. approve minimizes
+		// it only after the user allows the task.
 		done := make(chan struct{})
 		go func() { defer close(done); s.monitor(t, panel) }()
-		msg, e = s.execute(t, r, p)
+		msg, e = s.interact(t, r)
 		t.cancel()
 		<-done
 		s.mu.Lock()
@@ -373,7 +301,13 @@ func (s *Service) monitor(t *task, p native.Panel) {
 			return
 		}
 		if last != v.Revision {
-			p.Update(fmt.Sprintf("%d · %s", v.Step, v.Message), v.Phase == "paused")
+			phase := v.cursor
+			if v.Phase == "paused" {
+				phase = native.CursorPaused
+			} else if v.Phase != "running" {
+				phase = native.CursorHidden
+			}
+			p.Update(phase)
 			last = v.Revision
 		}
 		event := p.Event()
@@ -395,7 +329,7 @@ func (s *Service) monitor(t *task, p native.Panel) {
 
 // Steps cannot resume an interrupted mutation. Wait for explicit resume before
 // starting a new step, and let an already issued call settle independently.
-func (s *Service) step(t *task, label string, fn func(context.Context) error) error {
+func (s *Service) step(t *task, cursor native.CursorPhase, label string, fn func(context.Context) error) error {
 	for {
 		if t.ctx.Err() != nil {
 			return t.ctx.Err()
@@ -413,6 +347,7 @@ func (s *Service) step(t *task, label string, fn func(context.Context) error) er
 			continue
 		}
 		t.Step++
+		t.cursor = cursor
 		ctx, cancel := context.WithCancel(t.ctx)
 		t.stepCancel = cancel
 		s.update(t, "running", label)
@@ -446,7 +381,7 @@ func (s *Service) effect(t *task, ctx context.Context, kind string, fn func() er
 		return ctx.Err()
 	}
 	e = fn()
-	if errors.Is(e, native.ErrUnconfirmed) || e != nil && kind == "launch" && !errors.Is(e, native.ErrRevoked) {
+	if errors.Is(e, native.ErrUnconfirmed) {
 		return e
 	}
 	if err := s.Gate.Complete(receipt); err != nil {
@@ -491,166 +426,4 @@ func (s *Service) approve(t *task, preview string) error {
 		}
 		return nil
 	}
-}
-func (s *Service) execute(t *task, r Request, p plan) (string, error) {
-	if p.windowsAction != "" {
-		device, ok := s.Device.(windowsDevice)
-		if !ok {
-			return "", native.ErrUnavailable
-		}
-		var result string
-		err := s.step(t, p.label, func(ctx context.Context) error {
-			return s.effect(t, ctx, "windows_app", func() error {
-				var err error
-				result, err = device.WindowsAction(ctx, p.windowsAction, p.text)
-				return err
-			})
-		})
-		return result, err
-	}
-	if len(p.batch) > 0 {
-		var results strings.Builder
-		for i, child := range p.batch {
-			s.mu.Lock()
-			t.progress = fmt.Sprintf("[%d/%d] ", i+1, len(p.batch))
-			s.mu.Unlock()
-			msg, err := s.execute(t, r, child)
-			s.mu.Lock()
-			t.progress = ""
-			s.mu.Unlock()
-			fmt.Fprintf(&results, "%d. %s", i+1, msg)
-			if err != nil {
-				return results.String(), err
-			}
-			results.WriteByte('\n')
-		}
-		return strings.TrimSpace(results.String()), nil
-	}
-	if p.search {
-		s.mu.Lock()
-		epoch := t.epoch
-		s.mu.Unlock()
-		if e := s.fillSearch(t, p.site, p.text, epoch); e != nil {
-			return "", e
-		}
-		return "Đã điền và kiểm tra ô tìm kiếm. Kabin không nhấn Enter.", nil
-	}
-	if p.report {
-		return s.qaReport(t, p)
-	}
-	if p.editor {
-		return s.editorInput(t, p.text)
-	}
-	if p.trial {
-		return s.trialInput(t, p.text)
-	}
-	if p.agent != nil {
-		return s.autonomous(t, r, p, *p.agent)
-	}
-	var msg string
-	if p.selection {
-		label := "Đọc vùng chọn"
-		if p.document {
-			label = "Đọc tài liệu đang mở"
-		}
-		var e error
-		for attempt := 0; attempt < 3; attempt++ {
-			e = s.step(t, label, func(ctx context.Context) error {
-				var err error
-				if p.document {
-					reader, ok := s.Device.(native.DocumentReader)
-					if !ok {
-						return native.ErrUnavailable
-					}
-					p.text, err = reader.InspectDocument()
-				} else if p.site != "" {
-					p.text, err = s.Web.ReadSelection(ctx, t.ID, p.site)
-				} else {
-					p.text, err = s.Device.Inspect()
-				}
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				return err
-			})
-			if e == nil || attempt == 2 || t.ctx.Err() != nil || !s.Gate.Ready() {
-				break
-			}
-			p.text = ""
-			target := native.Editor
-			if p.site != "" {
-				target = "Chrome"
-			}
-			s.mu.Lock()
-			if t.ctx.Err() == nil {
-				s.update(t, "paused", "Chọn văn bản trong "+target)
-			}
-			s.mu.Unlock()
-		}
-		if e != nil {
-			return "", e
-		}
-		if p.text == "" || privateText.MatchString(p.text) || len(p.text) > 16384 || store.RedactSecrets(p.text) != p.text {
-			return "", errors.New("Vùng chọn không hợp lệ hoặc có dữ liệu nhạy cảm.")
-		}
-		if p.count {
-			subject := "Vùng chọn"
-			if p.document {
-				subject = "Tài liệu"
-			}
-			return fmt.Sprintf("%s có %d từ và %d ký tự.", subject, len(strings.Fields(p.text)), len([]rune(p.text))), nil
-		}
-	}
-	var file *output
-	path := ""
-	if p.name != "" {
-		e := s.step(t, "Kiểm tra tên tệp", func(ctx context.Context) error {
-			var err error
-			file, err = prepare(s.Directory, p.name, p.replace)
-			return err
-		})
-		if e != nil {
-			return "", e
-		}
-		defer file.root.Close()
-		if p.replace {
-			if e = s.approve(t, "Ghi đè "+file.path+"\n\n"+p.text); e != nil {
-				return "", e
-			}
-		}
-		e = s.step(t, "Lưu và kiểm tra văn bản", func(ctx context.Context) error {
-			return s.effect(t, ctx, "save", func() error {
-				if p.replace {
-					s.mu.Lock()
-					allowed := t.allowed
-					t.allowed = false
-					s.mu.Unlock()
-					if !allowed {
-						return context.Canceled
-					}
-				}
-				return file.write(ctx, p.text)
-			})
-		})
-		if e != nil {
-			return "", e
-		}
-		path = file.path
-		msg = "Đã lưu và kiểm tra " + path + ". "
-	}
-	if p.open {
-		e := s.step(t, "Mở "+native.Editor, func(ctx context.Context) error {
-			if file != nil {
-				if e := file.verify(p.text); e != nil {
-					return e
-				}
-			}
-			return s.effect(t, ctx, "launch", func() error { return s.Device.Launch(path) })
-		})
-		if e != nil {
-			return msg, e
-		}
-		msg += "Đã mở " + native.Editor + "."
-	}
-	return msg, nil
 }

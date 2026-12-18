@@ -10,9 +10,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
 const binary = process.env.KABIN_TEST_CHROME;
-test('QA approvals, duplicate sends and search field identity', {skip:!binary, timeout:20000}, async t=>{
+test('DOM labels, shadow roots, ambiguous and stale fields', {skip:!binary, timeout:20000}, async t=>{
   const profile = await mkdtemp(join(tmpdir(),'kabin-test-'));
   const html = await readFile(new URL('computer-use.html',import.meta.url),'utf8');
+  const page = await readFile(new URL('../page.js',import.meta.url),'utf8');
   const receiver = await readFile(new URL('../computer-page.js',import.meta.url),'utf8');
   let sends=0;
   const server=createServer((req,res)=>{
@@ -21,6 +22,7 @@ test('QA approvals, duplicate sends and search field identity', {skip:!binary, t
     const harness=`<script>
       const chrome={runtime:{id:'test',onMessage:{addListener(fn){window.listener=fn;}}}};
       window.kabinBinding='fixture';
+      ${page}
       ${receiver}
       // A second isolated listener uses a synthetic HTTPS origin and real DOM.
       let searchListener;
@@ -30,7 +32,7 @@ test('QA approvals, duplicate sends and search field identity', {skip:!binary, t
       });
       const search = (verb,text) => {
         let ok=false;
-        searchListener({type:'kabin_search',verb,text,binding:'fixture',url:'https://example.org/'},
+        searchListener({type:'kabin_dom',verb,text,binding:'fixture',url:'https://example.org/'},
           {id:'test'},v=>{ok=v?.ok===true;});
         return ok;
       };
@@ -54,19 +56,82 @@ test('QA approvals, duplicate sends and search field identity', {skip:!binary, t
         return search('inspect')&&search('focus')&&search('fill','Việt Nam')&&
           field.value==='Việt Nam'&&clicks===1&&inputs===1&&!search('fill','again');
       }
-      const step=verb=>new Promise(resolve=>{
-        const async=listener({type:'kabin_qa',verb,binding:'fixture',url:location.href},{id:'test'},v=>resolve(v?.text));
-        if(!async)resolve(null);
-      });
-      window.onload=async()=>{
-        const list=await step('read'), draft=await step('draft');
-        const team=document.querySelector('h2');
-        const original=team.textContent;
-        team.textContent='Changed';
-        const blocked=await step('send');
-        team.textContent=original;
-        const sent=await step('send'), again=await step('send');
-        if(searchTrial()&&list?.includes('KB-03')&&list===draft&&!blocked&&sent==='accepted'&&!again)document.body.dataset.ok='pass';
+      function domTrial() {
+        const probe = (verb,label,text) => {
+          let result;
+          searchListener({type:'kabin_dom',verb,label,text,binding:'fixture',url:'https://example.org/'},
+            {id:'test'},v=>{result=v;});
+          return result;
+        };
+        const inspect = label => probe('inspect',label)?.ok;
+        const fill = text => probe('fill',undefined,text)?.ok;
+        const fixture = html => { document.body.innerHTML = html; };
+        fixture('<h2>Trang thử</h2><label>Ghi chú<textarea></textarea></label><button>Lưu lại</button>' +
+          '<input type=text aria-label="Khác" value="PRIVATE"><input placeholder="Mã xác minh">' +
+          '<input aria-label="Ẩn" hidden><input readonly aria-label="Chỉ đọc">');
+        const list = probe('list')?.controls;
+        if (!list || list.length!==4 || JSON.stringify(list).includes('PRIVATE') ||
+            list[1].label!=='Ghi chú' || list[2].role!=='button' || inspect('Mã xác minh') ||
+            inspect('Chỉ đọc') || inspect('Khác')) return 'list';
+        if (!inspect('ghi chú') || !search('focus') || !fill('Thử nghiệm') ||
+            document.querySelector('textarea').value!=='Thử nghiệm') return 'textarea';
+        fixture('<span id="a">Chủ đề</span><input aria-labelledby="a">');
+        if (!inspect('Chủ đề')) return 'aria';
+        document.querySelector('span').textContent='Đã thay đổi';
+        if (search('focus')) return 'label changed';
+        fixture('<input placeholder="Tiêu đề">');
+        if (!inspect('Tiêu đề')) return 'placeholder';
+        const input=document.querySelector('input');
+        input.replaceWith(input.cloneNode());
+        if (search('focus')) return 'replaced';
+        if (!inspect('Tiêu đề') || !search('focus')) return 'before duplicate';
+        document.body.append(input);
+        if (fill('wrong') || inspect('Tiêu đề') || input.value) return 'duplicate';
+        fixture('<div role="textbox" aria-label="Bản nháp" style="height:40px" contenteditable="true"><br></div>');
+        if (!inspect('Bản nháp') || !search('focus') || !fill('<b>Chào</b>') ||
+            document.querySelector('b') || document.querySelector('div').textContent!=='<b>Chào</b>') return 'editable';
+        fixture('<div></div>');
+        const shadow=document.querySelector('div').attachShadow({mode:'open'});
+        shadow.innerHTML='<input role="searchbox" aria-label="Products">';
+        if (!inspect() || !search('focus') || !fill('test') || shadow.querySelector('input').value!=='test') return 'shadow';
+        shadow.innerHTML='<input type="password">';
+        document.body.insertAdjacentHTML('afterbegin','<input aria-label="X">');
+        if (inspect('X') || probe('list')) return 'shadow password';
+        fixture('<input placeholder="Tìm kiếm sản phẩm">');
+        if (!inspect() || !search('focus')) return 'semantic search';
+        document.querySelector('input').readOnly=true;
+        if (fill('wrong')) return 'readonly';
+        const ui = (verb,index,revision,text) => {
+          let result;
+          searchListener({type:'kabin_ui',verb,index,revision,text,binding:'fixture',url:'https://example.org/'},
+            {id:'test'},v=>result=v);
+          return result;
+        };
+        const observe = revision => ui('observe',undefined,revision)?.controls;
+        fixture('<button>New note</button><input aria-label="Private note" value="PRIVATE">');
+        let clicks=0;
+        document.querySelector('button').onclick=()=>{
+          clicks++;
+          fixture('<input aria-label="Title"><button>Back</button>');
+        };
+        const first=observe('a');
+        if(first?.[0].action!=='click'||first[1].action||JSON.stringify(first).includes('PRIVATE')) return 'ai-list';
+        if(!ui('click',0,'a')?.ok || clicks!==1 || ui('click',0,'a')) return 'ai-click';
+        if(observe('b')?.[0].action!=='fill' || !ui('fill',0,'b','Hà Nội')?.ok) return 'ai-fill';
+        const after=observe('c');
+        if(after[0].state!=='filled' || after[0].action || JSON.stringify(after).includes('Hà Nội')) return 'ai-verify';
+        const button=document.querySelector('button');
+        button.replaceWith(button.cloneNode(true));
+        if(ui('click',1,'c')) return 'ai-replaced';
+        fixture('<label><input type="checkbox">Dark mode</label>');
+        if(observe('d')?.[0].state!=='off'|| !ui('click',0,'d')?.ok || observe('e')?.[0].state!=='on') return 'ai-checkbox';
+        fixture('<input aria-label="Title">');
+        document.querySelector('input').oninput=e=>{e.target.value='reset';};
+        if(!observe('f') || ui('fill',0,'f','Test')?.ok) return 'ai-rejected';
+        return 'pass';
+      }
+      window.onload=()=>{
+        if(searchTrial())document.body.dataset.ok=domTrial();
       };
       </script>`;
     res.setHeader('Content-Type','text/html; charset=utf-8');
@@ -86,6 +151,6 @@ test('QA approvals, duplicate sends and search field identity', {skip:!binary, t
   child.stdout.on('data',buf=>{output+=buf;});
   const [code]=await once(child,'close');
   assert.equal(code,0);
-  assert.equal(sends,1);
+  assert.equal(sends,0);
   assert.match(output,/<body[^>]*data-ok="pass"/);
 });

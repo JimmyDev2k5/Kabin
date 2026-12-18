@@ -3,7 +3,7 @@ package main
 import (
 	"embed"
 	"fmt"
-	"kabin/internal/computeruse/native"
+	"kabin/internal/computeruse/helper"
 	"os"
 
 	"github.com/wailsapp/wails/v2"
@@ -19,13 +19,28 @@ func main() {
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--computer-use-permissions" {
-		ax, input := native.Permissions()
-		fmt.Printf("editor=%s accessibility=%t monitoring=%t ready=%t\n", native.Editor, ax, input, native.Ready())
+		var agent helper.Device
+		ax, ready, err := agent.Status()
+		agent.Shutdown()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("helper=%q accessibility=%t ready=%t\n", helper.Name, ax, ready)
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--computer-use-test" {
+		if err := runRoundTrip(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			testResult(err.Error())
+			os.Exit(1)
+		}
+		testResult("Đã trở lại cửa sổ ban đầu và xác minh nguyên văn nội dung thử.")
 		return
 	}
 	app := NewApp()
 
-	err := wails.Run(&options.App{
+	window := &options.App{
 		Title:     "Kabin — AI Agent Control Center",
 		Width:     1280,
 		Height:    820,
@@ -41,8 +56,15 @@ func main() {
 		Bind: []interface{}{
 			app,
 		},
-	})
-	if err != nil {
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--computer-use-chat-test" {
+		if err := runChatRoundTrip(app, window); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if err := wails.Run(window); err != nil {
 		println("Error:", err.Error())
 	}
 }

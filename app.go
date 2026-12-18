@@ -13,6 +13,7 @@ import (
 	"kabin/internal/acp"
 	"kabin/internal/browseruse"
 	"kabin/internal/computeruse"
+	"kabin/internal/computeruse/helper"
 	"kabin/internal/contentdemo"
 	"kabin/internal/control"
 	"kabin/internal/drivers"
@@ -35,18 +36,19 @@ func (w *wailsEmitter) Emit(eventName string, payload any) {
 
 // App holds the application lifecycle, backend services, and Wails-bound methods.
 type App struct {
-	computer   *computeruse.Service
-	publisher  *os.File
-	startupErr error
-	ctx        context.Context
-	store      *store.SQLiteStore
-	drivers    *drivers.Manager
-	wtMgr      *worktree.Manager
-	coord      *orchestrator.Coordinator
-	content    *contentdemo.Service
-	browser    *browseruse.Desktop
-	stt        *stt.Service
-	emitter    *wailsEmitter
+	computer     *computeruse.Service
+	desktopAgent helper.Device
+	publisher    *os.File
+	startupErr   error
+	ctx          context.Context
+	store        *store.SQLiteStore
+	drivers      *drivers.Manager
+	wtMgr        *worktree.Manager
+	coord        *orchestrator.Coordinator
+	content      *contentdemo.Service
+	browser      *browseruse.Desktop
+	stt          *stt.Service
+	emitter      *wailsEmitter
 }
 
 // NewApp creates a new App instance.
@@ -138,6 +140,7 @@ func (a *App) shutdown(_ context.Context) {
 	}
 	if a.computer != nil {
 		a.computer.StopFor("")
+		a.desktopAgent.Shutdown()
 	}
 	if a.stt != nil {
 		a.stt.Close()

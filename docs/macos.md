@@ -26,6 +26,12 @@ Kabin lưu cơ sở dữ liệu, adapter, Git worktree và cấu hình cầu n�
 
 ## Tính năng tùy chọn
 
+### Computer Use
+
+Dùng bản đóng gói từ `./build-macos.sh` để chạy Chat và [bài thử chuyển ứng dụng](../cmd/kabin-ui-probe/README.md) với cùng tiến trình **Kabin Computer Use**. Trong **Computer Use → Quyền hệ thống**, cấp **Trợ năng** cho tiến trình này. Bản chạy bằng `wails dev` không đóng gói tiến trình con.
+
+Nếu nâng cấp từ bản cũ và thấy cả **kabin** lẫn **Kabin Computer Use** trong **Trợ năng**, giữ **Kabin Computer Use**. Chọn riêng dòng **kabin** của ứng dụng chính và bấm dấu **−**. Bản hiện tại chỉ yêu cầu quyền từ **Kabin Computer Use**. Bước đóng gói kiểm tra điều này trên cả hai tệp thực thi.
+
 ### Chrome
 
 Chạy `./chrome-extension/setup-host-macos.sh` để đăng ký Native Messaging cho tài khoản hiện tại. Script chỉ cho phép ID lấy từ khóa của extension trong dự án. Sau đó mở `chrome://extensions`, bật **Developer mode**, chọn **Load unpacked** và trỏ tới thư mục `chrome-extension`. Xem [hướng dẫn dùng Chrome](../chrome-extension/README.md). Với đường dẫn tệp chứa khoảng trắng, nhập đường dẫn tuyệt đối trong dấu ngoặc kép.

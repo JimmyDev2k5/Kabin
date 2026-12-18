@@ -1,5 +1,5 @@
 import type { computeruse, main } from '../../wailsjs/go/models';
-import { Pause, Play, Square, Sparkles } from 'lucide-react';
+import { Pause, Play, Square } from 'lucide-react';
 import { ComputerMark } from './ComputerMark';
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { AttachmentList } from '../features/chat/AttachmentList';
@@ -75,6 +75,8 @@ export function PromptComposer({
 }: PromptComposerProps) {
   const t = useText();
   const [pending, setPending] = useState<Action | null>(null);
+  const [arming, setArming] = useState(0);
+  const approvalTimer = useRef<number | null>(null);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [sendError, setSendError] = useState(false);
@@ -107,6 +109,30 @@ export function PromptComposer({
   const setPreset = useKabinStore((s) => s.setComposerPreset);
 
   const ownComputerTask = computer?.conversationId === activeConversationId;
+  // The helper is still waiting for approval while the user releases the
+  // button. Once armed, every input goes through normal takeover handling.
+  const cancelArming = () => {
+    if (approvalTimer.current !== null) window.clearInterval(approvalTimer.current);
+    approvalTimer.current = null;
+    setArming(0);
+  };
+  useEffect(() => {
+    window.addEventListener('blur', cancelArming);
+    return () => {
+      window.removeEventListener('blur', cancelArming);
+      cancelArming();
+    };
+  }, [computer?.approval, computer?.runId, ownComputerTask, hidden]);
+  const startArming = () => {
+    if (!onComputer || !ownComputerTask || !computer?.approval || hidden || approvalTimer.current !== null) return;
+    let remaining = 2;
+    setArming(remaining);
+    approvalTimer.current = window.setInterval(() => {
+      if (--remaining) return setArming(remaining);
+      cancelArming();
+      void runAction('browser', () => onComputer('allow'));
+    }, 1000);
+  };
   const isRunning = Boolean(computer) || Boolean(browserTask) || runningStatuses.includes(runStatus);
   const locked = Boolean(activeConversationId) && mode === 'fanout';
   const isFanOut = mode === 'fanout';
@@ -233,26 +259,8 @@ export function PromptComposer({
   const retryAfterDispatch = retryTurn?.status !== 'Failed' || retryTurn.replies.some((reply) =>
     reply.status === 'Done' || reply.errorStage === 'session/prompt');
 
-  const editor = desktop?.editor;
-  const typeExample = vi ? `Gõ vào ${editor}: Xin chào` : `Type into ${editor}: Hello`;
-  const countExample = vi ? `Đếm từ tài liệu đang mở trong ${editor}` : `Count words open document in ${editor}`;
-  const localAI = editor === 'Notepad' && !desktop?.preferences.disableAI;
-  const examples = desktop?.preferences.editor ? [
-    [vi ? 'Mở ứng dụng' : 'Open editor', vi ? `Mở ${editor}` : `Open ${editor}`],
-    [vi ? 'Gõ văn bản' : 'Type text', typeExample],
-    [vi ? 'Đếm từ' : 'Count words', countExample],
-    [vi ? 'Lưu ghi chú' : 'Save note', vi ? 'Lưu ghichu.txt: Xin chào' : 'Save note.txt: Hello'],
-    [vi ? 'Chuỗi lệnh' : 'Batch', `${vi ? 'Chuỗi lệnh' : 'Batch'}:\n${typeExample}\n${countExample}`],
-  ] : [];
-  if (localAI && desktop) {
-    const tasks = [
-      !desktop.preferences.disableCalculator && (vi ? 'tính 24 nhân 7' : 'calculate 24 times 7'),
-      !desktop.preferences.disablePaint && (vi ? 'mở Paint chọn bút chì' : 'select the pencil in Paint'),
-      !desktop.preferences.disableExplorer && (vi ? 'mở thư mục Tải xuống' : 'open Downloads'),
-    ].filter(Boolean);
-    if (!desktop.preferences.disableWord) examples.unshift([vi ? 'Word · 100 từ' : 'Word · 100 words', vi ? 'Mở Word và viết 100 từ về một buổi sáng ở Sài Gòn' : 'Open Word and write 100 words about a morning in Saigon']);
-    if (tasks.length) examples.unshift([vi ? 'Thử AI' : 'Try AI', (vi ? 'Giúp mình ' : 'Please ') + tasks.join(vi ? ', rồi ' : ', then ')]);
-  }
+  const localAI = !desktop?.preferences.disableAI;
+  const allowedApps = desktop?.apps?.filter(app => app.allowed) ?? [];
   return (
     <div className="composer-dock" hidden={hidden}>
       <form className="composer-frame" data-expanded={expanded} onSubmit={submit} aria-label={t('promptComposer')}>
@@ -263,46 +271,38 @@ export function PromptComposer({
               <Icon name="settings" />{vi ? 'Cài đặt' : 'Settings'}</button>
           </div>
           {desktop.blocked ? (vi ? 'Đang chờ xác minh thao tác trước.' : 'Previous action unresolved.') :
-           !desktop.available && desktop.editor === 'Notepad' ? (vi ? 'Mở khóa Windows và quay lại phiên desktop thường.' : 'Unlock Windows and return to the interactive desktop.') :
-           !desktop.available ? (vi ? 'Cần cấp quyền cho Kabin trên macOS.' : 'Kabin needs macOS permissions.') :
-           localAI ? (vi ? 'Mô tả việc bạn muốn làm. Duyệt kế hoạch của Qwen trước khi chạy.' : 'Describe your task and review Qwen’s plan before running it.') :
-           !desktop.preferences.editor ? (vi ? 'Đã tắt trình soạn thảo.' : 'Editor control is off.') :
-           (vi ? `Gõ vào ${desktop.editor}: Xin chào · Dùng trang trắng mới.` :
-             `Type into ${desktop.editor}: Hello · Use a new blank document.`)}
-          {desktop.available && examples.length > 0 && !desktop.blocked && !hasContent && !isRunning &&
-            !pending && sttState === 'idle' && !retryTurn && <div className="cu-examples">
-              {examples.map(([label, command]) => <button type="button" key={label} title={command}
-                onClick={() => {
-                  setDraft(command);
-                  setError(null);
-                  setSendError(false);
-                  inputRef.current?.focus();
-                }}>{(label === 'Thử AI' || label === 'Try AI') && <Sparkles aria-hidden="true" />}{label}</button>)}
-            </div>}
-          {/^(chuỗi lệnh|chuoi lenh|batch):/i.test(draft.trimStart()) && <small>{vi ?
-            '2–8 lệnh chạy lần lượt. Shift + Enter để thêm dòng. Gặp lỗi sẽ dừng.' :
-            '2–8 commands in order. Shift + Enter adds a line. Stops on error.'}</small>}
-          {desktop.trial && <small>{vi ? 'Thử ACP với Antigravity bằng lệnh “ACP demo”. Chỉ dùng văn bản mẫu Hello Kabin.' :
-            'Select Antigravity and type “ACP demo” to run the Hello Kabin sample.'}</small>}
-          <small>{plannerSelected ? (vi ? 'Codex nhận yêu cầu AI và văn bản bạn chỉ định.' :
-            'Codex receives AI requests and the text you specify.') :
-            localAI ? (vi ? 'AI chạy trên máy qua Ollama. Lệnh mẫu chạy trực tiếp.' : 'Local AI via Ollama. Exact commands run directly.') :
-            (vi ? 'Lệnh cục bộ.' : 'Local commands.')}
+           desktop.helperError ? desktop.helperError :
+           !desktop.available && desktop.platform === 'windows' ? (vi ? 'Mở khóa Windows và quay lại phiên desktop thường.' : 'Unlock Windows and return to the interactive desktop.') :
+           !desktop.available ? (vi ? 'Cần cấp Trợ năng cho Kabin Computer Use.' : 'Allow Accessibility for Kabin Computer Use.') :
+           !allowedApps.length ? (vi ? 'Chọn ứng dụng được phép trong Cài đặt.' : 'Choose allowed apps in Settings.') :
+           localAI || plannerSelected ? (vi ?
+             'Mô tả việc bạn muốn làm. AI có thể tự mở và chuyển giữa các ứng dụng đã cấp quyền, rồi kiểm tra sau mỗi bước.' :
+             'Describe your goal. AI can open and switch between allowed apps and check each step.') :
+           (vi ? 'Bật AI trong Cài đặt để dùng ngôn ngữ tự nhiên.' : 'Enable AI in Settings to use natural language.')}
+          {allowedApps.length > 0 && <div className="cu-allowed">
+            {vi ? 'Được phép' : 'Allowed'} · {allowedApps.map(app => app.name).join(', ')}
+          </div>}
+          <small>{plannerSelected ? (vi ? 'Sau khi bạn duyệt, Codex nhận yêu cầu và nhãn điều khiển.' :
+            'After approval, Codex receives your request and control labels.') :
+            localAI ? (vi ? 'AI chạy trên máy qua Ollama.' : 'Local AI via Ollama.') :
+            (vi ? 'Chưa chọn AI.' : 'No AI selected.')}
             {vi ? ' Di chuột hoặc nhấn phím để tiếp quản. Không chụp màn hình.' :
               ' Move the pointer or press a key to take over. No screenshots.'}</small>
         </div>}
         {computer && onComputer && <div className="browser-task-status cu-status">
-          <ComputerMark /><span role="status"><strong>Computer Use</strong>{computer.message}</span>
+          <ComputerMark /><span role="status"><strong>Computer Use</strong>{arming
+            ? (vi ? `Bắt đầu sau ${arming} giây. Để yên chuột và bàn phím.` : `Starting in ${arming}s. Leave the mouse and keyboard idle.`)
+            : computer.message}</span>
           {ownComputerTask && computer.preview && <pre>{computer.preview}</pre>}
           {computer.approval && !ownComputerTask && <span>{vi ? 'Mở cuộc trò chuyện gốc để xem và xác nhận.' :
             'Return to the original chat to review this action.'}</span>}
           {(computer.approval ? !ownComputerTask || !computer.preview ? [] : [['deny', vi ? 'Từ chối' : 'Deny'], ['allow', vi ? 'Cho phép một lần' : 'Allow once']] :
             [[computer.phase === 'paused' ? 'resume' : 'pause', computer.phase === 'paused' ?
               (vi ? 'Tiếp tục' : 'Resume') : (vi ? 'Tạm dừng' : 'Pause')]]).map(([key, label]) =>
-            <button key={key} type="button" className="composer-control" disabled={!!pending}
-              onClick={() => void runAction('browser', () => onComputer(key))}>
+            <button key={key} type="button" className="composer-control" disabled={!!pending || !!arming}
+              onClick={() => key === 'allow' ? startArming() : void runAction('browser', () => onComputer(key))}>
               {key === 'pause' && <Pause aria-hidden="true" />}{key === 'resume' && <Play aria-hidden="true" />}{label}</button>)}
-          <button type="button" className="composer-control cu-stop" onClick={() => void onComputer('stop')}>
+          <button type="button" className="composer-control cu-stop" onClick={() => { cancelArming(); void onComputer('stop'); }}>
             <Square aria-hidden="true" />{vi ? 'Dừng' : 'Stop'}</button>
         </div>}
         {browserTask && <div className="browser-task-status"><Icon name="globe" />

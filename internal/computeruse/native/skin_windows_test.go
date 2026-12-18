@@ -15,7 +15,7 @@ func TestComputerSkin(t *testing.T) {
 		if cursor.RGBAAt(0, 0).A != 0 || cursor.RGBAAt(px(23, s), px(24, s)).A != 255 {
 			t.Fatal("cursor alpha", s)
 		}
-		bar := panelArt(s, "3 · [2/3] Paint · Chọn bút chì", false)
+		bar := panelArt(s)
 		if bar.Rect.Dx() != px(panelWidth, s) {
 			t.Fatal("panel width")
 		}
@@ -37,11 +37,7 @@ func TestComputerSkin(t *testing.T) {
 	paste(edgeArt(px(14, scale), px(230, scale), 3, scale), 630, 14)
 	for i, paused := range []bool{false, true} {
 		x, y := 32, 38+112*i
-		status := "Word · 65/100 từ"
-		if paused {
-			status = "3 · Bạn đang điều khiển"
-		}
-		art := panelArt(scale, status, paused)
+		art := panelArt(scale)
 		for d := 1; d <= 10; d++ {
 			k := float64(d)
 			out.box(float64(x)-k, float64(y)+5-k, panelWidth+2*k, panelHeight+2*k, 24+k, ink, ink, 3)
@@ -89,7 +85,7 @@ func TestActionMarkerAndArrow(t *testing.T) {
 		if arrow.image.Rect.Dx() != px(24, scale) {
 			t.Fatal("travel must not include badge")
 		}
-		for _, stage := range []pointerStage{clickCursor, selectCursor, readCursor, typeCursor, idleCursor, openCursor} {
+		for _, stage := range []pointerStage{clickCursor, selectCursor, readCursor, typeCursor, idleCursor, openCursor, thinkCursor} {
 			for _, flip := range []bool{false, true} {
 				sprite := pointerArt(scale, cursorStyle{stage: stage, left: flip, above: flip})
 				x, y := int(sprite.offset.X), int(sprite.offset.Y)

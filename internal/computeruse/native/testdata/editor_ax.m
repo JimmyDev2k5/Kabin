@@ -1,5 +1,9 @@
 // Exercise the real macOS AX transport against this process only. The
 // off-screen window is never made key and receives no system mouse/keys.
+#import <ApplicationServices/ApplicationServices.h>
+// Keep the offscreen provider deterministic when a user is typing elsewhere.
+static uint32_t counts[64];
+#define CGEventSourceCounterForEventType(source,type) counts[(type) & 63]
 #import "../device_darwin.m"
 #include <assert.h>
 #include <unistd.h>
@@ -48,18 +52,9 @@ int main(int argc,char **argv) {
         [window setContentView:view];
         [window makeFirstResponder:view];
         [window orderBack:nil];
-        NSMenu *main=[[[NSMenu alloc] initWithTitle:@"Main"] autorelease];
-        [main addItemWithTitle:@"Kabin" action:nil keyEquivalent:@""];
-        NSMenuItem *file=[main addItemWithTitle:@"File" action:nil keyEquivalent:@""];
-        NSMenu *commands=[[[NSMenu alloc] initWithTitle:@"File"] autorelease];
-        commands.autoenablesItems=NO;
-        [commands addItemWithTitle:@"New" action:nil keyEquivalent:@"n"];
-        [file setSubmenu:commands];
-        NSApp.mainMenu=main;
         dispatch_async(dispatch_get_main_queue(),^{
             @autoreleasepool {
                 AXUIElementRef root=AXUIElementCreateApplication(getpid());
-                assert(fileNew(root)!=NULL);
                 NSArray *windows=(NSArray *)attr(root,kAXWindowsAttribute);
                 assert(windows.count==1);
                 AXUIElementRef w=(AXUIElementRef)windows.firstObject;
@@ -76,7 +71,48 @@ int main(int argc,char **argv) {
                     if(sameAttribute((AXUIElementRef)child,kAXRoleAttribute,kAXTextAreaRole))area=(AXUIElementRef)child;
                 }
                 assert(area && sameAttribute(area,kAXWindowAttribute,w));
+                atomic_store(&baseline,inputCount());
+                counts[NSEventTypeMouseEntered]++;
+                counts[NSEventTypeMouseExited]++;
+                assert(!inputRevoked());
+                CGEventType inputs[]={kCGEventMouseMoved,kCGEventLeftMouseDown,kCGEventLeftMouseUp,
+                    kCGEventKeyDown,kCGEventKeyUp,kCGEventScrollWheel,kCGEventFlagsChanged,kCGEventOtherMouseDragged};
+                for(size_t i=0;i<sizeof(inputs)/sizeof(*inputs);i++){
+                    counts[inputs[i]]++;
+                    assert(inputRevoked());
+                    atomic_store(&baseline,inputCount());
+                }
+                UIContext session={.pid=getpid(),.app=root,.window=w,
+                   .nodes=[NSMutableArray array],.descriptions=[NSMutableArray array]};
+                uiRefresh(&session);
+                assert(session.nodes.count==1 && [session.descriptions[0][@"action"] isEqual:@"fill"]);
+                assert(uiInsert(NULL,area,@"Hà Nội"));
+                uiRefresh(&session);
+                assert([session.descriptions[0][@"state"] isEqual:@"filled"] &&
+                  [session.descriptions[0][@"action"] isEqual:@""]);
+                uiRememberFill(&session,area,@"Hà Nội");
+                uiRefresh(&session);
+                assert(uiFillIntact(&session));
+                assert(AXUIElementSetAttributeValue(area,kAXValueAttribute,CFSTR("Hà Nam"))==kAXErrorSuccess);
+                uiRefresh(&session);
+                assert([session.descriptions[0][@"state"] isEqual:@"filled"] && !uiFillIntact(&session));
+                uiForgetFill(&session);
+                assert(AXUIElementSetAttributeValue(area,kAXValueAttribute,CFSTR(""))==kAXErrorSuccess);
                 checkArea(area,argc==2&&strcmp(argv[1],"--receive")==0);
+                if(argc==1){
+                    NSButton *box=[NSButton checkboxWithTitle:@"Show panel" target:nil action:nil];
+                    box.frame=NSMakeRect(0,0,200,48);
+                    window.contentView=box;
+                    uiRefresh(&session);
+                    assert(session.nodes.count>0);
+                    NSUInteger n=[session.descriptions indexOfObjectPassingTest:^BOOL(NSDictionary *v,NSUInteger i,BOOL *stop){
+                        return [v[@"label"] isEqual:@"Show panel"] && [v[@"action"] isEqual:@"click"];
+                    }];
+                    assert(n!=NSNotFound);
+                    assert(AXUIElementPerformAction((AXUIElementRef)session.nodes[n],kAXPressAction)==kAXErrorSuccess);
+                    uiRefresh(&session);
+                    assert([session.descriptions[n][@"state"] isEqual:@"on"]);
+                }
                 [children release];[windows release];CFRelease(root);
                 puts("AX insert and readback verified");
                 exit(0);

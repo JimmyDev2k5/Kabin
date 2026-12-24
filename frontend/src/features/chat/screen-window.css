@@ -1,0 +1,37 @@
+.screen-window body {
+  background: transparent;
+  overflow: hidden;
+}
+.screen-window .sa-stage {
+  inset: 0 auto auto 0;
+  width: 100vw;
+  max-height: 100vh;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  border: none;
+  box-shadow: none;
+}
+.screen-window .sa-crop {
+  max-height: 280px;
+}
+.screen-window .sa-body {
+  max-height: 320px;
+}
+.screen-window .sa-drag {
+  cursor: grab;
+  user-select: none;
+}
+.screen-window .sa-drag:active {
+  cursor: grabbing;
+}
+.screen-window .sa-stage[data-folded='true'] {
+  width: 56px;
+  height: 56px;
+}
+.screen-window .html-view {
+  height: 92vh;
+}
+
+.screen-window .sa-stage::-webkit-scrollbar {
+  display: none;
+}

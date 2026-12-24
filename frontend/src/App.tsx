@@ -1,3 +1,4 @@
+import { ScreenAI } from './features/chat/ScreenAI';
 import type { computeruse, main } from '../wailsjs/go/models';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { ComputerSettings } from './features/computer-use/ComputerSettings';
@@ -38,6 +39,7 @@ import type {
 } from './types/kabin';
 
 interface WailsAppBridge extends AgentProfilesBridge {
+  CaptureRegion?: () => Promise<string>;
   SetComputerPreference?: (key: string, value: boolean) => Promise<void>;
   SetupComputerChrome?: () => Promise<string>;
   OpenComputerPermission?: (kind: string) => Promise<void>;
@@ -603,7 +605,7 @@ export function App() {
       const proj = projects.find((p) => p.id === selectedProjectId);
       let res: SendPromptResult;
       try {
-        if (!clarificationRunId && !retry && explicit && desktop?.enabled && prompt) {
+        if (!activeConversationId?.startsWith('conv-screen-') && !clarificationRunId && !retry && explicit && desktop?.enabled && prompt) {
           if (sentAttachments.length || proj) throw new Error(language === 'vi'
             ? 'Dùng Computer Use trong Chat không có dự án và tệp đính kèm.' : 'Use Computer Use in General Chat without attachments.');
           const agent = composerCliIds.length === 1 ? composerCliIds[0] : '';
@@ -631,7 +633,7 @@ export function App() {
             return;
           }
         }
-        if (!clarificationRunId && !retry && prompt && sentAttachments.length === 0) {
+        if (!activeConversationId?.startsWith('conv-screen-') && !clarificationRunId && !retry && prompt && sentAttachments.length === 0) {
           const task = await bridge.DispatchBrowserPrompt?.(
             prompt,
             composerCliIds,
@@ -659,7 +661,7 @@ export function App() {
         if (issue) throw new Error(translate(language, issue));
         res = await bridge.SendPrompt({
           conversationId: activeConversationId ?? undefined,
-          agentProfileId: activeConversationId && state.composerMode !== 'single' ? undefined : state.composerProfile?.id,
+          agentProfileId: activeConversationId?.startsWith('conv-screen-') || activeConversationId && state.composerMode !== 'single' ? undefined : state.composerProfile?.id,
           retryRunId: retry?.runId,
           projectId: proj?.id ?? '',
           repoDir: proj?.repoDir ?? '',
@@ -813,6 +815,7 @@ export function App() {
           </nav>
 
           <div className="workspace-actions">
+            <ScreenAI vi={locale==='vi'} preferences={preferences} refresh={refreshConversations} reloadChat={reloadChat} />
             <Appearance />
             {!agentsOpen && <span className="run-status" role="status" data-status={awaitingClarification ? 'AwaitingClarification' : runStatus}>
               <i />{friendlyStatus}
@@ -882,6 +885,12 @@ export function App() {
 
         <PromptComposer
           key={scope}
+          captureRegion={getAppBridge().CaptureRegion}
+          onScreenDraft={(image, instruction) => {
+            setComposerTool('auto');
+            const text = [draft, instruction].filter(Boolean).join('\n');
+            setDrafts(saved => ({ ...saved, [scope]: { text, attachments: [...attachments, image] } }));
+          }}
           hidden={agentsOpen}
           browserTask={browserTask?.running ? browserTask : null}
           canRouteBrowser={Boolean(getAppBridge().DispatchBrowserPrompt)}

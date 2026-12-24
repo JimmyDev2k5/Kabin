@@ -477,6 +477,8 @@ export namespace orchestrator {
 		}
 	}
 	export class SendPromptReq {
+	    screenAI?: boolean;
+	    screenLimit?: number;
 	    conversationId?: string;
 	    agentProfileId?: string;
 	    retryRunId?: string;
@@ -496,6 +498,8 @@ export namespace orchestrator {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.screenAI = source["screenAI"];
+	        this.screenLimit = source["screenLimit"];
 	        this.conversationId = source["conversationId"];
 	        this.agentProfileId = source["agentProfileId"];
 	        this.retryRunId = source["retryRunId"];
@@ -1104,6 +1108,22 @@ export namespace store {
 	        this.repoDir = source["repoDir"];
 	        this.pinned = source["pinned"];
 	        this.lastOpenedAt = source["lastOpenedAt"];
+	    }
+	}
+	export class ScreenImage {
+	    id: string;
+	    title: string;
+	    bytes: number;
+
+	    static createFrom(source: any = {}) {
+	        return new ScreenImage(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.title = source["title"];
+	        this.bytes = source["bytes"];
 	    }
 	}
 

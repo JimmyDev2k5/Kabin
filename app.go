@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -38,6 +39,10 @@ func (w *wailsEmitter) Emit(eventName string, payload any) {
 
 // App holds the application lifecycle, backend services, and Wails-bound methods.
 type App struct {
+	screenMu     sync.Mutex
+	captureMu    sync.Mutex
+	screenLimit  int64
+	suggestions  *suggestionJob
 	computer     *computeruse.Service
 	desktopAgent helper.Device
 	publisher    *os.File
@@ -146,6 +151,7 @@ func resolveSTTDir() string {
 }
 
 func (a *App) shutdown(_ context.Context) {
+	a.CancelScreenSuggestions("")
 	if a.publisher != nil {
 		defer a.publisher.Close()
 	}

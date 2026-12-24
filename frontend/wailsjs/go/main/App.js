@@ -18,6 +18,18 @@ export function CancelRun(arg1) {
   return window['go']['main']['App']['CancelRun'](arg1);
 }
 
+export function CancelScreenSuggestions(arg1) {
+  return window['go']['main']['App']['CancelScreenSuggestions'](arg1);
+}
+
+export function CaptureRegion() {
+  return window['go']['main']['App']['CaptureRegion']();
+}
+
+export function ChooseScreenImage() {
+  return window['go']['main']['App']['ChooseScreenImage']();
+}
+
 export function CleanupWorktrees(arg1) {
   return window['go']['main']['App']['CleanupWorktrees'](arg1);
 }
@@ -118,12 +130,24 @@ export function OpenComputerPermission(arg1) {
   return window['go']['main']['App']['OpenComputerPermission'](arg1);
 }
 
+export function OpenScreenPermission() {
+  return window['go']['main']['App']['OpenScreenPermission']();
+}
+
 export function PauseComputerTask(arg1) {
   return window['go']['main']['App']['PauseComputerTask'](arg1);
 }
 
 export function PinProject(arg1) {
   return window['go']['main']['App']['PinProject'](arg1);
+}
+
+export function RegisterScreenShortcut(arg1, arg2) {
+  return window['go']['main']['App']['RegisterScreenShortcut'](arg1, arg2);
+}
+
+export function RemoveScreenImage(arg1) {
+  return window['go']['main']['App']['RemoveScreenImage'](arg1);
 }
 
 export function RenameConversation(arg1, arg2) {
@@ -152,6 +176,26 @@ export function RouteComputerPrompt(arg1) {
 
 export function SaveAgentProfile(arg1, arg2, arg3) {
   return window['go']['main']['App']['SaveAgentProfile'](arg1, arg2, arg3);
+}
+
+export function ScreenCaptureAllowed() {
+  return window['go']['main']['App']['ScreenCaptureAllowed']();
+}
+
+export function ScreenImages() {
+  return window['go']['main']['App']['ScreenImages']();
+}
+
+export function SaveChatHTML(arg1) {
+  return window['go']['main']['App']['SaveChatHTML'](arg1);
+}
+
+export function ScreenStorage() {
+  return window['go']['main']['App']['ScreenStorage']();
+}
+
+export function ScreenSuggestions(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['ScreenSuggestions'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function SelectRepoDir() {
@@ -212,4 +256,12 @@ export function StopComputerTask(arg1) {
 
 export function UpdateAgent(arg1) {
   return window['go']['main']['App']['UpdateAgent'](arg1);
+}
+
+export function OpenScreenPanel(arg1) {
+  return window['go']['main']['App']['OpenScreenPanel'](arg1);
+}
+
+export function ShowScreenWorkspace() {
+  return window['go']['main']['App']['ShowScreenWorkspace']();
 }

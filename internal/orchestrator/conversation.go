@@ -793,7 +793,7 @@ func (c *Coordinator) runPersistentACP(
 			return fmt.Errorf("%w: %v", errPromptConfig, err)
 		}
 	}
-	content := append([]acp.ContentBlock{{Type: "text", Text: clarificationInstructions + "\n\n" + generatedFileInstructions + "\n\n" + progressInstructions + "\n\n" + prompt}}, attachments...)
+	content := append([]acp.ContentBlock{{Type: "text", Text: clarificationInstructions + "\n\n" + generatedFileInstructions + "\n\n" + sourceInstructions + "\n\n" + progressInstructions + "\n\n" + prompt}}, attachments...)
 	c.setAgentState(ar, agentID, "Coding", "session/prompt")
 	if err := sess.client.PromptContent(turnCtx, sess.sessionID, content); err != nil {
 		if turnCtx.Err() != nil {

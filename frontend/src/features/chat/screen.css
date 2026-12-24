@@ -1,0 +1,55 @@
+.screen-preview {
+  margin: auto;
+  padding: 18px;
+  width: min(560px, 94vw);
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  color: var(--color-foreground);
+  background: var(--color-card);
+}
+.screen-preview::backdrop {
+  background: rgb(14 12 38 / 45%);
+}
+.screen-preview header,
+.screen-preview footer,
+.screen-preview button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.screen-preview header {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.screen-preview img {
+  width: 100%;
+  max-height: 50vh;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.screen-preview p {
+  color: var(--color-muted-foreground);
+  font-size: 13px;
+  margin: 14px 0;
+}
+.screen-preview footer {
+  flex-wrap: wrap;
+}
+.screen-preview button {
+  background: var(--color-muted);
+  padding: 9px;
+  border-radius: 9px;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+}
+.screen-preview footer button {
+  flex: auto;
+}
+.screen-preview button:hover {
+  background: var(--color-tint-hover);
+}
+.screen-preview footer button:first-child {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}

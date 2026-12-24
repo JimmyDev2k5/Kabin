@@ -1,3 +1,5 @@
+import { ScanLine } from 'lucide-react';
+import { ScreenPreview } from '../features/chat/ScreenPreview';
 import type { computeruse, main } from '../../wailsjs/go/models';
 import { ComputerHint } from '../features/computer-use/ComputerHint';
 import { ComputerTaskStatus } from '../features/computer-use/ComputerTaskStatus';
@@ -14,6 +16,8 @@ import { Icon } from './Icon';
 import { PromptOptionsPanel } from './PromptOptionsPanel';
 
 interface PromptComposerProps {
+  captureRegion?: () => Promise<string>;
+  onScreenDraft: (image: PromptAttachment, instruction: string) => void;
   computer?: computeruse.Snapshot | null;
   desktop?: main.ComputerReadiness | null;
   explicit?: boolean;
@@ -69,7 +73,7 @@ function joinDraft(base: string, addition: string): string {
 
 export function PromptComposer({
   computer, desktop, explicit, vi, onComputer, onComputerSettings, onToggleComputer, onExplicit,
-  hidden, browserTask, canRouteBrowser, onGetSTTConfig, forceBrowser = false, onToggleForceBrowser, onShowBrowserPermission, onResolveBrowserPermission, draft, setDraft, attachments, setAttachments, preferences, onPreference, fetchPromptOptions, defaultAcp, onSetDefault,
+  captureRegion, onScreenDraft, hidden, browserTask, canRouteBrowser, onGetSTTConfig, forceBrowser = false, onToggleForceBrowser, onShowBrowserPermission, onResolveBrowserPermission, draft, setDraft, attachments, setAttachments, preferences, onPreference, fetchPromptOptions, defaultAcp, onSetDefault,
   inputRef, onSend, onCancel, onApply, allowApply, onSelectProject,
   onManageAgents, onStartFresh, pickingProject, projectError,
   historyLoading, connectingAgents, updatingAgent, retryTurn, onRefreshAgents,
@@ -81,6 +85,7 @@ export function PromptComposer({
   const [sendError, setSendError] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [panel, setPanel] = useState<'tools' | 'agent' | 'models' | null>(null);
+  const [screen, setScreen] = useState<PromptAttachment | null>(null);
   const [readingFiles, setReadingFiles] = useState(false);
   const [sttState, setSttState] = useState<STTState>('idle');
   const sttClientRef = useRef<STTClient | null>(null);
@@ -207,6 +212,29 @@ export function PromptComposer({
     if (canSend) void runAction('send', () => onSend(draft.trim()));
   };
 
+  const capture = async () => {
+    if (!captureRegion) return;
+    setError(null);
+    setSendError(false);
+    setReadingFiles(true);
+    try {
+      const data = await captureRegion();
+      if (!data) return;
+      const size = data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+      if (attachments.length >= maxAttachments || attachments.reduce((n, file) => n + file.size, size) > maxAttachmentBytes) {
+        setError(t('attachmentLimit'));
+        return;
+      }
+      setScreen({ data, size, mimeType: 'image/png', name: `Screen-${Date.now()}.png` });
+    } catch (err) {
+      setError(String(err).includes('attachmentLimit') ? t('attachmentLimit') : vi
+        ? 'Không chụp được màn hình. Kiểm tra quyền ghi màn hình của Kabin.'
+        : 'Capture failed. Check screen recording permission for Kabin.');
+    } finally {
+      setReadingFiles(false);
+    }
+  };
+
   const addFiles = async (files: File[]) => {
     if (!files.length) return;
     setError(null);
@@ -235,6 +263,12 @@ export function PromptComposer({
 
   return (
     <div className="composer-dock" hidden={hidden}>
+      {screen && <ScreenPreview image={screen} vi={vi} close={() => setScreen(null)}
+        choose={instruction => {
+          onScreenDraft(screen, instruction);
+          setScreen(null);
+          requestAnimationFrame(() => inputRef.current?.focus());
+        }} />}
       <form className="composer-frame" data-expanded={expanded} onSubmit={submit} aria-label={t('promptComposer')}>
         {desktop?.enabled && explicit && !computer && (
           <ComputerHint desktop={desktop} vi={vi} plannerSelected={plannerSelected} onSettings={onComputerSettings} />
@@ -372,6 +406,15 @@ export function PromptComposer({
                 onClick={() => runTool(() => fileInput.current?.click())}>
                 <Icon name="paperclip" />{t('attachFiles')}
               </button>
+              {captureRegion && <button type="button" className="menu-row"
+                disabled={isRunning || !!pending || readingFiles || sttState !== 'idle'}
+                onClick={() => runTool(() => window.dispatchEvent(new Event('screen-start')))}>
+                <ScanLine size={17} />Screen AI · {vi ? 'Chụp vùng màn hình' : 'Capture region'}
+              </button>}
+              {captureRegion && <button type="button" className="menu-row" disabled={isRunning || !!pending || readingFiles || sttState !== 'idle'}
+                onClick={() => runTool(() => void capture())}>
+                <Icon name="image" />{vi ? 'Chụp ảnh đính kèm' : 'Attach screenshot'}
+              </button>}
               {project ? (
                 <div className="tool-repository" title={project.repoDir}>
                   <Icon name="folder" /><span>{project.name}</span>

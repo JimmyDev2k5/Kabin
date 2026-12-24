@@ -1,3 +1,4 @@
+import { ScanLine } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useKabinStore } from '../stores/useKabinStore';
 import kabinLogo from '../assets/kabin-liquid.png';
@@ -127,7 +128,7 @@ export function Sidebar({
         <button type="button" className="sidebar-item" title={createdFull ? `${conversation.title}\n${createdFull}` : conversation.title}
           aria-current={activeConversationId === conversation.id} onClick={() => openChat(conversation)}
           onPointerEnter={measureConversationTitle} onFocus={measureConversationTitle}>
-          <Icon name={metaIcon} />
+           {conversation.id.startsWith('conv-screen-') ? <ScanLine size={17} aria-label="Screen AI" role="img" /> : <Icon name={metaIcon} />}
           <ConversationTitle title={conversation.title} />
           {conversation.status === 'applied' && <span className="sidebar-applied">{t('applied')}</span>}
         </button>

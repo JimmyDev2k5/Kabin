@@ -4,6 +4,7 @@ import (
 	"embed"
 	"fmt"
 	"os"
+	"runtime"
 
 	"kabin/internal/browseruse/chromehost"
 	"kabin/internal/computeruse/probe"
@@ -30,13 +31,14 @@ func main() {
 	app := NewApp()
 
 	window := &options.App{
-		Title:     "Kabin — AI Agent Control Center",
-		Width:     1280,
-		Height:    820,
-		MinWidth:  720,
-		MinHeight: 540,
-		MaxWidth:  3840,
-		MaxHeight: 2160,
+		Title:             "Kabin — AI Agent Control Center",
+		HideWindowOnClose: runtime.GOOS == "darwin",
+		Width:             1280,
+		Height:            820,
+		MinWidth:          720,
+		MinHeight:         540,
+		MaxWidth:          3840,
+		MaxHeight:         2160,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

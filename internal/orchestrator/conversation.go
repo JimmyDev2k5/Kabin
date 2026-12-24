@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +30,8 @@ const maxIdleLiveSessions = 4
 
 // SendPromptReq starts a new conversation or sends a follow-up prompt in an existing one.
 type SendPromptReq struct {
+	ScreenAI         bool                           `json:"screenAI,omitempty"`
+	ScreenLimit      int64                          `json:"screenLimit,omitempty"`
 	ConversationID   string                         `json:"conversationId,omitempty"`
 	AgentProfileID   string                         `json:"agentProfileId,omitempty"`
 	RetryRunID       string                         `json:"retryRunId,omitempty"`
@@ -141,6 +144,36 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 
 	c.conversationMu.Lock()
 	defer c.conversationMu.Unlock()
+	req.ScreenAI = req.ScreenAI && req.ConversationID == "" || strings.HasPrefix(req.ConversationID, store.ScreenPrefix)
+	if req.ScreenAI {
+		req.CapabilityPreset = acp.PresetAskAll
+		if err := checkScreenRequest(req); err != nil {
+			return SendPromptResult{}, err
+		}
+		if len(req.Attachments) > 0 {
+			previous, e := c.store.ScreenCaptures(ctx, req.ConversationID)
+			if e != nil {
+				return SendPromptResult{}, e
+			}
+			if _, _, e = attachmentContent(append(previous, req.Attachments...)); e != nil {
+				return SendPromptResult{}, e
+			}
+			used, e := c.store.ScreenUsage(ctx)
+			if e != nil {
+				return SendPromptResult{}, e
+			}
+			for i, file := range req.Attachments {
+				used += int64(len(file.Data))
+				names[i] = fmt.Sprintf("Screen-%d.png", len(previous)+i+1)
+				if req.ConversationID == "" && i == 0 {
+					names[i] = "Screen.png"
+				}
+			}
+			if used > req.ScreenLimit {
+				return SendPromptResult{}, errors.New("screen storage full")
+			}
+		}
+	}
 	var conv *activeConversation
 	var create *store.ConversationRecord
 	if req.ConversationID != "" {
@@ -214,6 +247,9 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 		}
 
 		convID := fmt.Sprintf("conv-%d", time.Now().UnixNano())
+		if req.ScreenAI {
+			convID = fmt.Sprintf("%s%d", store.ScreenPrefix, time.Now().UnixNano())
+		}
 		var baseRef string
 		if req.RepoDir != "" {
 			var err error
@@ -426,7 +462,7 @@ func (c *Coordinator) SendPrompt(ctx context.Context, req SendPromptReq) (SendPr
 	c.emitRunTelemetry(ar)
 
 	go c.executeConversationTurn(turnCtx, conv, ar, req, preset, attachments)
-	if create != nil && c.runner == nil {
+	if create != nil && c.runner == nil && !req.ScreenAI {
 		go c.nameConversation(ctx, *create, req, names)
 	}
 	return SendPromptResult{ConversationID: conv.id, RunID: runID}, nil
@@ -521,7 +557,10 @@ func (c *Coordinator) executeConversationTurn(turnCtx context.Context, conv *act
 
 			var runErr error
 			prompt := profilePrompt(conv.profile, req.Prompt)
-			if c.runner != nil {
+			if req.ScreenAI {
+				c.setAgentState(ar, aID, "Thinking", "session/prompt")
+				runErr = c.screenAnswer(turnCtx, conv.id, ar.id, cID, req, onStream)
+			} else if c.runner != nil {
 				runErr = c.runner.RunWorker(turnCtx, ar.id, WorkerSpec{AgentID: aID, CLIID: cID, Prompt: prompt}, wt, WorkerCallbacks{
 					Broker: broker,
 					OnStatus: func(status, activeTool string) {

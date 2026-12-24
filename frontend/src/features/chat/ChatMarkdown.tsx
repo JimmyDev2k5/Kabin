@@ -1,5 +1,6 @@
 import { isValidElement, memo, useEffect, useState, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
+import { HtmlCard, isHtmlPage } from './HtmlCard';
 import remarkGfm from 'remark-gfm';
 import { Icon } from '../../components/Icon';
 import { useText, type Message } from '../../i18n';
@@ -43,6 +44,9 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const code = isValidElement<{ className?: string; children?: ReactNode }>(children) ? children.props : undefined;
   const text = typeof code?.children === 'string' ? code.children : '';
   const language = code?.className?.match(/\blanguage-([\w.+#-]+)/)?.[1];
+  if (isHtmlPage(language, text)) {
+    return <HtmlCard text={text} copy={<CopyChatText text={text} label="chatCopyCode" />} />;
+  }
   return (
     <div className="chat-code">
       <div className="chat-code-toolbar">

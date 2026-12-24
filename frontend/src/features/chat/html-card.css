@@ -1,0 +1,107 @@
+button.html-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  background: var(--color-card, white);
+  border: 1px solid var(--color-border);
+  color: var(--color-primary);
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 3px 10px #28134f08;
+  cursor: pointer;
+}
+button.html-card:hover {
+  border-color: var(--color-primary);
+  background: var(--color-tint);
+}
+.html-card > svg:first-child {
+  padding: 9px;
+  box-sizing: content-box;
+  border-radius: 11px;
+  background: var(--color-tint);
+}
+.html-card > span {
+  display: grid;
+  flex: 1;
+  text-align: left;
+}
+button.html-card strong {
+  font-size: 15px;
+  color: var(--color-foreground);
+}
+.html-card small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-muted-foreground);
+}
+.html-view {
+  width: 94vw;
+  height: 90vh;
+  max-width: 1440px;
+  margin: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  background: var(--color-card);
+  color: var(--color-foreground);
+  box-shadow: 0 14px 55px #21194730;
+}
+.html-view[open] {
+  display: flex;
+  flex-direction: column;
+}
+.html-view::backdrop {
+  background: #17112e60;
+}
+.html-view header,
+.html-view button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.html-view header {
+  padding: 10px 14px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--color-border);
+}
+.html-view strong {
+  margin-right: auto;
+}
+.html-view button {
+  padding: 8px;
+  border-radius: 8px;
+}
+.html-view button:hover,
+.html-view button[aria-pressed='true'] {
+  color: var(--color-primary);
+  background: var(--color-tint);
+}
+.html-view iframe,
+.html-view pre {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: none;
+}
+.html-view iframe {
+  background: white;
+  color-scheme: light;
+}
+.html-view pre {
+  overflow: auto;
+  padding: 20px;
+  white-space: pre;
+  user-select: text;
+  font:
+    14px/1.65 ui-monospace,
+    monospace;
+}
+.html-view footer,
+.html-view [role='alert'] {
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+}

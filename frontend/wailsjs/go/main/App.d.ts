@@ -18,6 +18,12 @@ export function CancelContentDemo(arg1:string):Promise<void>;
 
 export function CancelRun(arg1:string):Promise<void>;
 
+export function CancelScreenSuggestions(arg1:string):Promise<void>;
+
+export function CaptureRegion():Promise<string>;
+
+export function ChooseScreenImage():Promise<string>;
+
 export function CleanupWorktrees(arg1:string):Promise<void>;
 
 export function ClearAllChats():Promise<void>;
@@ -68,9 +74,15 @@ export function ListRunDiffs(arg1:string,arg2:string,arg3:number):Promise<store.
 
 export function OpenComputerPermission(arg1:string):Promise<void>;
 
+export function OpenScreenPermission():Promise<void>;
+
 export function PauseComputerTask(arg1:string):Promise<void>;
 
 export function PinProject(arg1:string):Promise<store.ProjectRecord>;
+
+export function RegisterScreenShortcut(arg1:string,arg2:number):Promise<boolean>;
+
+export function RemoveScreenImage(arg1:string):Promise<void>;
 
 export function RenameConversation(arg1:string,arg2:string):Promise<void>;
 
@@ -85,6 +97,16 @@ export function ResumeComputerTask(arg1:string,arg2:number):Promise<void>;
 export function RouteComputerPrompt(arg1:computeruse.Request):Promise<string>;
 
 export function SaveAgentProfile(arg1:string,arg2:store.AgentProfile,arg3:boolean):Promise<store.OfficeAgentProfile>;
+
+export function ScreenCaptureAllowed():Promise<boolean>;
+
+export function ScreenImages():Promise<Array<store.ScreenImage>>;
+
+export function SaveChatHTML(arg1:string):Promise<void>;
+
+export function ScreenStorage():Promise<number>;
+
+export function ScreenSuggestions(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<Array<string>>;
 
 export function SelectRepoDir():Promise<string>;
 
@@ -115,3 +137,7 @@ export function StopBrowserTask(arg1:string):Promise<void>;
 export function StopComputerTask(arg1:string):Promise<void>;
 
 export function UpdateAgent(arg1:string):Promise<void>;
+
+export function OpenScreenPanel(arg1:string):Promise<boolean>;
+
+export function ShowScreenWorkspace():Promise<void>;

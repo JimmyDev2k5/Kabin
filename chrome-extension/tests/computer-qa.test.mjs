@@ -128,6 +128,15 @@ test('DOM labels, shadow roots, ambiguous and stale fields', {skip:!binary, time
         fixture('<input aria-label="Title">');
         document.querySelector('input').oninput=e=>{e.target.value='reset';};
         if(!observe('f') || ui('fill',0,'f','Test')?.ok) return 'ai-rejected';
+        fixture('<form><input type="search" aria-label="Search"><input type="submit" value="Google Search"></form>');
+        let submissions=0;
+        document.querySelector('form').onsubmit=e=>{e.preventDefault();submissions++;};
+        const searchControls=observe('g');
+        if(searchControls?.[1]?.role!=='button'|| !searchControls[1].confirm ||
+           searchControls[1].label!=='Google Search'||searchControls[1].action!=='click') return 'search-button';
+        if(!ui('fill',0,'g','Hà Nội')?.ok || submissions) return 'search-input';
+        if(JSON.stringify(observe('h')).includes('Hà Nội') || !ui('click',1,'h')?.ok ||
+           submissions!==1 || ui('click',1,'h')) return 'search-submit';
         return 'pass';
       }
       window.onload=()=>{

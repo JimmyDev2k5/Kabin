@@ -26,6 +26,10 @@ Kabin dùng Accessibility trên macOS, UI Automation trên Windows và DOM trong
 
 Sau khi bật Chrome trong danh sách ứng dụng, chọn **Quản lý tiện ích**. Xem [hướng dẫn cài đặt và cập nhật](../chrome-extension/README.md). Cần cấp quyền riêng cho từng website. Trang đang hoạt động phải dùng HTTPS và cho phép tiện ích đọc DOM. Kabin xác nhận nguồn trang trước khi đọc. Nếu tab hoặc tài liệu thay đổi, Kabin có thể dừng để tránh thao tác nhầm.
 
+Để thử tìm kiếm rồi chuyển kết quả sang TextEdit, mở tab Google với ô tìm kiếm trống và một tài liệu trống trong TextEdit. Trong Chat, yêu cầu “Mở Chrome, tìm ‘site:go.dev Go 1.24 release notes’ trên Google rồi nhập nguyên văn tiêu đề kết quả đầu tiên vào TextEdit. Không lưu.” Khi Chat hiện yêu cầu duyệt, kiểm tra nguồn trang và nội dung trước khi cho phép. Kabin sẽ quay lại ứng dụng và kiểm tra lại đích thao tác. Hãy giữ màn hình mở khóa cho đến khi hoàn tất.
+
+Kabin đọc được các tiêu đề hiển thị trong vùng nhìn thấy. Nếu trang chỉ hiển thị đáp án trong ô nhập, chẳng hạn ô kết quả của bộ đổi đơn vị Google, AI chỉ thấy trạng thái ô đã có dữ liệu.
+
 ## Phạm vi và tiếp quản
 
 - Sau khi chọn **Cho phép một lần** trong Chat, bạn có 2 giây để đặt chuột xuống. Bấm **Dừng** để hủy trong thời gian chờ. Khi AI chạy, con trỏ Kabin hiển thị trạng thái gần mục tiêu nếu ứng dụng cung cấp vị trí. Đây là con trỏ hiển thị riêng, chuột hệ thống vẫn do bạn điều khiển. Khi tạm dừng, bạn có thể chọn **Tiếp tục** hoặc **Dừng**.
@@ -63,10 +67,20 @@ node --test frontend/tests/composer.mjs chrome-extension/tests/computer-*.test.m
 
 Bài giao diện dùng Chrome với phản hồi desktop mô phỏng để kiểm tra tìm kiếm app, bật tắt quyền và gửi tin liên tiếp. Bài DOM chạy trên trang cục bộ. Để xác minh thao tác liên ứng dụng thật, cần chạy bài thử chẩn đoán trên hệ điều hành tương ứng.
 
-Trên máy Mac có cấu hình Codex tương thích, có thể kiểm tra riêng cách AI chọn bước bằng lệnh sau.
+Trên macOS 26.7.1 (Apple Silicon), Kabin kiểm tra đường dẫn và mã SHA-256 của Codex CLI đi kèm ChatGPT. Hai bản đã kiểm thử là `0.178.0-alpha.5` và `0.179.0-alpha.5.1`. Nếu ChatGPT cập nhật CLI, quyền Trợ năng có thể vẫn còn nhưng tùy chọn Codex qua ACP sẽ không khả dụng khi mã SHA-256 thay đổi.
+
+Để kiểm tra quyền, chạy `build/release/kabin.app/Contents/MacOS/kabin --computer-use-permissions`. Nếu thấy `accessibility=false`, chạy lại với `--computer-use-request-access` để mở cài đặt cho đúng helper. Bật **Kabin Computer Use** trong Trợ năng rồi kiểm tra lại. Khi thấy `accessibility=true ready=true`, chạy `bash cmd/kabin-ui-probe/roundtrip.sh chat` và duyệt yêu cầu thử trong Chat.
+
+Trước khi thêm một bản CLI mới, xác minh chữ ký và chạy các bài kiểm tra cách ly, cấu hình nhà cung cấp và giao thức với CLI đó. Lệnh sau dùng Codex đã đăng nhập và gửi dữ liệu thử.
 
 ```sh
-KABIN_TEST_CODEX_PLANNER=1 go test -count=1 -v -run '^Test(LiveModelSynthetic|MultipleApplications|CodexSimulatedMacRoundTrip)$' ./internal/computeruse
+KABIN_TEST_CODEX_PLANNER=1 go test -count=1 -v -run '^Test(IsolatedCodex|CodexConfinementTrial|PlannerSystemBoundary)$' ./internal/acp ./internal/winproc
+```
+
+Sau khi cập nhật danh sách bản đã kiểm thử, kiểm tra riêng cách AI chọn bước bằng lệnh sau.
+
+```sh
+KABIN_TEST_CODEX_PLANNER=1 go test -count=1 -v -run '^Test(LiveModelSynthetic|MultipleApplications|CodexCopySearchHeading|CodexSimulatedMacRoundTrip)$' ./internal/computeruse
 ```
 
 Các bài này gửi yêu cầu thử và nhãn điều khiển mô phỏng tới Codex. Bài TextEdit → Calculator → TextEdit dùng đường dẫn ứng dụng trên máy và quyền lưu trong cơ sở dữ liệu tạm. Bài này không mở cửa sổ thật hay thay đổi quyền bạn đã cấp trong Kabin.

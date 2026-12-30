@@ -32,8 +32,8 @@ int main(void){
             assert(NSContainsRect(screen,badgeBounds(NSMakePoint(-2,2),screen,width)));
             [bar setContentSize:NSMakeSize(width,31)];
             CGFloat x=25+(i%3)*238,y=125-(i/3)*95;
-            paint(arrow.contentView,x,y+30);
-            paint(bar.contentView,x+16,y);
+            if(phase!=Paused)paint(arrow.contentView,x,y+30);
+            paint(bar.contentView,x+19,y);
         }
         [preview unlockFocus];
         if(getenv("KABIN_CURSOR_PREVIEW")){

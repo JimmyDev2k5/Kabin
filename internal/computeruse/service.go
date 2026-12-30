@@ -364,10 +364,17 @@ func (s *Service) step(t *task, cursor native.CursorPhase, label string, fn func
 			continue
 		}
 		err := fn(ctx)
-		cancel()
 		s.mu.Lock()
+		// A planner call has no effects. If takeover cancelled it, wait for
+		// explicit resume and plan from a fresh observation. Never retry an
+		// app activation, click or fill, even if its receipt was lost.
+		replan := cursor == native.CursorThink && ctx.Err() != nil && t.ctx.Err() == nil
 		t.stepCancel = nil
 		s.mu.Unlock()
+		cancel()
+		if replan {
+			continue
+		}
 		return err
 	}
 }

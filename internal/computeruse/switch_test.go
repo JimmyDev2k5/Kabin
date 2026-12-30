@@ -329,3 +329,175 @@ func testResumeBeforeFirstDecision(t *testing.T, changeGrants bool) {
 		t.Fatal(v, d.switches)
 	}
 }
+
+func TestRememberSearchResultsAfterNavigation(t *testing.T) {
+	a := &liveApp{app: native.Application{Name: "Chrome"}}
+	var items []uiItem
+	for i := 0; i < 14; i++ {
+		items = append(items, uiItem{Control: native.Control{Role: "tab", Label: "Filter", State: "off"}})
+	}
+	items = append(items, uiItem{Control: native.Control{Role: "heading", Label: "First result"}})
+	a.remember(items)
+	if len(a.last) != 12 || a.last[0] != "Chrome · First result" {
+		t.Fatal(a.last)
+	}
+}
+
+func TestCodexCopySearchHeading(t *testing.T) {
+	if os.Getenv("KABIN_TEST_CODEX_PLANNER") != "1" {
+		t.Skip("requires a live Codex planner")
+	}
+	m, err := drivers.NewManager("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := Planner(m)
+	if next == nil {
+		t.Fatal(ErrProfile)
+	}
+	const title = "Go 1.24 Release Notes - Example 53"
+	chrome := &liveApp{app: native.Application{Name: "Google Chrome"}}
+	chrome.remember([]uiItem{{Control: native.Control{Role: "heading", Label: title}}})
+	editor := &liveApp{app: native.Application{Name: "TextEdit"}, source: "TextEdit"}
+	l := liveSession{active: editor, apps: []*liveApp{editor, chrome}, launcher: &switchingDevice{}}
+	o, _, _ := l.observation([]native.Control{{Role: "textbox", Label: "Text area", Action: "fill", State: "empty"}},
+		[]string{"Đã chuyển đến · Google Chrome", "Google Chrome · Nhập · Search", "Google Chrome · Bấm · Google Search", "Đã chuyển đến · TextEdit"})
+	r := Request{Explicit: true, Agent: "codex", Model: "gpt-6.2-sol", Effort: "medium",
+		Prompt: "Tìm Go 1.24 trên Google Chrome rồi chuyển qua TextEdit nhập nguyên văn tiêu đề kết quả đầu tiên. Không lưu."}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	a, err := next(ctx, r, o)
+	if err != nil || a.Kind != "fill:1" || a.Text != title {
+		t.Fatalf("decision %q text %q: %v", a.Kind, a.Text, err)
+	}
+}
+
+// Approval may return focus to another app. The launcher must only restore
+// the original process, without replacing the tab binding or the input node.
+func TestReturnFromChromeApproval(t *testing.T) {
+	for _, wrong := range []bool{false, true} {
+		t.Run(map[bool]string{false: "restore", true: "wrong-process"}[wrong], func(t *testing.T) {
+			s, d, r := switchSetup(t)
+			page := &simulation{views: [][]native.Control{
+				{{Role: "searchbox", Label: "Search", State: "empty", Action: "fill"}},
+				{{Role: "searchbox", Label: "Search", State: "filled"}, {Role: "button", Label: "Google Search", Action: "click", Confirm: true}},
+				{{Role: "searchbox", Label: "Search", State: "filled"}, {Role: "heading", Label: "Result A"}},
+			}}
+			d.windows["Google Chrome"] = page
+			r.Prompt = "Tìm Hà Nội trong Chrome rồi nhập tiêu đề kết quả vào TextEdit"
+			s.Compact = func(hide bool) {
+				if hide && len(d.switches) > 0 {
+					d.front = uicontrol.Window{Key: "other", PID: 99, Path: "/other.app"}
+					d.wrong = wrong && page.reads == 1
+				}
+			}
+			s.Live = func(_ context.Context, _ Request, o Observation) (Proposal, error) {
+				i := len(o.Verified)
+				a := Proposal{Revision: o.Revision, Kind: []string{"switch:3", "fill:1", "click:2", "switch:1", "fill:1", "done"}[i]}
+				switch i {
+				case 1:
+					a.Text = "Hà Nội"
+				case 4:
+					if !strings.Contains(strings.Join(o.Previous, " "), "Result A") {
+						return Proposal{}, ErrProposal
+					}
+					a.Text = "Result A"
+				}
+				return a, nil
+			}
+			if _, err := s.Start(r); err != nil {
+				t.Fatal(err)
+			}
+			approveLive(t, s)
+			approveLive(t, s)
+			approveLive(t, s)
+			if wrong {
+				waitPhase(t, s, "Failed")
+				if len(page.actions) != 0 || len(d.bindings) != 1 {
+					t.Fatal(page.actions, d.bindings)
+				}
+				return
+			}
+			approveLive(t, s) // Submit search
+			approveLive(t, s) // Copy observed heading to TextEdit
+			waitPhase(t, s, "Done")
+			if !slices.Equal(page.actions, []string{"fill Search Hà Nội", "click Google Search "}) ||
+				!slices.Equal(d.windows["TextEdit"].actions, []string{"fill Text area Result A"}) ||
+				!slices.Equal(d.bindings, []string{"Google Chrome", "TextEdit"}) {
+				t.Fatal(page.actions, d.bindings)
+			}
+		})
+	}
+}
+
+func TestResumeWhilePlanningOnBoundWindow(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(map[bool]string{false: "refresh", true: "different-window"}[moved], func(t *testing.T) {
+			s, d, r := switchSetup(t)
+			editor := d.windows["TextEdit"]
+			thinking := make(chan struct{})
+			interrupted := make(chan struct{})
+			var revision string
+			r.Prompt = "Mở TextEdit và nhập Hà Nội"
+			s.Live = func(ctx context.Context, _ Request, o Observation) (Proposal, error) {
+				a := Proposal{Revision: o.Revision, Kind: "switch:1"}
+				switch len(o.Verified) {
+				case 1:
+					if revision == "" {
+						revision = o.Revision
+						close(thinking)
+						<-ctx.Done()
+						close(interrupted)
+						// A late response must not be applied after resume.
+						a.Kind, a.Text = "fill:1", "stale"
+						return a, nil
+					}
+					if revision == o.Revision || len(o.UI) != 2 || o.UI[1].Label != "Text area" {
+						return Proposal{}, ErrProposal
+					}
+					a.Kind, a.Text = "fill:2", "Hà Nội"
+				case 2:
+					a.Kind = "done"
+				}
+				return a, nil
+			}
+			if _, err := s.Start(r); err != nil {
+				t.Fatal(err)
+			}
+			approveLive(t, s)
+			select {
+			case <-thinking:
+			case <-time.After(6 * time.Second):
+				t.Fatal("not planning")
+			}
+			d.event.Store(native.Takeover)
+			v := waitPhase(t, s, "paused")
+			select {
+			case <-interrupted:
+			case <-time.After(time.Second):
+				t.Fatal("planner not cancelled")
+			}
+			if moved {
+				d.front.PID++
+			} else {
+				for i, view := range editor.views {
+					editor.views[i] = append([]native.Control{{Role: "heading", Label: "New header"}}, view...)
+				}
+			}
+			if err := s.Control(v.ID, "resume", v.Revision, ""); err != nil {
+				t.Fatal(err)
+			}
+			if moved {
+				waitPhase(t, s, "Failed")
+				if len(editor.actions) != 0 || editor.reads != 1 {
+					t.Fatal("read or acted on another window")
+				}
+				return
+			}
+			waitPhase(t, s, "Done")
+			if len(d.bindings) != 1 || editor.reads != 3 || !slices.Equal(editor.actions, []string{"fill Text area Hà Nội"}) {
+				t.Fatal(d.bindings, editor.reads, editor.actions)
+			}
+		})
+	}
+}

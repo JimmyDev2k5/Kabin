@@ -25,7 +25,10 @@
       if (host.closest(blocked)) return;
     }
     const toggle=node.matches('input[type=checkbox],input[type=radio]');
-    const editable = node.matches(fields) && !toggle;
+    // Search pages commonly render the submit button as an input. Its
+    // displayed caption is a label, unlike the value of a text field.
+    const submit = node instanceof HTMLInputElement && node.type === 'submit';
+    const editable = node.matches(fields) && !toggle && !submit;
     const rich = node.isContentEditable && node.matches('[contenteditable][role=textbox]');
     if (editable && node.closest('a[href],button,[role=button],[role=link]')) return;
     if (editable && !rich && !(node instanceof HTMLTextAreaElement) &&
@@ -38,7 +41,7 @@
     const names = [
       refs?.split(/\s+/).map(id => caption(node.getRootNode().getElementById(id))).join(' '),
       node.getAttribute('aria-label'), Array.from(node.labels ?? [], caption).join(' '),
-      node.getAttribute('placeholder'), node.title, editable ? '' : caption(node),
+      node.getAttribute('placeholder'), node.title, submit ? node.value : editable ? '' : caption(node),
     ].map(clean);
     const label = names.find(Boolean) ?? '';
     if (label.length > 96 || /[\p{Cc}\p{Cf}]/u.test(label) ||
@@ -98,7 +101,7 @@
       if (!node.closest('[download],label:has(input[type=file])') &&
           (!link || link.origin===location.origin && (!link.target || link.target==='_self'))) action='click';
     }
-    const confirm=Boolean(node.form && node.type==='submit' || node.matches('[formaction]'));
+    const confirm=Boolean(node.type==='submit' && (node.form || node instanceof HTMLInputElement) || node.matches('[formaction]'));
     return {role,label:label || 'Search',action,state,confirm};
   }
   const uiIdentity = item => JSON.stringify([item.identity,uiControl(item),item.node.href,

@@ -59,6 +59,23 @@ func allowedApp(a *liveApp, p store.ComputerPreferences) bool {
 	return p.Allowed[a.app.Key]
 }
 
+func (l *liveSession) checkActivation(ctx context.Context, a *liveApp) error {
+	p, err := l.DB.ComputerPreferences(ctx)
+	if err != nil {
+		return err
+	}
+	if !allowedApp(a, p) {
+		return native.ErrRevoked
+	}
+	if a.app.Key == "other" {
+		checked, err := native.CustomApplication(a.app.Path)
+		if err != nil || checked != a.app {
+			return native.ErrApplication
+		}
+	}
+	return nil
+}
+
 func (l *liveSession) discover(ctx context.Context) error {
 	l.mu.Lock()
 	l.epoch = l.t.epoch
@@ -101,15 +118,24 @@ func (l *liveSession) preview(r Request) string {
 	return fmt.Sprintf("Cho phép Kabin mở và chuyển giữa các ứng dụng trong lượt này?\n%s\n\n%s\n\nKabin chuyển tên ứng dụng, nhãn và trạng thái điều khiển tới %s để chọn thao tác. Tối đa %d bước. Di chuột hoặc nhấn phím để tiếp quản.", strings.Join(names, ", "), r.Prompt, provider, maxLiveSteps)
 }
 
-// A takeover during the delay before the first decision invalidates the
-// original foreground hint. After explicit resume, rebuild it only if the
-// user-approved applications are unchanged. Never revive an old proposal.
+// On explicit resume, recheck grants. Only the first foreground hint may be
+// rebuilt. After a switch we must keep the exact bound window and document.
 func (l *liveSession) refreshBeforePlanning(ctx context.Context) (bool, error) {
 	l.mu.Lock()
-	changed := l.t.epoch != l.epoch
+	epoch := l.t.epoch
 	l.mu.Unlock()
-	if !changed || l.active != nil || l.launcher == nil {
+	if epoch == l.epoch {
 		return false, nil
+	}
+	if l.launcher == nil {
+		if l.active == nil {
+			return false, native.ErrChanged
+		}
+		if err := l.checkActivation(ctx, l.active); err != nil {
+			return false, err
+		}
+		l.epoch = epoch
+		return true, l.valid(ctx)
 	}
 	fresh := &liveSession{Service: l.Service, t: l.t, device: l.device, launcher: l.launcher}
 	if err := fresh.discover(ctx); err != nil {
@@ -123,16 +149,26 @@ func (l *liveSession) refreshBeforePlanning(ctx context.Context) (bool, error) {
 			return false, native.ErrRevoked
 		}
 	}
-	l.epoch, l.apps = fresh.epoch, fresh.apps
-	return true, nil
+	if l.active == nil {
+		l.apps = fresh.apps
+	}
+	l.epoch = epoch
+	return true, l.valid(ctx)
 }
 
-func (l *liveSession) valid(ctx context.Context) error {
+func (l *liveSession) running(ctx context.Context) error {
 	l.mu.Lock()
 	current := l.t.Phase == "running" && l.t.epoch == l.epoch
 	l.mu.Unlock()
 	if !current || ctx.Err() != nil || l.t.ctx.Err() != nil {
 		return context.Canceled
+	}
+	return nil
+}
+
+func (l *liveSession) valid(ctx context.Context) error {
+	if err := l.running(ctx); err != nil {
+		return err
 	}
 	if l.active == nil {
 		return nil
@@ -142,6 +178,42 @@ func (l *liveSession) valid(ctx context.Context) error {
 		return native.ErrChanged
 	}
 	return nil
+}
+
+// An approval temporarily puts Chat in front. Return only to the previously
+// approved process. Keep the original DOM binding or native surface, which
+// must still validate its window, document and control before any input.
+func (l *liveSession) approveTarget(preview string) error {
+	if err := l.liveApproval(l.t, preview, l.epoch); err != nil {
+		return err
+	}
+	if l.Compact == nil || l.launcher == nil {
+		return nil
+	}
+	a := l.active
+	return l.step(l.t, native.CursorHidden, "Kiểm tra lại · "+a.source, func(ctx context.Context) error {
+		if err := l.running(ctx); err != nil {
+			return err
+		}
+		if !a.app.Matches(a.window) || a.surface == nil {
+			return native.ErrChanged
+		}
+		if err := l.checkActivation(ctx, a); err != nil {
+			return err
+		}
+		if now, err := l.device.Foreground(ctx); err == nil && now == a.window {
+			return l.running(ctx)
+		}
+		if err := l.effect(l.t, ctx, "ui_switch", func() error {
+			if err := l.running(ctx); err != nil {
+				return err
+			}
+			return l.launcher.Activate(ctx, a.app, a.window)
+		}); err != nil {
+			return err
+		}
+		return l.valid(ctx)
+	})
 }
 
 func (l *liveSession) bind(ctx context.Context, a *liveApp) error {
@@ -210,20 +282,10 @@ func (l *liveSession) switchTo(a *liveApp) error {
 		if e := l.valid(ctx); e != nil {
 			return e
 		}
-		p, e := l.DB.ComputerPreferences(ctx)
-		if e != nil {
+		if e := l.checkActivation(ctx, a); e != nil {
 			return e
 		}
-		if !allowedApp(a, p) {
-			return native.ErrRevoked
-		}
-		if a.app.Key == "other" {
-			checked, err := native.CustomApplication(a.app.Path)
-			if err != nil || checked != a.app {
-				return native.ErrApplication
-			}
-		}
-		if e = l.effect(l.t, ctx, "ui_switch", func() error {
+		if e := l.effect(l.t, ctx, "ui_switch", func() error {
 			if e := l.valid(ctx); e != nil {
 				return e
 			}
@@ -243,7 +305,7 @@ func (l *liveSession) switchTo(a *liveApp) error {
 		return err
 	}
 	if first && a.app.Key == "chrome" && !a.noPage {
-		return l.liveApproval(l.t, "Cho phép đọc và điều khiển tab này trong cùng yêu cầu?\n"+a.source, l.epoch)
+		return l.approveTarget("Cho phép đọc và điều khiển tab này trong cùng yêu cầu?\n" + a.source)
 	}
 	return nil
 }
@@ -279,13 +341,21 @@ func (l *liveSession) observation(controls []uicontrol.Control, history []string
 
 func (a *liveApp) remember(items []uiItem) {
 	a.last = nil
-	for _, item := range items {
-		if item.State == "" && item.Role != "status" && item.Role != "heading" {
-			continue
-		}
-		a.last = append(a.last, a.app.Name+" · "+item.Label+" "+item.State)
-		if len(a.last) == 12 {
-			break
+	// Keep visible results ahead of navigation states in the bounded history.
+	for _, resultsFirst := range []bool{true, false} {
+		for _, item := range items {
+			result := item.Role == "heading" || item.Role == "status"
+			if result != resultsFirst || !result && item.State == "" {
+				continue
+			}
+			line := a.app.Name + " · " + item.Label
+			if item.State != "" {
+				line += " " + item.State
+			}
+			a.last = append(a.last, line)
+			if len(a.last) == 12 {
+				return
+			}
 		}
 	}
 }

@@ -19,9 +19,17 @@ import (
 var ErrProfile = errors.New("Không xác minh được phiên ACP giới hạn công cụ. Kabin đã dừng lượt tự động.")
 var ErrSelection = errors.New("Chọn Codex, model gpt-6.2-sol và mức medium cho Computer Use trên máy đã kiểm định.")
 
-// Codex CLI 0.178.0-alpha.5. New builds, platforms and models require
-// independent sandbox, provider and protocol trials. Text only.
-const codexDigest = "3b5d27fa797887349bf144e55dfcd1529edb0aee72f073d0f0ec1afacc7a8b56"
+// Only admit exact CLI builds after sandbox, provider and protocol trials.
+func supportedCodexDigest(digest string) bool {
+	switch digest {
+	case "3b5d27fa797887349bf144e55dfcd1529edb0aee72f073d0f0ec1afacc7a8b56": // 0.178.0-alpha.5
+		return true
+	case "226621cc5defa64283db7e38f9dca4ce3a83fc0502101b30a6f17a95eef19991": // 0.179.0-alpha.5.1
+		return true
+	default:
+		return false
+	}
+}
 
 func verifiedCLI(m *drivers.Manager) (drivers.AgentCommand, error) {
 	var empty drivers.AgentCommand
@@ -46,7 +54,7 @@ func verifiedCLI(m *drivers.Manager) (drivers.AgentCommand, error) {
 		return empty, ErrProfile
 	}
 	hash := sha256.New()
-	if _, e = io.Copy(hash, f); e != nil || fmt.Sprintf("%x", hash.Sum(nil)) != codexDigest {
+	if _, e = io.Copy(hash, f); e != nil || !supportedCodexDigest(fmt.Sprintf("%x", hash.Sum(nil))) {
 		return empty, ErrProfile
 	}
 	return drivers.AgentCommand{Program: path}, nil

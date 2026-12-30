@@ -63,7 +63,7 @@ static KabinScreenBridge *active;
 - (void)resize:(CGFloat)height compact:(BOOL)compact split:(BOOL)split {
     NSRect bounds = (self.panel.screen ?: NSScreen.mainScreen).visibleFrame;
     NSRect old = self.panel.frame;
-    CGFloat w = compact ? 56 : MIN(split ? 1040 : 596, bounds.size.width - 24);
+    CGFloat w = compact ? 56 : MIN(split ? 1006 : 596, bounds.size.width - 24);
     // The first layout after expansion still uses the 56pt icon viewport.
     if (!compact && old.size.width == 56 && self.expandedHeight > 0)
         height = self.expandedHeight;
@@ -79,7 +79,7 @@ static KabinScreenBridge *active;
     CGFloat y = MIN(MAX(NSMaxY(old)-h,NSMinY(bounds)),NSMaxY(bounds)-h);
 
     [self.panel setFrame:NSMakeRect(x,y,w,h) display:YES];
-    self.web.layer.cornerRadius = compact ? 28 : 20;
+    self.web.layer.cornerRadius = compact ? 0 : 20;
     [self.panel invalidateShadow];
     if (!self.panel.visible) {
         if (NSApp.hidden) [NSApp unhideWithoutActivation];

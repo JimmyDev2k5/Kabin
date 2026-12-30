@@ -25,7 +25,10 @@ const api = {
 };
 Object.assign(window, {
   go: { main: { App: api } },
-  runtime: { ClipboardSetText: (text: string) => sendPanel('copy', { text }) },
+  runtime: {
+    ClipboardSetText: (text: string) => sendPanel('copy', { text }),
+    BrowserOpenURL: (url: string) => sendPanel('openLink', { args: [url] }),
+  },
 });
 async function run() {
   const selection: FloatingSelection = JSON.parse(await sendPanel('ready'));

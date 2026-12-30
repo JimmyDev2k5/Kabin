@@ -68,10 +68,7 @@ func ensureBrowserTurn(ctx context.Context, tx *sql.Tx, convID, taskID, host, pr
 	err := tx.QueryRowContext(ctx, `SELECT id FROM conversations WHERE id = ?`, conversationID).Scan(&existingConv)
 	if err == sql.ErrNoRows {
 		ids, _ := json.Marshal([]string{cliID})
-		title := host
-		if title == "" {
-			title = "Browser Chat"
-		}
+		title := browserSessionTitle(host, prompt)
 		if err := insertConversation(ctx, tx, ConversationRecord{
 			ID: conversationID, ProjectID: "", Title: title, Mode: "single",
 			CLIIDsJSON: string(ids), CapabilityPreset: "ask_all", Status: "active", CreatedAt: now, UpdatedAt: now,

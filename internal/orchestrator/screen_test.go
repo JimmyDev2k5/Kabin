@@ -45,6 +45,7 @@ while IFS= read -r msg; do
  *'"session/prompt"'*)
  case "$msg" in *'` + data + `'*) ;; *) exit 2;; esac
  case "$msg" in *"Compare all"*) case "$msg" in *Screen-2.png*Screen-3.png*) ;; *) exit 4;; esac ;; esac
+ case "$msg" in *KABIN_TITLE*) printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"KABIN_TITLE: Weekly order totals\n"}}}}';; esac
  echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Received crop."}}}}'
  payload='{"stopReason":"end_turn"}' ;;
  *) exit 3 ;;
@@ -116,6 +117,10 @@ done
 					t.Fatalf("timeout %+v", page)
 				}
 				time.Sleep(20 * time.Millisecond)
+			}
+			convs, err := db.ListConversations(ctx, "")
+			if err != nil || len(convs) != 1 || convs[0].Title != "Weekly order totals" {
+				t.Fatalf("title: %+v, %v", convs, err)
 			}
 			used, e := db.ScreenUsage(ctx)
 			count := 1

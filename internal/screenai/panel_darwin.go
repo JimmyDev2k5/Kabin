@@ -2,7 +2,7 @@ package screenai
 
 /*
 #cgo CFLAGS: -fblocks
-#cgo LDFLAGS: -framework Cocoa -framework WebKit
+#cgo LDFLAGS: -framework Cocoa -framework WebKit -framework ScreenCaptureKit
 #include <stdlib.h>
 int kabinPanel(const char *payload);
 int kabinCapturePanel(int hiding);

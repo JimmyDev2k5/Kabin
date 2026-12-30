@@ -43,6 +43,7 @@ type App struct {
 	captureMu    sync.Mutex
 	screenLimit  int64
 	suggestions  *suggestionJob
+	guideJob     *suggestionJob
 	computer     *computeruse.Service
 	desktopAgent helper.Device
 	publisher    *os.File
@@ -152,6 +153,7 @@ func resolveSTTDir() string {
 
 func (a *App) shutdown(_ context.Context) {
 	a.CancelScreenSuggestions("")
+	a.CancelVisualGuide("")
 	if a.publisher != nil {
 		defer a.publisher.Close()
 	}

@@ -22,6 +22,10 @@ export function CancelScreenSuggestions(arg1) {
   return window['go']['main']['App']['CancelScreenSuggestions'](arg1);
 }
 
+export function CancelVisualGuide(arg1) {
+  return window['go']['main']['App']['CancelVisualGuide'](arg1);
+}
+
 export function CaptureRegion() {
   return window['go']['main']['App']['CaptureRegion']();
 }
@@ -192,6 +196,14 @@ export function SaveChatHTML(arg1) {
 
 export function ScreenStorage() {
   return window['go']['main']['App']['ScreenStorage']();
+}
+
+export function VisualGuideQuestion(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['VisualGuideQuestion'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function VisualGuideStep(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['App']['VisualGuideStep'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
 export function ScreenSuggestions(arg1, arg2, arg3, arg4, arg5) {

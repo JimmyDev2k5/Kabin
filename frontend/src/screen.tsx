@@ -16,6 +16,9 @@ const forward =
   };
 const api = {
   CaptureRegion: forward('CaptureRegion'),
+  VisualGuideQuestion: forward('VisualGuideQuestion'),
+  VisualGuideStep: forward('VisualGuideStep'),
+  CancelVisualGuide: forward('CancelVisualGuide'),
   ScreenStorage: forward('ScreenStorage'),
   ScreenSuggestions: forward('ScreenSuggestions'),
   CancelScreenSuggestions: forward('CancelScreenSuggestions'),

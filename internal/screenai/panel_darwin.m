@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#import "guide_darwin.h"
 
 // A non-activating panel keeps the source application in front of the workspace.
 @interface KabinScreenWindow : NSPanel
@@ -42,6 +43,8 @@ static WKWebView *workspaceView(NSView *view) {
 @property(retain) WKWebView *host;
 @property(copy) NSString *payload;
 @property BOOL ready;
+@property BOOL guiding;
+@property(retain) KabinVisualGuide *guide;
 @property CGFloat expandedHeight;
 @end
 static KabinScreenBridge *active;
@@ -50,6 +53,7 @@ static KabinScreenBridge *active;
 - (void)finish {
     if (active != self) return;
     active = nil;
+    [self.guide stop]; self.guide=nil;
     [self.panel orderOut:nil];
     self.web.navigationDelegate = nil;
     [self.web.configuration.userContentController removeScriptMessageHandlerForName:@"screen" contentWorld:WKContentWorld.pageWorld];
@@ -60,7 +64,7 @@ static KabinScreenBridge *active;
     self.payload = nil;
     [self autorelease];
 }
-- (void)resize:(CGFloat)height compact:(BOOL)compact split:(BOOL)split {
+- (void)resize:(CGFloat)height compact:(BOOL)compact split:(BOOL)split guide:(BOOL)guide {
     NSRect bounds = (self.panel.screen ?: NSScreen.mainScreen).visibleFrame;
     NSRect old = self.panel.frame;
     CGFloat w = compact ? 56 : MIN(split ? 1006 : 596, bounds.size.width - 24);
@@ -69,18 +73,26 @@ static KabinScreenBridge *active;
         height = self.expandedHeight;
     if (!compact) self.expandedHeight = height;
     CGFloat h = compact ? 56 : MIN(MAX(height, 110), bounds.size.height - 24);
+    if (!compact && guide) w = MIN(split ? 878 : 386, bounds.size.width - 24);
     // Keep the selection anchored as the answer opens when there is room.
-    CGFloat origin = old.size.width <= 56 || compact ? NSMaxX(old)-w : NSMinX(old);
+    CGFloat origin = old.size.width <= 56 || compact || guide ? NSMaxX(old)-w : NSMinX(old);
     CGFloat x = MIN(MAX(origin, NSMinX(bounds)+12),NSMaxX(bounds)-w-12);
     // A split first renders in the narrow web view. Keep the current height
     // until ResizeObserver reports the new two-column layout.
-    if (!compact && old.size.width > 100 && w != old.size.width)
+    if (!guide && !self.guiding && !compact && old.size.width > 100 && w != old.size.width)
         h = MIN(old.size.height, bounds.size.height - 24);
     CGFloat y = MIN(MAX(NSMaxY(old)-h,NSMinY(bounds)),NSMaxY(bounds)-h);
 
+    if (guide && !self.guiding) {
+        x=NSMaxX(bounds)-w-12; y=NSMinY(bounds)+12;
+    } else if (guide) {
+        y=MIN(MAX(NSMinY(old),NSMinY(bounds)),NSMaxY(bounds)-h);
+    }
+    self.guiding=guide;
     [self.panel setFrame:NSMakeRect(x,y,w,h) display:YES];
     self.web.layer.cornerRadius = compact ? 0 : 20;
     [self.panel invalidateShadow];
+    [self.guide avoidTarget];
     if (!self.panel.visible) {
         if (NSApp.hidden) [NSApp unhideWithoutActivation];
         [self.panel orderFrontRegardless];
@@ -101,8 +113,11 @@ static KabinScreenBridge *active;
     } else if ([op isEqual:@"close"]) {
         reply(@YES,nil); [self finish];
     } else if ([op isEqual:@"size"]) {
-        [self resize:[body[@"height"] doubleValue] compact:[body[@"compact"] boolValue] split:[body[@"split"] boolValue]];
+        [self resize:[body[@"height"] doubleValue] compact:[body[@"compact"] boolValue] split:[body[@"split"] boolValue] guide:[body[@"guide"] boolValue]];
         reply(@YES,nil);
+    } else if ([op hasPrefix:@"guide."]) {
+        if (!self.guide) self.guide=[[[KabinVisualGuide alloc] initWithPanel:self.panel] autorelease];
+        [self.guide handle:body reply:reply];
     } else if ([op isEqual:@"copy"] && [body[@"text"] isKindOfClass:NSString.class]) {
         [NSPasteboard.generalPasteboard clearContents];
         reply(@([NSPasteboard.generalPasteboard setString:body[@"text"] forType:NSPasteboardTypeString]),nil);

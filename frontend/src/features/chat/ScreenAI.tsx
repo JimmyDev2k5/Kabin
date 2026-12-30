@@ -1,3 +1,5 @@
+import { VisualGuide } from './VisualGuide';
+import type { GuideAPI } from './guideSession';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -14,6 +16,7 @@ import {
   Copy,
   MessageCircle,
   ScanLine,
+  ScanEye,
   ListChecks,
   Clock3,
   PenLine,
@@ -63,7 +66,7 @@ function suggestionIcon(text: string) {
   if (/code|lỗi|debug|fix/i.test(text)) return CodeXml;
   return Sparkles;
 }
-export interface Bridge {
+export interface Bridge extends GuideAPI {
   OpenScreenPanel?(payload: string): Promise<boolean>;
   ShowScreenWorkspace?(): Promise<void>;
   SaveChatHTML?(source: string): Promise<void>;
@@ -167,6 +170,7 @@ export function ScreenPanel({
   const savedCount = useRef(0);
   const data = captures[selected];
   const [target, setTarget] = useState<Target>();
+  const [guide, setGuide] = useState(false);
   const [draft, setDraft] = useState('');
   const [choices, setChoices] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -292,6 +296,9 @@ export function ScreenPanel({
         case 'ScreenStorage':
         case 'ScreenSuggestions':
         case 'CancelScreenSuggestions':
+        case 'VisualGuideQuestion':
+        case 'VisualGuideStep':
+        case 'CancelVisualGuide':
         case 'SendPrompt':
         case 'GetChatHistory':
         case 'SaveChatHTML': {
@@ -307,6 +314,7 @@ export function ScreenPanel({
       }
     };
     const ended = () => {
+      void api.CancelVisualGuide?.('').catch(() => {});
       pendingPanel.current = undefined;
       setDetached(false);
     };
@@ -327,7 +335,7 @@ export function ScreenPanel({
   }, [api, refresh, floating]);
   const showAnswer = !minimized && (messages.length > 0 || busy || !!error);
   useEffect(() => {
-    if (!sendPanel || view !== 'ask') return;
+    if (!sendPanel || guide || view !== 'ask') return;
     const layout = dialog.current?.querySelector<HTMLElement>('.sa-layout');
     if (!layout) return;
     const report = () =>
@@ -340,8 +348,9 @@ export function ScreenPanel({
     observer.observe(layout);
     report();
     return () => observer.disconnect();
-  }, [sendPanel, view, folded, showAnswer]);
+  }, [sendPanel, view, folded, showAnswer, guide]);
   function close() {
+    setGuide(false);
     setFolded(false);
     setCopied(false);
     setMinimized(false);
@@ -668,6 +677,17 @@ export function ScreenPanel({
       }
     }
   }
+  function beginGuide() {
+    if (!floating || !sendPanel || busy || capturing) return;
+    cancel.current();
+    setLoading(false);
+    setGuide(true);
+  }
+  function leaveGuide() {
+    setGuide(false);
+    setFolded(false);
+    setTimeout(() => input.current?.focus(), 100);
+  }
   const lastAnswer = messages[messages.length - 1]?.a;
   async function copyAnswer() {
     if (!lastAnswer) return;
@@ -720,8 +740,9 @@ export function ScreenPanel({
           className={view === 'ask' ? 'sa-dialog sa-stage' : 'sa-dialog sa-preferences'}
           data-view={view}
           data-folded={folded}
+          data-guide={guide}
           onKeyDown={(event) => {
-            if (view === 'ask' && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+            if (!guide && view === 'ask' && event.key === 'Escape' && !event.nativeEvent.isComposing) {
               event.stopPropagation();
               setFolded(true);
             }
@@ -1097,7 +1118,18 @@ export function ScreenPanel({
               )}
             </>
           )}
-          {view === 'ask' && (
+          {view === 'ask' && guide && sendPanel && target && (
+            <VisualGuide
+              api={api}
+              panel={sendPanel}
+              vi={vi}
+              target={target}
+              initial={draft.trim() || messages[messages.length - 1]?.q || ''}
+              close={close}
+              back={leaveGuide}
+            />
+          )}
+          {view === 'ask' && !guide && (
             <div className="sa-layout" data-split={showAnswer && !folded}>
               <div className="sa-close">
                 {' '}
@@ -1144,6 +1176,11 @@ export function ScreenPanel({
                 </div>
                 <div className="sa-bar">
                   <div className="sa-gallery">
+                    {floating && sendPanel && (
+                      <button type="button" className="vg-launch" disabled={busy || capturing} onClick={beginGuide}>
+                        <ScanEye size={16} /> Visual Guide
+                      </button>
+                    )}
                     {captures.length > 1 &&
                       captures.map((img, i) => (
                         <button

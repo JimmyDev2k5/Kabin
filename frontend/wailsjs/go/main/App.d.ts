@@ -20,6 +20,8 @@ export function CancelRun(arg1:string):Promise<void>;
 
 export function CancelScreenSuggestions(arg1:string):Promise<void>;
 
+export function CancelVisualGuide(arg1:string):Promise<void>;
+
 export function CaptureRegion():Promise<string>;
 
 export function ChooseScreenImage():Promise<string>;
@@ -105,6 +107,10 @@ export function ScreenImages():Promise<Array<store.ScreenImage>>;
 export function SaveChatHTML(arg1:string):Promise<void>;
 
 export function ScreenStorage():Promise<number>;
+
+export function VisualGuideQuestion(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string):Promise<string>;
+
+export function VisualGuideStep(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string):Promise<Record<string, any>>;
 
 export function ScreenSuggestions(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<Array<string>>;
 

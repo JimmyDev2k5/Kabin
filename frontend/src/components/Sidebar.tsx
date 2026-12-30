@@ -28,7 +28,7 @@ function sessionMetaIcon(conversation: ConversationRecord): IconName {
   } catch {
     // Ignore malformed CLI list.
   }
-  if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(conversation.title.trim())) return 'globe';
+  if (/(?:^| · )[a-z0-9.-]+\.[a-z]{2,}(:\d+)?$/i.test(conversation.title.trim())) return 'globe';
   if (conversation.agentProfile || (conversation.cliIdsJson && conversation.cliIdsJson !== '[]')) return 'bot';
   return 'message';
 }

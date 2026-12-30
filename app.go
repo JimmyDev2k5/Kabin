@@ -386,6 +386,8 @@ func (a *App) ListConversations(projectID string) ([]store.ConversationRecord, e
 	if err != nil {
 		return nil, err
 	}
+	// Keep the saved titles available if a legacy history cannot be read.
+	_ = a.store.SessionLabels(a.ctx, conversations)
 	for i := range conversations {
 		conv := &conversations[i]
 		conv.CanContinue = conv.Status == "active" && a.coord != nil

@@ -94,9 +94,24 @@ func (c *Coordinator) screenAnswer(ctx context.Context, convID, runID, cli strin
 	if err != nil {
 		return err
 	}
+	if req.ConversationID == "" {
+		language := "the language of the question"
+		if req.Locale == "vi" {
+			language = "Vietnamese"
+		}
+		prompt = "Start with one line KABIN_TITLE: followed by a specific 3-7 word chat title in " + language + " based on the visible subject and task. Avoid generic questions, URLs and sensitive details. On the next line give the requested answer.\n" + prompt
+	}
 	reply, err := c.ScreenText(ctx, cli, req.Selections[cli], prompt, images...)
 	if err != nil {
 		return err
+	}
+	if req.ConversationID == "" {
+		if title, body, ok := splitScreenTitle(reply); ok {
+			reply = body
+			if c.store.SetScreenTitle(ctx, convID, fallbackConversationTitle(req.Prompt, nil), title) {
+				c.batcher.EmitConversationTitleChanged("")
+			}
+		}
 	}
 	data, _ := json.Marshal(map[string]any{"sessionUpdate": "agent_message_chunk", "content": acp.ContentBlock{Type: "text", Text: reply}})
 	stream("acp_update", string(data))
@@ -116,4 +131,13 @@ func checkScreenRequest(req SendPromptReq) error {
 		}
 	}
 	return nil
+}
+
+func splitScreenTitle(reply string) (string, string, bool) {
+	first, answer, ok := strings.Cut(reply, "\n")
+	title, marked := strings.CutPrefix(strings.TrimSpace(first), "KABIN_TITLE:")
+	if !ok || !marked || strings.TrimSpace(answer) == "" {
+		return "", reply, false
+	}
+	return strings.Trim(title, " \"“”"), strings.TrimSpace(answer), true
 }

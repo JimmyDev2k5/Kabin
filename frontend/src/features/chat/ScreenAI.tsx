@@ -84,6 +84,7 @@ export interface Bridge {
 type Desktop = {
   go?: { main?: { App?: Bridge } };
   runtime?: {
+    BrowserOpenURL?(url: string): void;
     EventsOn?(event: string, cb: (png?: string, issue?: string) => void): () => void;
   };
 };
@@ -281,6 +282,12 @@ export function ScreenPanel({
         return true;
       }
       switch (op) {
+        case 'openLink': {
+          const href = args[0];
+          if (typeof href !== 'string' || !/^https?:\/\//i.test(href)) return false;
+          runtime?.BrowserOpenURL?.(new URL(href).href);
+          return true;
+        }
         case 'CaptureRegion':
         case 'ScreenStorage':
         case 'ScreenSuggestions':
@@ -1242,7 +1249,7 @@ export function ScreenPanel({
                         <div className="sa-question">{m.q}</div>
                         {m.a && (
                           <div className="sa-text">
-                            <ChatMarkdown text={m.a} />
+                            <ChatMarkdown text={m.a} compactLinks />
                           </div>
                         )}
                       </div>

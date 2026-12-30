@@ -106,7 +106,7 @@ export function AgentReply({ reply, turn, name, live, permissions, onPermission,
           <Icon name="sparkles" />{t('chatAnswer')}
         </h2>}
         <div className="chat-answer" data-streaming={phase === 'chatWriting'}>
-          <ChatMarkdown text={active ? deferredText : text} />
+          <ChatMarkdown text={active ? deferredText : text} compactLinks={!active} />
         </div>
       </>}
       {!!files.length && <div className="chat-generated-files">

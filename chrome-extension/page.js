@@ -58,7 +58,7 @@
     }
     .layer::backdrop { background:transparent; pointer-events:none }
     .cursor { position:absolute; width:0; height:0 }
-    .arrow { display:none; width:23px; height:25px; filter:drop-shadow(0 2px 3px #26134a66) }
+    .arrow { display:none; position:absolute; left:-2px; top:-2px; width:24px; height:26px; filter:drop-shadow(0 1.5px 2px #21144355) }
     .moving .arrow, .hover .arrow { display:block }
     .moving .marker, .hover .marker { display:none }
     .moving .badge { opacity:0; transition:none }
@@ -192,7 +192,6 @@
   let thinkAfterRead = false;
   let actionUntil = 0;
   let readStarted;
-  let arrowPath;
 
   const clean = (text, size) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, size);
   const label = (node) => clean(node.getAttribute('aria-label') ||
@@ -459,15 +458,16 @@
       const shadow = pointer.attachShadow({ mode: 'closed' });
       shadow.adoptedStyleSheets = [cursorStyles];
       const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      arrowPath = document.createElementNS(arrow.namespaceURI, 'path');
+      const arrowPath = document.createElementNS(arrow.namespaceURI, 'path');
       badge = document.createElement('span');
       caption = document.createElement('span');
       symbol = document.createElementNS(arrow.namespaceURI, 'svg');
       arrow.setAttribute('viewBox', '0 0 24 26');
       arrow.setAttribute('class', 'arrow');
-      arrowPath.setAttribute('d', 'M2 2l20 12-9 1-4 9L2 2Z');
+      arrowPath.setAttribute('d', 'M2 2L21 13Q22.6 14.5 20.6 14.8L14.2 15.5L17.5 21.5Q18 22.5 17 23L14.7 24.2Q13.7 24.7 13.2 23.7L10 17.6L6 22.4Q4.5 24 4.2 21.8Z');
+      arrowPath.setAttribute('fill', '#6c50ee');
       arrowPath.setAttribute('stroke', '#fff');
-      arrowPath.setAttribute('stroke-width', '2');
+      arrowPath.setAttribute('stroke-width', '1.8');
       arrowPath.setAttribute('stroke-linejoin', 'round');
       arrow.append(arrowPath);
       symbol.setAttribute('viewBox', '0 0 24 24');
@@ -499,7 +499,6 @@
         if (classes) path.setAttribute('class', classes);
         return path;
       }));
-      arrowPath.setAttribute('fill', color);
     }
     cursor.classList.toggle('pressing', stage === 'click' || stage === 'select');
     marker.style.left = Math.max(2 - x, Math.min(-16, innerWidth - x - 34)) + 'px';

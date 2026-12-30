@@ -216,14 +216,17 @@ func (s *Service) interact(t *task, r Request) (string, error) {
 		}
 		var a Proposal
 		err = s.step(t, native.CursorThink, "AI · Chọn thao tác tiếp theo", func(ctx context.Context) error {
-			if len(history) == 0 {
-				changed, err := l.refreshBeforePlanning(ctx)
-				if err != nil {
-					return err
+			changed, err := l.refreshBeforePlanning(ctx)
+			if err != nil {
+				return err
+			}
+			if changed {
+				if l.active != nil {
+					if err := readAfterFocus(ctx); err != nil {
+						return err
+					}
 				}
-				if changed {
-					o, choices, switches = l.observation(controls, history)
-				}
+				o, choices, switches = l.observation(controls, history)
 			}
 			if e := valid(ctx); e != nil {
 				return e
@@ -293,7 +296,7 @@ func (s *Service) interact(t *task, r Request) (string, error) {
 			if c.Action == "fill" {
 				preview += "\nNội dung có thể được gửi ngay khi nhập.\n\n" + a.Text
 			}
-			if err = s.liveApproval(t, preview, l.epoch); err != nil {
+			if err = l.approveTarget(preview); err != nil {
 				return "", err
 			}
 		}

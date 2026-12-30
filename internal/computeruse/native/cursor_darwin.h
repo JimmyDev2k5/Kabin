@@ -6,11 +6,14 @@ static NSInteger phase;
 static NSPoint tip;
 static NSButton *resumeButton, *stopButton;
 
-static NSColor *cursorColor(void) {
-    unsigned rgb = 0x5634a1;
-    if (phase==Opening || phase==Filling) rgb=0x204eaa;
-    if (phase==Reading || phase==Clicking || phase==Checking) rgb=0x05675a;
+static NSColor *cursorRGB(unsigned rgb) {
     return [NSColor colorWithSRGBRed:(rgb>>16)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
+}
+
+static NSColor *cursorAccent(void) {
+    if (phase==Opening || phase==Filling) return cursorRGB(0x8aceff);
+    if (phase==Reading || phase==Clicking || phase==Checking) return cursorRGB(0x72e4cd);
+    return cursorRGB(0xc0acff);
 }
 
 static NSString *caption(void) {
@@ -27,14 +30,25 @@ static NSDictionary *typeStyle(CGFloat weight) {
 -(BOOL)isFlipped { return YES; }
 -(void)drawRect:(NSRect)dirty {
     NSBezierPath *path=[NSBezierPath bezierPath];
+    // The tip is the anchor on every phase. A short stem keeps the
+    // silhouette distinct from the user's arrow on both light and dark UI.
     [path moveToPoint:NSMakePoint(2,2)];
-    [path lineToPoint:NSMakePoint(22,14)];
-    [path lineToPoint:NSMakePoint(13,15)];
-    [path lineToPoint:NSMakePoint(9,24)];
+    [path lineToPoint:NSMakePoint(21,13)];
+    [path curveToPoint:NSMakePoint(20.6,14.8) controlPoint1:NSMakePoint(22,13.6) controlPoint2:NSMakePoint(21.8,14.7)];
+    [path lineToPoint:NSMakePoint(14.2,15.5)];
+    [path lineToPoint:NSMakePoint(17.5,21.5)];
+    [path curveToPoint:NSMakePoint(17,23) controlPoint1:NSMakePoint(17.8,22.1) controlPoint2:NSMakePoint(17.6,22.7)];
+    [path lineToPoint:NSMakePoint(14.7,24.2)];
+    [path curveToPoint:NSMakePoint(13.2,23.7) controlPoint1:NSMakePoint(14.1,24.5) controlPoint2:NSMakePoint(13.5,24.3)];
+    [path lineToPoint:NSMakePoint(10,17.6)];
+    [path lineToPoint:NSMakePoint(6,22.4)];
+    [path curveToPoint:NSMakePoint(4.2,21.8) controlPoint1:NSMakePoint(5.4,23.2) controlPoint2:NSMakePoint(4.3,23)];
     [path closePath];
     path.lineJoinStyle=NSLineJoinStyleRound;
-    path.lineWidth=2;
-    [cursorColor() setFill]; [path fill];
+    path.lineWidth=1.8;
+    NSGradient *fill=[[NSGradient alloc] initWithStartingColor:cursorRGB(0x9472ff) endingColor:cursorRGB(0x5035dd)];
+    [fill drawInBezierPath:path angle:65];
+    [fill release];
     [NSColor.whiteColor setStroke]; [path stroke];
 }
 @end
@@ -45,24 +59,25 @@ static NSDictionary *typeStyle(CGFloat weight) {
 -(void)drawRect:(NSRect)dirty {
     NSRect r=NSInsetRect(self.bounds,0.5,0.5);
     NSBezierPath *pill=[NSBezierPath bezierPathWithRoundedRect:r xRadius:15 yRadius:15];
-    NSColor *tone=cursorColor();
-    NSGradient *gradient=[[NSGradient alloc] initWithStartingColor:[tone blendedColorWithFraction:0.12 ofColor:NSColor.whiteColor] endingColor:tone];
+    NSColor *tone=cursorRGB(0x191929);
+    NSGradient *gradient=[[NSGradient alloc] initWithStartingColor:[tone blendedColorWithFraction:0.14 ofColor:cursorRGB(0x9584f7)] endingColor:tone];
     [gradient drawInBezierPath:pill angle:-25]; [gradient release];
-    [[NSColor.whiteColor colorWithAlphaComponent:0.36] setStroke]; [pill stroke];
+    [[NSColor.whiteColor colorWithAlphaComponent:0.28] setStroke]; [pill stroke];
     [@"Kabin" drawAtPoint:NSMakePoint(11,8) withAttributes:typeStyle(NSFontWeightBold)];
-    [[NSColor.whiteColor colorWithAlphaComponent:0.42] setFill];
+    [[NSColor.whiteColor colorWithAlphaComponent:0.21] setFill];
     NSRectFill(NSMakeRect(52,8,1,15));
     if (phase==Paused) return;
     NSString *name=@[@"", @"ellipsis.bubble", @"arrow.up.forward", @"eye", @"text.cursor", @"hand.tap", @"checkmark.circle"][phase];
     NSImage *icon=[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
     if (icon) {
-        NSImage *white=[NSImage imageWithSize:NSMakeSize(16,16) flipped:NO drawingHandler:^BOOL(NSRect rect){
+        NSColor *accent=cursorAccent();
+        NSImage *tinted=[NSImage imageWithSize:NSMakeSize(16,16) flipped:NO drawingHandler:^BOOL(NSRect rect){
             [icon drawInRect:rect];
-            [NSColor.whiteColor setFill];
+            [accent setFill];
             NSRectFillUsingOperation(rect,NSCompositingOperationSourceIn);
             return YES;
         }];
-        [white drawInRect:NSMakeRect(60,7,16,16)];
+        [tinted drawInRect:NSMakeRect(60,7,16,16)];
     }
     [caption() drawAtPoint:NSMakePoint(81,8) withAttributes:typeStyle(NSFontWeightSemibold)];
 }
@@ -85,7 +100,7 @@ static NSButton *cursorButton(NSString *label,NSString *symbol,int action,NSRect
     NSButton *button=[NSButton buttonWithImage:icon target:bar action:@selector(act:)];
     button.frame=frame; button.bordered=NO; button.tag=action;
     button.toolTip=label; [button setAccessibilityLabel:label];
-    button.contentTintColor=NSColor.whiteColor;
+    button.contentTintColor=action==4 ? cursorRGB(0xff938f) : cursorAccent();
     if (action==3) {
         button.imagePosition=NSImageLeading;
         button.attributedTitle=[[[NSAttributedString alloc] initWithString:@" Tiếp tục" attributes:typeStyle(NSFontWeightSemibold)] autorelease];
@@ -95,7 +110,7 @@ static NSButton *cursorButton(NSString *label,NSString *symbol,int action,NSRect
 }
 
 static NSRect badgeBounds(NSPoint point, NSRect screen, CGFloat width) {
-    CGFloat x=point.x+16, y=point.y-55;
+    CGFloat x=point.x+19, y=point.y-54;
     if (x+width>NSMaxX(screen)-5) x=point.x-width-10;
     if (y<NSMinY(screen)+5) y=point.y+12;
     return NSMakeRect(MAX(NSMinX(screen)+5,MIN(x,NSMaxX(screen)-width-5)),
@@ -121,10 +136,14 @@ static void showCursor(NSPoint point, BOOL move) {
                     round(MAX(NSMinY(r)+25,MIN(point.y,NSMaxY(r)-3))));
     NSRect badge=badgeBounds(tip,r,configureBadge());
     NSRect pointer=NSMakeRect(tip.x-2,tip.y-24,24,26);
-    BOOL travel=move && arrow.visible && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    // Move the two panels together. Never tween a badge resize or animate
+    // across displays. Pause must leave only the actual controls visible.
+    BOOL travel=move && arrow.visible && arrow.screen==screen && phase!=Paused &&
+        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     if (travel) {
         [NSAnimationContext runAnimationGroup:^(NSAnimationContext *group) {
-            group.duration=0.15;
+            CGFloat distance=hypot(pointer.origin.x-arrow.frame.origin.x,pointer.origin.y-arrow.frame.origin.y);
+            group.duration=MIN(0.15,0.075+distance/8500);
             group.timingFunction=[CAMediaTimingFunction functionWithControlPoints:0.22 :0.8 :0.28 :1];
             [[arrow animator] setFrame:pointer display:YES];
             [[bar animator] setFrame:badge display:YES];
@@ -133,7 +152,8 @@ static void showCursor(NSPoint point, BOOL move) {
         [arrow setFrame:pointer display:YES];
         [bar setFrame:badge display:YES];
     }
-    [arrow orderFrontRegardless];
+    if (phase==Paused) [arrow orderOut:nil];
+    else [arrow orderFrontRegardless];
     [bar orderFrontRegardless];
 }
 
@@ -164,6 +184,7 @@ void cuUpdate(int stage){
     if (stage<Hidden || stage>Paused) return;
     onMain(^{
         if(!bar)return;
+        if (phase==stage) return;
         phase=stage;
         if(phase==Hidden){ [arrow orderOut:nil]; [bar orderOut:nil]; return; }
         showCursor(tip,NO);

@@ -78,6 +78,8 @@ export function AgentReply({ reply, turn, name, live, permissions, onPermission,
   else if (clarification) phase = 'awaitingClarification';
   else if (active) phase = currentTool ? 'chatUsingTool' : text ? 'chatWriting' : 'chatWorking';
   const access = reply.errorReason ? accessError[reply.errorReason] : undefined;
+  // Computer Use already provides the specific failure in its final message.
+  const hasComputerError = reply.agentId === turn.runId + '-computer' && !!text.trim();
   const errorText = access ?? (reply.errorReason === 'tool_failed' || noReplyAfterToolFailure ? 'chatToolFailedWithoutReply'
     : reply.errorReason === 'prompt_config' ? 'promptConfigFailed'
     : reply.errorReason === 'image_unsupported' ? 'attachmentImageUnsupported'
@@ -114,7 +116,7 @@ export function AgentReply({ reply, turn, name, live, permissions, onPermission,
         <AttachmentList files={files} label="chatGeneratedFiles"
           loadPreview={(index) => fetchGeneratedFile(turn.runId, reply.agentId, files[index].id)} />
       </div>}
-      {failed && <div className="chat-error-note">
+      {failed && !hasComputerError && <div className="chat-error-note">
         <span>{t(errorText)}</span>
         {access && access !== 'chatRateLimited' && <button type="button" className="cli-info" onClick={onManageAgents}>
           {t(access === 'chatSignInRequired' ? 'manageAgents' : 'chooseAnotherAgent')}

@@ -69,6 +69,10 @@ func (a *App) initComputer(dir string, g *control.Gate) {
 				native.YieldAfterMinimize()
 			} else {
 				runtime.WindowUnminimise(a.ctx)
+				// Deminiaturizing alone can leave the approval behind Chrome.
+				if goruntime.GOOS == "darwin" {
+					runtime.WindowShow(a.ctx)
+				}
 			}
 		}}
 	if a.browser != nil {

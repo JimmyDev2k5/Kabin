@@ -52,10 +52,10 @@ var actionBadges = [...]actionBadge{
 func pointerArt(scale float64, style cursorStyle) cursorImage {
 	if style.stage == travelling {
 		s := canvas(24, 26, scale)
-		s.poly(0x453480, 1, 2, 21, 14, 12, 15, 8, 23)
-		s.poly(0xffffff, 1, 1, 21, 13, 12, 14, 8, 22)
-		s.poly(0x445098, 3.5, 4, 16, 11.7, 10.5, 12.5, 8.2, 17)
-		return cursorImage{s.RGBA, screenPoint{int32(px(1, scale)), int32(px(1, scale))}}
+		s.poly(0x392873, 1, 2, 23, 14, 22, 16, 16, 17, 19, 23, 14, 26, 10, 20, 5, 25, 3, 24)
+		s.poly(0xffffff, 1, 1, 23, 13, 22, 15, 16, 16, 19, 22, 14, 25, 10, 19, 5, 24, 3, 23)
+		s.poly(0x6c50ee, 3, 4, 20, 13.5, 13, 14.5, 16.5, 21.5, 14.5, 22.5, 10.5, 16, 5, 21)
+		return cursorImage{s.RGBA, screenPoint{int32(px(2, scale)), int32(px(2, scale))}}
 	}
 	badge := actionBadges[style.stage]
 	x, y := 24, 24

@@ -139,3 +139,5 @@ svg.cu-mark {
   .cu-description { min-width: 140px; }
   .cu-actions { margin-left: auto; }
 }
+
+.cu-assist + .cu-assist { margin-top: 10px; }

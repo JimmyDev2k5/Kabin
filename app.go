@@ -45,6 +45,7 @@ type App struct {
 	suggestions  *suggestionJob
 	guideJob     *suggestionJob
 	computer     *computeruse.Service
+	miniStop     func()
 	desktopAgent helper.Device
 	publisher    *os.File
 	startupErr   error
@@ -124,6 +125,7 @@ func (a *App) startup(ctx context.Context) {
 			a.browser, _ = browseruse.NewDesktop(a.store, a.drivers, gate)
 		}
 		a.initComputer(dir, gate)
+		a.initMini()
 	}
 	a.stt = stt.NewService(resolveSTTDir())
 }
@@ -152,6 +154,9 @@ func resolveSTTDir() string {
 }
 
 func (a *App) shutdown(_ context.Context) {
+	if a.miniStop != nil {
+		a.miniStop()
+	}
 	a.CancelScreenSuggestions("")
 	a.CancelVisualGuide("")
 	if a.publisher != nil {

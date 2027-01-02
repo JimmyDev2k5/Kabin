@@ -25,6 +25,7 @@ type Snapshot struct {
 	Message      string `json:"message"`
 	Revision     int    `json:"revision"`
 	Running      bool   `json:"running"`
+	Mini         bool   `json:"mini,omitempty"`
 	Approval     string `json:"approval,omitempty"`
 	Preview      string `json:"preview,omitempty"`
 	Step         int    `json:"step"`
@@ -47,6 +48,9 @@ type Service struct {
 	task    *task
 }
 type task struct {
+	// Only the trusted, native input field can originate a Mini run.
+	// This is deliberately not a field of the Wails Request.
+	mini        func(Snapshot)
 	lastGesture int
 	planner     NextStep
 	autoCodex   bool
@@ -90,6 +94,12 @@ func (s *Service) update(t *task, phase, msg string) {
 		t.Approval = ""
 		t.Preview = ""
 	}
+	if t.mini != nil {
+		// Queue snapshots in revision order. Never expose approval credentials.
+		v := t.Snapshot
+		v.Approval, v.Preview = "", ""
+		t.mini(v)
+	}
 	if s.Emit != nil {
 		v := t.Snapshot
 		v.Preview = ""
@@ -101,6 +111,26 @@ func (s *Service) update(t *task, phase, msg string) {
 	}
 }
 func (s *Service) Start(req Request) (Snapshot, error) {
+	return s.startRequest(req, nil)
+}
+
+// StartMini consumes one explicit Enter in the desktop panel. Use only the
+// configured Computer Use planner and a fresh General Chat turn. The observer
+// runs under the service lock and must only enqueue nonblocking UI updates.
+func (s *Service) StartMini(prompt string, notify func(Snapshot)) (Snapshot, error) {
+	if notify == nil {
+		return Snapshot{}, ErrHelp
+	}
+	generation, err := s.DB.Generation(context.Background())
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return s.startRequest(Request{
+		Prompt: strings.TrimSpace(prompt), Generation: generation, ID: rand.Text(), Explicit: true, Locale: "vi",
+	}, notify)
+}
+
+func (s *Service) startRequest(req Request, mini func(Snapshot)) (Snapshot, error) {
 	s.start.Lock()
 	defer s.start.Unlock()
 	if len(req.Prompt) > 8000 || len(req.Conversation) > 512 || len(req.Agent) > 64 || len(req.Model) > 256 || len(req.Effort) > 64 || len(req.Locale) > 8 {
@@ -160,7 +190,7 @@ func (s *Service) Start(req Request) (Snapshot, error) {
 		return Snapshot{}, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	t := &task{autoCodex: useCodex, planner: planner, Snapshot: Snapshot{ID: id, Conversation: turn.Conversation, Running: true}, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
+	t := &task{mini: mini, autoCodex: useCodex, planner: planner, Snapshot: Snapshot{ID: id, Conversation: turn.Conversation, Running: true, Mini: mini != nil}, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	s.mu.Lock()
 	s.task = t
 	s.update(t, "starting", "Computer Use")
@@ -248,8 +278,6 @@ func (s *Service) run(t *task, r Request) {
 		s.mu.Lock()
 		t.panel = panel
 		s.mu.Unlock()
-		// Keep Chat visible for the initial approval. approve minimizes
-		// it only after the user allows the task.
 		done := make(chan struct{})
 		go func() { defer close(done); s.monitor(t, panel) }()
 		msg, e = s.interact(t, r)
@@ -259,7 +287,7 @@ func (s *Service) run(t *task, r Request) {
 		t.panel = nil
 		s.mu.Unlock()
 		panel.Close()
-		if s.Compact != nil {
+		if t.mini == nil && s.Compact != nil {
 			s.Compact(false)
 		}
 	}
@@ -304,7 +332,8 @@ func (s *Service) monitor(t *task, p native.Panel) {
 			phase := v.cursor
 			if v.Phase == "paused" {
 				phase = native.CursorPaused
-			} else if v.Phase != "running" {
+			} else if v.Phase != "running" || (v.Mini && phase == native.CursorThink) {
+				// The animated K is the sole thinking indicator in Mini.
 				phase = native.CursorHidden
 			}
 			p.Update(phase)

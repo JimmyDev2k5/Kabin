@@ -266,3 +266,61 @@ func TestOllamaUIBinding(t *testing.T) {
 		t.Fatal(a, e)
 	}
 }
+
+func TestMiniEnterStartsOnce(t *testing.T) {
+	s, d, r := liveSetup(t)
+	var events []Snapshot
+	v, err := s.StartMini("  "+r.Prompt+"  ", func(v Snapshot) { events = append(events, v) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.StartMini(r.Prompt, func(Snapshot) {}); err == nil {
+		t.Fatal("second simultaneous submission")
+	}
+	waitPhase(t, s, "Done")
+	if v.Conversation == "" || len(d.actions) != 2 || events[len(events)-1].Phase != "Done" {
+		t.Fatal(v, d.actions)
+	}
+	for i, e := range events {
+		if !e.Mini || e.ID != v.ID || e.Revision != i+1 || e.Phase == "approval" {
+			t.Fatal(e)
+		}
+	}
+}
+
+func TestMiniDoesNotGrantSensitiveAction(t *testing.T) {
+	s, d, r := liveSetup(t)
+	d.views[0][0].Label = "Send"
+	if _, err := s.StartMini(r.Prompt, func(v Snapshot) {
+		if v.Approval != "" || v.Preview != "" {
+			t.Error("approval secret sent to Mini")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v := waitPhase(t, s, "approval")
+	if len(d.actions) != 0 || !strings.Contains(v.Preview, "Send") {
+		t.Fatal(v)
+	}
+	if err := s.Control(v.ID, "deny", v.Revision, v.Approval); err != nil {
+		t.Fatal(err)
+	}
+	waitPhase(t, s, "Failed")
+}
+
+func TestMiniRespectsSettings(t *testing.T) {
+	s, d, r := liveSetup(t)
+	notify := func(Snapshot) { t.Error("unexpected task") }
+	if err := s.SetPreference("localAI", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartMini(r.Prompt, notify); err == nil {
+		t.Fatal("disabled AI")
+	}
+	if err := s.Enable(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartMini(r.Prompt, notify); err == nil || d.reads > 0 {
+		t.Fatal("disabled Computer Use")
+	}
+}

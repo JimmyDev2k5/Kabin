@@ -13,10 +13,12 @@ import (
 	"kabin/internal/computeruse"
 	"kabin/internal/computeruse/native"
 	"kabin/internal/control"
+	"kabin/internal/minibar"
 	"kabin/internal/store"
 )
 
 type ComputerReadiness struct {
+	Mini          bool                      `json:"mini"`
 	Preferences   store.ComputerPreferences `json:"preferences"`
 	Accessibility bool                      `json:"accessibility"`
 	HelperError   string                    `json:"helperError,omitempty"`
@@ -122,7 +124,7 @@ func (a *App) GetComputerUseReadiness() (ComputerReadiness, error) {
 			helperError = err.Error()
 		}
 	}
-	return ComputerReadiness{Preferences: prefs, Accessibility: accessibility, HelperError: helperError, Apps: a.computer.AppOptions(prefs), Enabled: enabled, Generation: gen, Platform: goruntime.GOOS, Available: available, Browser: a.browser != nil && a.browser.Connected(), Planner: a.computer.Next != nil, Blocked: !a.computer.Gate.Ready()}, e
+	return ComputerReadiness{Mini: a.miniStop != nil, Preferences: prefs, Accessibility: accessibility, HelperError: helperError, Apps: a.computer.AppOptions(prefs), Enabled: enabled, Generation: gen, Platform: goruntime.GOOS, Available: available, Browser: a.browser != nil && a.browser.Connected(), Planner: a.computer.Next != nil, Blocked: !a.computer.Gate.Ready()}, e
 }
 func (a *App) SetComputerPreference(key string, on bool) error {
 	if a.computer == nil {
@@ -159,6 +161,13 @@ func (a *App) SetComputerUseEnabled(on bool) error {
 		return unavailable
 	}
 	err := a.computer.Enable(on)
+	if a.miniStop != nil && err == nil {
+		if on {
+			minibar.Show(miniMark, false)
+		} else {
+			minibar.Hide()
+		}
+	}
 	if !on {
 		a.desktopAgent.Shutdown()
 	}

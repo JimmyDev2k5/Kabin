@@ -16,6 +16,7 @@ interface Props {
   configure: (key: string, value: boolean) => Promise<Desktop>;
   permission: (kind: string) => Promise<void>;
   setupChrome: () => Promise<string>;
+  showMini: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -31,7 +32,7 @@ function ChromeIcon() {
   return <span className="cu-chrome" aria-hidden="true" />;
 }
 
-export function ComputerSettings({ desktop: d, vi, error, refresh, configure, permission, setupChrome, onClose }: Props) {
+export function ComputerSettings({ desktop: d, vi, error, refresh, configure, permission, setupChrome, showMini, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState<Page>('general');
@@ -142,6 +143,13 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
             </div>
             {toggle('enabled', d.enabled, 'Computer Use')}
           </div>
+          {d.mini && d.enabled && <div className="cu-assist">
+            <ComputerMark />
+            <p>{tr('Nhấn Enter trên Kabin Mini để AI bắt đầu ngay với ứng dụng đã cấp quyền. Website và thao tác nhạy cảm vẫn cần xác nhận.',
+              'Press Enter in Kabin Mini to start immediately in allowed apps. Websites and sensitive actions still require approval.')}</p>
+            <button type="button" className="cu-button primary" disabled={pending}
+              onClick={() => void run(showMini)}>{tr('Mở Kabin Mini', 'Open Kabin Mini')}</button>
+          </div>}
           {showSetup && <div className="cu-assist">
             <Sparkles />
             <p>{d.planner && !d.preferences.autoCodex ?
@@ -214,7 +222,7 @@ export function ComputerSettings({ desktop: d, vi, error, refresh, configure, pe
             {d.available ? <span className="cu-good"><Check />{tr('Sẵn sàng', 'Ready')}</span> :
               <span className="cu-locked"><CircleAlert />{tr('Cần mở khóa', 'Unlock Windows')}</span>}
           </Row>}
-          <p className="cu-foot">{tr('Computer Use không chụp màn hình. AI nhận mục tiêu, tên ứng dụng, nhãn và trạng thái điều khiển sau khi bạn duyệt.', 'Computer Use takes no screenshots. After approval, the AI receives your goal, app names, control labels and states.')}</p>
+          <p className="cu-foot">{tr('Computer Use không chụp màn hình. AI nhận mục tiêu, tên ứng dụng, nhãn và trạng thái điều khiển khi bắt đầu lượt.', 'Computer Use takes no screenshots. After approval, the AI receives your goal, app names, control labels and states.')}</p>
         </>}
         {d && chrome && page === 'chrome' && <>
           {!d.enabled && <Row icon={<Monitor />} name="Computer Use" detail={tr('Bật để kết nối.', 'Enable to connect.')}>{toggle('enabled', false, 'Computer Use')}</Row>}

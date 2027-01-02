@@ -193,6 +193,7 @@ export namespace computeruse {
 	    message: string;
 	    revision: number;
 	    running: boolean;
+	    mini?: boolean;
 	    approval?: string;
 	    preview?: string;
 	    step: number;
@@ -209,6 +210,7 @@ export namespace computeruse {
 	        this.message = source["message"];
 	        this.revision = source["revision"];
 	        this.running = source["running"];
+	        this.mini = source["mini"];
 	        this.approval = source["approval"];
 	        this.preview = source["preview"];
 	        this.step = source["step"];
@@ -372,6 +374,7 @@ export namespace drivers {
 export namespace main {
 
 	export class ComputerReadiness {
+	    mini: boolean;
 	    preferences: store.ComputerPreferences;
 	    accessibility: boolean;
 	    helperError?: string;
@@ -390,6 +393,7 @@ export namespace main {
 
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mini = source["mini"];
 	        this.preferences = this.convertValues(source["preferences"], store.ComputerPreferences);
 	        this.accessibility = source["accessibility"];
 	        this.helperError = source["helperError"];

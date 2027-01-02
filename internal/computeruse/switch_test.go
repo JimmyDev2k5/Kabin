@@ -501,3 +501,24 @@ func TestResumeWhilePlanningOnBoundWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestMiniNeedsWebsiteApprovalBeforeReading(t *testing.T) {
+	s, d, _ := switchSetup(t)
+	s.Live = func(ctx context.Context, r Request, o Observation) (Proposal, error) {
+		return Proposal{Revision: o.Revision, Kind: "switch:3"}, nil
+	}
+	if _, err := s.StartMini("Đọc tiêu đề trong Chrome", func(Snapshot) {}); err != nil {
+		t.Fatal(err)
+	}
+	v := waitPhase(t, s, "approval")
+	if !strings.Contains(v.Preview, "example.org") {
+		t.Fatal(v)
+	}
+	if err := s.Control(v.ID, "deny", v.Revision, v.Approval); err != nil {
+		t.Fatal(err)
+	}
+	waitPhase(t, s, "Failed")
+	if d.windows["Google Chrome"].reads != 0 {
+		t.Fatal("read before website approval")
+	}
+}

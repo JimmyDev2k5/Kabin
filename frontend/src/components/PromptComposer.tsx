@@ -273,7 +273,7 @@ export function PromptComposer({
         {desktop?.enabled && explicit && !computer && (
           <ComputerHint desktop={desktop} vi={vi} plannerSelected={plannerSelected} onSettings={onComputerSettings} />
         )}
-        {computer && onComputer && (
+        {computer && onComputer && (!computer.mini || computer.phase === 'approval' || computer.conversationId === activeConversationId) && (
           <ComputerTaskStatus computer={computer} ownComputerTask={computer.conversationId === activeConversationId}
             hidden={hidden} vi={vi} pending={!!pending}
             onAction={(key) => void runAction('browser', () => onComputer(key))}
@@ -516,7 +516,7 @@ export function PromptComposer({
                 defaultAcp={defaultAcp} onSetDefault={onSetDefault} />
             </div>
             {desktop?.enabled && !project && !forceBrowser && <button type="button" className="composer-control composer-browser"
-              aria-pressed={explicit} title="Computer Use" disabled={isRunning || !!pending} onClick={onExplicit}>
+              aria-pressed={desktop.mini ? undefined : explicit} title={desktop.mini ? (vi ? 'Mở Kabin Mini' : 'Open Kabin Mini') : 'Computer Use'} disabled={isRunning || !!pending} onClick={onExplicit}>
               <ComputerMark /><span>Computer Use</span>{explicit && <Icon name="close" />}
             </button>}
             {canRouteBrowser && onToggleForceBrowser && forceBrowser && (

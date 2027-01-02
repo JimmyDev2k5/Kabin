@@ -14,11 +14,21 @@ Trên macOS, Kabin tìm các gói ứng dụng ở cấp đầu của `/Applicat
 
 ## Giao việc bằng ngôn ngữ tự nhiên
 
-Trong Chat ngoài dự án, chọn **Computer Use** cạnh ô nhập. Mô tả mục tiêu bằng lời tự nhiên, không kèm tệp đính kèm. Ví dụ, nếu đã cấp quyền cho TextEdit và Calculator, bạn có thể yêu cầu “Mở TextEdit, nhập Hà Nội vào ô trống, chuyển qua Calculator rồi quay lại TextEdit. Chưa lưu nhé.”
+### Kabin Mini trên macOS
 
-Ô chat giữ agent, model, chế độ công cụ và mức quyền sau khi gửi. Bấm lại **Computer Use** để bỏ chọn. Chat thường không tự điều khiển máy chỉ vì một cụm từ trong yêu cầu trùng với tên ứng dụng.
+Khi bật Computer Use, thanh Kabin Mini xuất hiện ở giữa phía trên màn hình. Bạn có thể kéo logo K để di chuyển thanh. Nhập lệnh rồi nhấn **Enter** để giao việc ngay cho AI đã chọn trong phạm vi ứng dụng đã cấp quyền. Ví dụ, nếu đã cho phép TextEdit, hãy thử “Chuyển sang TextEdit rồi dừng. Không nhập, không lưu.”
 
-Trước khi bắt đầu, Kabin cho bạn duyệt mục tiêu, danh sách ứng dụng và AI nhận dữ liệu. Sau khi bạn đồng ý, AI chọn từng bước dựa trên giao diện hiện tại. Kabin xác minh ứng dụng, cửa sổ và phần tử trước khi bấm hoặc nhập. Mỗi bước được kiểm tra lại, kể cả khi AI quay về cửa sổ trước. Một lượt có tối đa 24 bước.
+- Khi AI suy nghĩ và chuột ở ngoài thanh, chỉ logo K chuyển động. Di chuột hoặc gõ phím có thể tạm dừng tác vụ để bạn tiếp quản. Bấm **Tiếp tục** hoặc **Dừng** trên thanh.
+- Khi cần duyệt quyền truy cập website hoặc thao tác nhạy cảm, Kabin mở đúng cuộc trò chuyện để bạn kiểm tra. Mỗi lệnh có một cuộc trò chuyện riêng trong **Chat chung**. Bấm vào kết quả trên thanh để đọc đầy đủ.
+- Khi ô nhập trống, bấm **×** để ẩn thanh. Mở lại bằng nút **Computer Use** cạnh ô nhập trong Chat hoặc **Mở Kabin Mini** trong cài đặt Computer Use. Ẩn thanh vẫn giữ nguyên các quyền đã cấp.
+
+### Chat trên Windows
+
+Trong Chat ngoài dự án, chọn **Computer Use** cạnh ô nhập. Mô tả mục tiêu bằng lời tự nhiên, không kèm tệp đính kèm. Bấm lại **Computer Use** để bỏ chọn. Trước khi bắt đầu, Kabin cho bạn duyệt mục tiêu, danh sách ứng dụng và AI nhận dữ liệu.
+
+### Cách AI thực hiện lệnh
+
+Chat thường không tự điều khiển máy chỉ vì một cụm từ trong yêu cầu trùng với tên ứng dụng. AI chọn từng bước dựa trên giao diện hiện tại. Kabin xác minh ứng dụng, cửa sổ và phần tử trước khi bấm hoặc nhập. Mỗi bước được kiểm tra lại, kể cả khi AI quay về cửa sổ trước. Một lượt có tối đa 24 bước.
 
 Kabin dùng Accessibility trên macOS, UI Automation trên Windows và DOM trong Chrome. Dữ liệu gửi cho AI gồm mục tiêu, tên ứng dụng được phép, nguồn trang đã duyệt, vai trò, nhãn, trạng thái điều khiển và những bước vừa kiểm tra. Nhãn có thể chứa thông tin cá nhân. Kabin không chụp màn hình hay gửi nội dung sẵn có của ô nhập trong luồng này.
 
@@ -26,7 +36,7 @@ Kabin dùng Accessibility trên macOS, UI Automation trên Windows và DOM trong
 
 Sau khi bật Chrome trong danh sách ứng dụng, chọn **Quản lý tiện ích**. Xem [hướng dẫn cài đặt và cập nhật](../chrome-extension/README.md). Cần cấp quyền riêng cho từng website. Trang đang hoạt động phải dùng HTTPS và cho phép tiện ích đọc DOM. Kabin xác nhận nguồn trang trước khi đọc. Nếu tab hoặc tài liệu thay đổi, Kabin có thể dừng để tránh thao tác nhầm.
 
-Để thử tìm kiếm rồi chuyển kết quả sang TextEdit, mở tab Google với ô tìm kiếm trống và một tài liệu trống trong TextEdit. Trong Chat, yêu cầu “Mở Chrome, tìm ‘site:go.dev Go 1.24 release notes’ trên Google rồi nhập nguyên văn tiêu đề kết quả đầu tiên vào TextEdit. Không lưu.” Khi Chat hiện yêu cầu duyệt, kiểm tra nguồn trang và nội dung trước khi cho phép. Kabin sẽ quay lại ứng dụng và kiểm tra lại đích thao tác. Hãy giữ màn hình mở khóa cho đến khi hoàn tất.
+Để thử tìm kiếm rồi chuyển kết quả sang TextEdit, mở tab Google với ô tìm kiếm trống và một tài liệu trống trong TextEdit. Trong Kabin Mini trên macOS hoặc Chat trên Windows, yêu cầu “Mở Chrome, tìm ‘site:go.dev Go 1.24 release notes’ trên Google rồi nhập nguyên văn tiêu đề kết quả đầu tiên vào TextEdit. Không lưu.” Khi Chat hiện yêu cầu duyệt, kiểm tra nguồn trang và nội dung trước khi cho phép. Kabin sẽ quay lại ứng dụng và kiểm tra lại đích thao tác. Hãy giữ màn hình mở khóa cho đến khi hoàn tất.
 
 Kabin đọc được các tiêu đề hiển thị trong vùng nhìn thấy. Nếu trang chỉ hiển thị đáp án trong ô nhập, chẳng hạn ô kết quả của bộ đổi đơn vị Google, AI chỉ thấy trạng thái ô đã có dữ liệu.
 
@@ -67,14 +77,14 @@ node --test frontend/tests/composer.mjs chrome-extension/tests/computer-*.test.m
 
 Bài giao diện dùng Chrome với phản hồi desktop mô phỏng để kiểm tra tìm kiếm app, bật tắt quyền và gửi tin liên tiếp. Bài DOM chạy trên trang cục bộ. Để xác minh thao tác liên ứng dụng thật, cần chạy bài thử chẩn đoán trên hệ điều hành tương ứng.
 
-Trên macOS 26.7.1 (Apple Silicon), Kabin kiểm tra đường dẫn và mã SHA-256 của Codex CLI đi kèm ChatGPT. Hai bản đã kiểm thử là `0.178.0-alpha.5` và `0.179.0-alpha.5.1`. Nếu ChatGPT cập nhật CLI, quyền Trợ năng có thể vẫn còn nhưng tùy chọn Codex qua ACP sẽ không khả dụng khi mã SHA-256 thay đổi.
+Trên macOS 26.7.1 (Apple Silicon), Kabin kiểm tra đường dẫn và mã SHA-256 của Codex CLI đi kèm ChatGPT. Các bản đã kiểm thử là `0.178.0-alpha.5`, `0.179.0-alpha.5.1` và `0.180.0-alpha.5.1`. Nếu ChatGPT cập nhật CLI, quyền Trợ năng có thể vẫn còn nhưng tùy chọn Codex qua ACP sẽ không khả dụng khi mã SHA-256 thay đổi.
 
 Để kiểm tra quyền, chạy `build/release/kabin.app/Contents/MacOS/kabin --computer-use-permissions`. Nếu thấy `accessibility=false`, chạy lại với `--computer-use-request-access` để mở cài đặt cho đúng helper. Bật **Kabin Computer Use** trong Trợ năng rồi kiểm tra lại. Khi thấy `accessibility=true ready=true`, chạy `bash cmd/kabin-ui-probe/roundtrip.sh chat` và duyệt yêu cầu thử trong Chat.
 
 Trước khi thêm một bản CLI mới, xác minh chữ ký và chạy các bài kiểm tra cách ly, cấu hình nhà cung cấp và giao thức với CLI đó. Lệnh sau dùng Codex đã đăng nhập và gửi dữ liệu thử.
 
 ```sh
-KABIN_TEST_CODEX_PLANNER=1 go test -count=1 -v -run '^Test(IsolatedCodex|CodexConfinementTrial|PlannerSystemBoundary)$' ./internal/acp ./internal/winproc
+PATH="/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS:$PATH" KABIN_TEST_CODEX_PLANNER=1 go test -count=1 -v -run '^Test(IsolatedCodex|CodexConfinementTrial|PlannerSystemBoundary)$' ./internal/acp ./internal/winproc
 ```
 
 Sau khi cập nhật danh sách bản đã kiểm thử, kiểm tra riêng cách AI chọn bước bằng lệnh sau.

@@ -160,8 +160,12 @@ func (s *Service) interact(t *task, r Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err = s.liveApproval(t, l.preview(r), l.epoch); err != nil {
-		return "", err
+	// Enter in Mini authorizes this goal on already granted apps only.
+	// Target, website and sensitive action approvals below remain mandatory.
+	if t.mini == nil || (l.active != nil && l.active.app.Key == "chrome") {
+		if err = s.liveApproval(t, l.preview(r), l.epoch); err != nil {
+			return "", err
+		}
 	}
 	valid := l.valid
 	var controls []uicontrol.Control

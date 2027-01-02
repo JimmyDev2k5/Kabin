@@ -44,6 +44,7 @@ interface WailsAppBridge extends AgentProfilesBridge {
   SetupComputerChrome?: () => Promise<string>;
   OpenComputerPermission?: (kind: string) => Promise<void>;
   GetComputerUseReadiness?: () => Promise<main.ComputerReadiness>;
+  ShowComputerMini?: () => Promise<void>;
   SetComputerUseEnabled?: (enabled: boolean) => Promise<void>;
   GetComputerTask?: (id: string) => Promise<computeruse.Snapshot | null>;
   StartComputerTask?: (req: computeruse.Request) => Promise<computeruse.Snapshot>;
@@ -488,6 +489,22 @@ export function App() {
     const offPerm = rt.EventsOn('kabin:permission', (d) =>
       enqueuePermission(d as PendingPermission),
     );
+    const offMini = rt.EventsOn('kabin:mini-open', (id) => {
+      if (typeof id !== 'string') return;
+      if (!id) {
+        setComputerSettings(true);
+        void refreshDesktop().catch(console.warn);
+        return;
+      }
+      setComputerSettings(false);
+      void refreshConversations().then(() => {
+        const target = useKabinStore.getState().conversations.find(c => c.id === id);
+        if (target) {
+          selectConversation(target, 'send');
+          reloadChat();
+        }
+      }).catch(console.error);
+    });
     const offTitle = rt.EventsOn('kabin:conversation-title', () => {
       void refreshConversations().catch(console.error);
     });
@@ -496,8 +513,9 @@ export function App() {
       offStream?.();
       offPerm?.();
       offTitle?.();
+      offMini?.();
     };
-  }, [applyTelemetry, appendStreamDelta, enqueuePermission, refreshConversations]);
+  }, [applyTelemetry, appendStreamDelta, enqueuePermission, refreshConversations, refreshDesktop, reloadChat, selectConversation]);
 
   const handleAddProject = async () => {
     if (pickingProject) return;
@@ -559,11 +577,15 @@ export function App() {
     const api = getAppBridge();
     if (key === 'enabled') {
       await api.SetComputerUseEnabled!(value);
-      setComposerTool(value && !selectedProjectId ? 'computer' : 'auto');
+      setComposerTool(value && !desktop?.mini && !selectedProjectId ? 'computer' : 'auto');
     } else {
       await api.SetComputerPreference!(key, value);
     }
     return refreshDesktop();
+  };
+  const showMini = async () => {
+    await getAppBridge().ShowComputerMini!();
+    setComputerSettings(false);
   };
   const toggleComputer = async () => {
     const next = await configureComputer('enabled', !desktop?.enabled);
@@ -789,7 +811,7 @@ export function App() {
         pickingProject={pickingProject} onNewConversation={startFresh}
         onRequestDelete={setDeleteTarget} />
       {computerSettings && <ComputerSettings desktop={desktop} vi={locale === 'vi'} error={desktopError}
-        onClose={() => setComputerSettings(false)} refresh={refreshDesktop} configure={configureComputer}
+        onClose={() => setComputerSettings(false)} refresh={refreshDesktop} configure={configureComputer} showMini={showMini}
         permission={kind => getAppBridge().OpenComputerPermission!(kind)}
         setupChrome={() => getAppBridge().SetupComputerChrome!()} />}
       {deleteTarget && <DeleteChatDialog target={deleteTarget} onCancel={() => setDeleteTarget(null)}
@@ -902,7 +924,13 @@ export function App() {
           onComputer={handleComputer}
           onToggleComputer={toggleComputer}
           onComputerSettings={() => setComputerSettings(true)}
-          onExplicit={() => setComposerTool(explicit ? 'auto' : 'computer')}
+          onExplicit={() => {
+            if (!desktop?.mini) return setComposerTool(explicit ? 'auto' : 'computer');
+            void showMini().catch(error => {
+              setDesktopError(String(error));
+              setComputerSettings(true);
+            });
+          }}
           forceBrowser={forceBrowser}
           onToggleForceBrowser={() => setComposerTool(forceBrowser ? 'auto' : 'browser')}
           onShowBrowserPermission={async (id) => { await getAppBridge().ShowBrowserPermission?.(id); }}

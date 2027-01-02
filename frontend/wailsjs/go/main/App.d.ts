@@ -130,6 +130,8 @@ export function SetOfficeAgent(arg1:string,arg2:string,arg3:boolean):Promise<voi
 
 export function SetupComputerChrome():Promise<string>;
 
+export function ShowComputerMini():Promise<void>;
+
 export function ShowBrowserPermission(arg1:string):Promise<void>;
 
 export function StartComputerTask(arg1:computeruse.Request):Promise<computeruse.Snapshot>;

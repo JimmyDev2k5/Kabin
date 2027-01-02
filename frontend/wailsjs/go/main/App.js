@@ -242,6 +242,10 @@ export function SetupComputerChrome() {
   return window['go']['main']['App']['SetupComputerChrome']();
 }
 
+export function ShowComputerMini() {
+  return window['go']['main']['App']['ShowComputerMini']();
+}
+
 export function ShowBrowserPermission(arg1) {
   return window['go']['main']['App']['ShowBrowserPermission'](arg1);
 }
